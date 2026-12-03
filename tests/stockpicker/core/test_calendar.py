@@ -53,7 +53,7 @@ def test_an_instant_before_the_calendar_starts_from_its_first_session(
     nyse: TradingCalendar,
 ) -> None:
     first = next(nyse.sessions_closing_after(utc(2020, 1, 1)))
-    assert first.open == utc(2026, 1, 2, 14, 30)
+    assert first.open == utc(2025, 12, 30, 14, 30)
 
 
 def test_sessions_are_timezone_aware_utc(nyse: TradingCalendar) -> None:
@@ -67,9 +67,10 @@ def test_sessions_are_timezone_aware_utc(nyse: TradingCalendar) -> None:
 def test_the_default_span_opens_without_bounds() -> None:
     """The library's default span reaches about twenty years back and a year ahead."""
     calendar = TradingCalendar("XNYS")
-    assert calendar.first_open < utc(2026, 1, 1)
-    assert next(calendar.sessions_closing_after(utc(2026, 1, 1)))
+    assert calendar.covers_from == calendar.first_open
+    assert next(calendar.sessions_closing_after(calendar.first_open))
 
 
-def test_first_open_is_the_first_sessions_open(nyse: TradingCalendar) -> None:
-    assert nyse.first_open == utc(2026, 1, 2, 14, 30)
+def test_a_bounded_calendar_covers_from_its_start(nyse: TradingCalendar) -> None:
+    assert nyse.covers_from == utc(2026, 1, 1)
+    assert nyse.first_open == utc(2025, 12, 30, 14, 30)  # held from two days early

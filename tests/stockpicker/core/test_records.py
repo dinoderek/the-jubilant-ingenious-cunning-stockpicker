@@ -37,6 +37,21 @@ def test_appending_never_rewrites_what_is_already_there(tmp_path: Path) -> None:
     assert path.read_bytes().startswith(before)
 
 
+def test_appending_after_a_torn_last_line_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "0.jsonl"
+    path.write_text('{"n":1}\n{"n":', encoding="utf-8")
+    with pytest.raises(RecordError, match="last line is incomplete"):
+        append_jsonl(path, {"n": 2})
+    assert path.read_text(encoding="utf-8") == '{"n":1}\n{"n":'
+
+
+def test_appending_to_an_empty_file_is_fine(tmp_path: Path) -> None:
+    path = tmp_path / "0.jsonl"
+    path.write_bytes(b"")
+    append_jsonl(path, {"n": 1})
+    assert list(read_jsonl(path)) == [{"n": 1}]
+
+
 def test_a_record_that_cannot_be_encoded_leaves_the_file_untouched(tmp_path: Path) -> None:
     path = tmp_path / "0.jsonl"
     append_jsonl(path, {"n": 1})

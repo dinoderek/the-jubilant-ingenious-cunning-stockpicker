@@ -3,8 +3,8 @@
 Appending never rewrites existing bytes. JSON is written canonically (sorted
 keys, no extra spaces, no NaN or infinity), so the same record is always the
 same line. Each append is one write, flushed to disk, but a crash mid-write can
-leave a partial last line: reading then raises `RecordError` naming the file
-and line, which must be repaired by hand.
+leave a partial last line: reading, and appending, then raise `RecordError`
+naming the file, which must be repaired by hand.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ def append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
     """Appends one record as a line, creating the file and its directory if needed."""
     line = encode_json(record) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
+    if _torn(path):
+        raise RecordError(f"{path}: the last line is incomplete; repair it before appending")
     with path.open("ab") as handle:
         handle.write(line.encode("utf-8"))
         handle.flush()
@@ -51,6 +53,15 @@ def read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
             if not isinstance(record, dict):
                 raise RecordError(f"{path}:{number}: expected a JSON object")
             yield record
+
+
+def _torn(path: Path) -> bool:
+    """True if the file exists, is not empty, and does not end in a newline."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with path.open("rb") as handle:
+        handle.seek(-1, os.SEEK_END)
+        return handle.read(1) != b"\n"
 
 
 def _reject_constant(name: str) -> object:

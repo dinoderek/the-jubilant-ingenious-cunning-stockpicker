@@ -148,9 +148,33 @@ def test_a_calendar_that_ends_before_the_next_tick_is_an_error() -> None:
 
 
 def test_a_start_before_the_calendar_begins_is_an_error(nyse: TradingCalendar) -> None:
-    with pytest.raises(ClockError, match="before the calendar's first session"):
+    with pytest.raises(ClockError, match="before the span the calendar covers"):
         session_clock(nyse, utc(2025, 6, 1))
-    assert session_clock(nyse, nyse.first_open).due(utc(2026, 1, 2, 21, 15))
+    assert session_clock(nyse, nyse.covers_from).due(utc(2026, 1, 2, 21, 15))
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        utc(2026, 11, 28, 12),
+        utc(2026, 11, 30, 12),
+        utc(2026, 11, 26, 12),
+    ],  # weekend, pre-open, holiday
+)
+def test_a_calendar_and_clock_opened_from_the_same_start_agree(start: datetime) -> None:
+    calendar = TradingCalendar("XNYS", start, utc(2026, 12, 31))
+    clock = Clock(calendar, SessionCadence(timedelta(minutes=15)), WINDOW, start)
+    due = clock.due(utc(2026, 11, 30, 21, 20))
+    expected = [utc(2026, 11, 30, 21, 15)]
+    if start.day == 26:
+        expected.insert(0, utc(2026, 11, 27, 18, 15))  # the early close after the holiday
+    assert [d.tick.as_of for d in due] == expected
+
+
+def test_a_start_after_the_calendar_ends_is_an_error(nyse: TradingCalendar) -> None:
+    clock = session_clock(nyse, utc(2027, 3, 1))
+    with pytest.raises(ClockError, match="calendar ends"):
+        clock.due(utc(2027, 6, 1))
 
 
 def test_due_requires_utc_times(nyse: TradingCalendar) -> None:

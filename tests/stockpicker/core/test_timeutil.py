@@ -76,3 +76,8 @@ def test_require_utc_rejects_naive_and_offset_times() -> None:
 
 def test_utc_now_is_aware_utc() -> None:
     assert require_utc(utc_now())
+
+
+def test_an_enormous_duration_is_out_of_range() -> None:
+    with pytest.raises(ValueError, match="out of range"):
+        parse_duration("99999999999d")

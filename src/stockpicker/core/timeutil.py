@@ -56,7 +56,10 @@ def parse_duration(text: str) -> timedelta:
     units = [unit for _, unit in parts]
     if len(set(units)) != len(units) or units != sorted(units, key=list(_UNITS).index):
         raise ValueError(f"duration units must be distinct and largest first, got {text!r}")
-    return sum((int(number) * _UNITS[unit] for number, unit in parts), timedelta(0))
+    try:
+        return sum((int(number) * _UNITS[unit] for number, unit in parts), timedelta(0))
+    except OverflowError as error:
+        raise ValueError(f"duration out of range: {text!r}") from error
 
 
 def format_duration(duration: timedelta) -> str:

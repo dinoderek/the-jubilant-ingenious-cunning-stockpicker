@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from exchange_calendars import Timestamp
 
 
+_MARGIN = timedelta(days=2)
+
+
 def calendar_names() -> frozenset[str]:
     """Every exchange calendar name the library knows, aliases included."""
     return frozenset(xcals.get_calendar_names(include_aliases=True))
@@ -39,21 +42,25 @@ class TradingCalendar:
     """An exchange calendar over a bounded span of time."""
 
     def __init__(self, name: str, start: datetime | None = None, end: datetime | None = None):
-        """Opens `name`; with no bounds the library's default span (about 20 years back to a
-        year ahead) applies. A name the library does not know raises ValueError."""
+        """Opens `name`, covering every session that closes after `start` and every one
+        through `end`'s date. With no bounds the library's default span (about 20 years
+        back to a year ahead) applies. A name the library does not know raises ValueError."""
         if name not in calendar_names():
             raise ValueError(f"unknown exchange calendar {name!r}")
         bounds: dict[str, str] = {}
         if start is not None:
-            bounds["start"] = require_utc(start, "start").date().isoformat()
+            # Two days early: a session's UTC close can fall a day after its label.
+            bounds["start"] = (require_utc(start, "start") - _MARGIN).date().isoformat()
         if end is not None:
             bounds["end"] = require_utc(end, "end").date().isoformat()
         self.name = name
         self._calendar: ExchangeCalendar = xcals.get_calendar(name, **bounds)
+        self.covers_from: datetime = start if start is not None else self.first_open
+        """Every session closing after this instant is known; earlier ones may not be."""
 
     @property
     def first_open(self) -> datetime:
-        """When the calendar's first session opens: nothing before it is known."""
+        """When the first session the calendar holds opens."""
         return self._session(self._calendar.first_session).open
 
     def sessions_closing_after(self, instant: datetime) -> Iterator[Session]:

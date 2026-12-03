@@ -88,13 +88,13 @@ class Clock:
     ):
         """Ticks begin at the first instant on or after `start`.
 
-        Raises ClockError if `start` is before the calendar's first session opens, since
-        the ticks between them are unknown.
+        Raises ClockError if `start` is before the span the calendar covers, since the
+        ticks there are unknown; a calendar opened with the same start covers it.
         """
         if decision_window <= timedelta(0):
             raise ValueError("the decision window must be positive")
-        if require_utc(start, "start") < calendar.first_open:
-            raise ClockError("the start is before the calendar's first session")
+        if require_utc(start, "start") < calendar.covers_from:
+            raise ClockError("the start is before the span the calendar covers")
         self._calendar = calendar
         self._cadence = cadence
         self._window = decision_window
@@ -111,7 +111,9 @@ class Clock:
         sequence = last.sequence + 1 if last else 1
         due: list[DueTick] = []
         current = next(instants, None)
-        while current is not None and current <= now:
+        if current is None:
+            raise ClockError("the calendar ends before the next tick is due")
+        while current <= now:
             following = next(instants, None)
             if following is None:
                 raise ClockError("the calendar ends before the next tick is due")
