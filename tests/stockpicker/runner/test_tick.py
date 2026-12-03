@@ -128,20 +128,20 @@ def crash_before(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "recorded", "error"),
+    "case",
     [
         ("capture", ["tick", "execution"], UNCAPTURED),
         ("orders", [*STEPS, "execution"], LATE),
     ],
+    ids=["before-capture", "before-decision"],
 )
 def test_a_tick_resumed_after_its_window_is_not_captured_or_decided_late(
     tmp_path: Path,
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    kind: str,
-    recorded: list[str],
-    error: str,
+    case: tuple[str, list[str], str],
 ) -> None:
+    kind, recorded, error = case
     sim = Simulation(data_dir, write_experiment(tmp_path))
     sim.step()
     crash_before(monkeypatch, kind)
