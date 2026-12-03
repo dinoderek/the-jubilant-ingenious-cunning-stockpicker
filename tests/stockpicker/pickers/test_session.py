@@ -136,6 +136,12 @@ OK = {"type": "result", "is_error": False}
             Outcome.OK,
         ),
         (0, [{"type": "rate_limit_event", "rate_limit_info": "?"}, OK], Outcome.OK),
+        # A session that finished was not stopped by a limit it heard about.
+        (
+            0,
+            [{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}, OK],
+            Outcome.OK,
+        ),
         (1, [{"type": "assistant", "error": "rate_limit"}], Outcome.USAGE_LIMIT),
         (1, [{"type": "assistant", "error": "overloaded"}], Outcome.CRASH),
         (1, [{"type": "result", "is_error": True, "api_error_status": 429}], Outcome.USAGE_LIMIT),

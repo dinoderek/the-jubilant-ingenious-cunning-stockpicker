@@ -44,8 +44,9 @@ def record_transcript(data: DataDir, at: datetime, record: Mapping[str, Any]) ->
 def read_transcript(data: DataDir, pointer: str) -> dict[str, Any]:
     """The record a pointer names."""
     where, _, number = pointer.rpartition(":")
-    path = data.root / where
-    if not where.startswith(f"{SESSIONS}/") or not number.isdecimal() or not path.is_file():
+    path = (data.root / where).resolve()
+    inside = path.parent == (data.root / SESSIONS).resolve()
+    if not inside or not number.isdecimal() or not path.is_file():
         raise TranscriptError(f"no transcript at {pointer!r}")
     for line, record in enumerate(read_jsonl(path), start=1):
         if line == int(number):

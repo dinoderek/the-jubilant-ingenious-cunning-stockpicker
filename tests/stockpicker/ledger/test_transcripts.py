@@ -36,7 +36,13 @@ def test_writing_a_transcript_keeps_the_index_current(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "pointer",
-    ["sessions/00002969.jsonl:9", "sessions/00002969.jsonl:x", "events/00002969.jsonl:1", "nope"],
+    [
+        "sessions/00002969.jsonl:9",
+        "sessions/00002969.jsonl:x",
+        "events/00002969.jsonl:1",
+        "nope",
+        "sessions/../events/00002969.jsonl:1",
+    ],
 )
 def test_a_pointer_to_nothing_is_an_error(tmp_path: Path, pointer: str) -> None:
     data = DataDir(tmp_path)

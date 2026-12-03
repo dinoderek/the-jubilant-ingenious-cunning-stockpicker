@@ -14,11 +14,12 @@ credentials and provider choices (`KEPT_ENV`), so a session started from
 inside another Claude session runs as one started from cron. Past the timeout
 it kills the whole group, so nothing it started is left running. The outcome:
 
-- `usage-limit`: the CLI said the account's usage limit is reached (a rejected
-  `rate_limit_event`, an assistant message with error `rate_limit`, or an
-  error result with API status 429). Retrying cannot help.
 - `timeout`: killed at the timeout.
-- `ok`: exited 0 with a result event that is not an error.
+- `ok`: exited 0 with a last result event that is not an error, whatever else
+  it reported.
+- `usage-limit`: otherwise, the CLI said the account's usage limit is reached
+  (a rejected `rate_limit_event`, an assistant message with error
+  `rate_limit`, or an error result with API status 429). Retrying cannot help.
 - `crash`: anything else, including a command that would not start.
 
 Tokens come from the result event's usage, or, without one, from the last
@@ -210,11 +211,11 @@ def _reject(name: str) -> object:
 def _outcome(code: int | None, events: Sequence[Mapping[str, Any]]) -> Outcome:
     if code is None:
         return Outcome.TIMEOUT
-    if any(_limited(e) for e in events):
-        return Outcome.USAGE_LIMIT
     results = [e for e in events if e.get("type") == "result"]
     if code == 0 and results and results[-1].get("is_error") is False:
         return Outcome.OK
+    if any(_limited(e) for e in events):
+        return Outcome.USAGE_LIMIT
     return Outcome.CRASH
 
 
