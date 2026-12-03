@@ -1,0 +1,31 @@
+# Testing strategy
+
+> **Owns:** which test layer a claim belongs in, and the rules every test follows. **Not here:** the lanes that run them (`quality-gates.md`).
+
+## Layers
+
+| Layer | Proves | How |
+| --- | --- | --- |
+| Unit | One function or module's behaviour | Plain inputs and `tmp_path` fixtures; no subprocess unless the code under test runs one |
+| Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch git repos with a local bare remote, fake binaries on `PATH`, fixture data |
+| Live | The real Claude CLI and real Yahoo | Extra lanes, run by name only, never in CI |
+
+Both unit and integration tests run in the `unit` and `coverage` lanes.
+Put a claim in the cheapest layer that can prove it.
+
+## Rules
+
+- **No network.** The suite runs with sockets blocked (pytest-socket, set in
+  `pyproject.toml`); a test that opens a network socket fails. Subprocesses
+  a test starts must not reach the network either: pass offline flags, such
+  as `UV_OFFLINE`.
+- **Every gate check has a failing case.** A fixture that breaks the rule
+  makes the check fail, and a clean one passes.
+- **Fixtures are built in the test.** Write fixture files under `tmp_path`;
+  a fixture that would trip a repo check itself, such as a tracker reference,
+  is assembled from pieces.
+- **Determinism.** No sleeps for ordering, no wall-clock assertions, no
+  dependence on test order; time comes from a fake clock.
+- **Git in tests** uses the identity in `tests/conftest.py` and no user
+  config.
+- **Tests mirror the code:** `tests/<package>/test_<module>.py`.

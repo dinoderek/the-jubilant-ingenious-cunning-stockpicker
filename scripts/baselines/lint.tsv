@@ -1,0 +1,5 @@
+# Shrink-only baseline for the `lint` lane: violations it tolerates. The lane
+# fails above a row's count, and below it until the row is lowered or deleted.
+# Adding a row or raising a count loosens a gate: it is a hard stop.
+#
+# Columns (tab-separated): path  rule  count

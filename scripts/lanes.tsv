@@ -1,0 +1,23 @@
+# Lane registry: the single source for the quality-gate lanes. Read by
+# devtools/lanes.py (./dev test, ./dev test <lane>, ./dev test for <paths>).
+# What each lane enforces and how to fix a failure: docs/quality-gates.md.
+#
+# Columns (tab-separated): name  gate  triggers  command
+#   gate      required: runs in ./dev test, and in CI; must be green before every PR
+#             extra:    runs by name only, never in CI or the default run
+#   triggers  comma-separated patterns for ./dev test for <paths>: a pattern
+#             ending in / matches any path with that directory in it, one with
+#             a / matches the whole path, any other matches the file name. A
+#             change to this file triggers every required lane.
+#   command   run from the repository root, not through a shell; a leading
+#             `dev` is ./dev itself (its `check` subcommands)
+format	required	*.py,pyproject.toml	dev check format
+lint	required	*.py,pyproject.toml,lint.tsv	dev check lint
+types	required	*.py,pyproject.toml,uv.lock,types.tsv	dev check types
+unit	required	*.py,pyproject.toml,uv.lock,dev	dev check unit
+coverage	required	*.py,pyproject.toml,uv.lock,dev	dev check coverage --min-lines 80 --min-branches 80
+complexity	required	*.py,complexity.tsv	dev check complexity --cognitive 25 --lines 200 --nesting 4 --params 5
+file-length	required	*	dev check file-length --max 500 --exclude *.md,uv.lock
+imports	required	*.py,import-rules.tsv,imports.tsv	dev check imports --package src/stockpicker --package devtools
+versions	required	pyproject.toml,uv.lock,.python-version,.github/	dev check versions
+docs-check	required	*	dev check docs
