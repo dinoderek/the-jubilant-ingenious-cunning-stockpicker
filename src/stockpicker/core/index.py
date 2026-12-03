@@ -7,22 +7,28 @@ rebuilding twice gives the same rows. One table holds every record:
     records(kind, partition, line, body)   primary key (kind, partition, line)
 
 `body` is the record as canonical JSON (a CSV row becomes an object keyed by its
-header). Later layers build their own tables from it, per connection, so a rebuild
+header). Later layers build their own tables from it: per connection, or kept in
+the index file and rebuilt when a rebuild has dropped them. Either way a rebuild
 never leaves them stale.
 
     sources(kind, partition, size)         primary key (kind, partition)
 
 records each file's size as read. Files only grow, so `current_index` can tell a
-stale index from the file sizes alone and rebuild it.
+stale index from the file sizes alone and rebuild it. A writer that adds each
+record it appends with `index_record` keeps the index current, so the next
+reader need not rebuild it. Rebuilds and every write to the index hold
+`index_lock`; reads need not.
 """
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import sqlite3
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -44,15 +50,39 @@ CREATE TABLE sources (
     PRIMARY KEY (kind, partition)
 ) WITHOUT ROWID;
 """
+INDEX_LOCK = ".index.lock"
 _PARTITION_FILE = re.compile(rf"(\d{{{PARTITION_DIGITS}}})\.(jsonl|csv)")
 
 
-def rebuild_index(data: DataDir) -> Path:
+@contextmanager
+def index_lock(data: DataDir) -> Iterator[None]:
+    """Holds the data directory's exclusive index lock, blocking until it is free.
+
+    A rebuild replaces `index.sqlite` under this lock, and anything that writes to the
+    index holds it for its whole transaction: SQLite ties a write's rollback journal to
+    the file's path, so a file replaced mid-write could take on the old file's journal.
+    Locks belong to an open file, so a caller holding it passes `held=True` instead of
+    taking it again.
+    """
+    data.root.mkdir(parents=True, exist_ok=True)
+    with (data.root / INDEX_LOCK).open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def rebuild_index(data: DataDir, *, held: bool = False) -> Path:
     """Replaces `index.sqlite` with one built from the partition files; returns its path.
 
     The new index is built in a uniquely named scratch file and moved into place, so a
-    failed or concurrent rebuild never leaves a partial index.
+    failed or concurrent rebuild never leaves a partial index. It holds `index_lock`,
+    unless `held` says the caller already does.
     """
+    if not held:
+        with index_lock(data):
+            return rebuild_index(data, held=True)
     data.root.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(prefix=".index-", suffix=".sqlite", dir=data.root)
     os.close(handle)
@@ -73,11 +103,43 @@ def rebuild_index(data: DataDir) -> Path:
     return data.index_path
 
 
-def current_index(data: DataDir) -> Path:
-    """The index, rebuilt first if it is missing or any partition file changed size."""
+def current_index(data: DataDir, *, held: bool = False) -> Path:
+    """The index, rebuilt first if it is missing or any partition file changed size.
+
+    `held` says the caller already holds `index_lock`.
+    """
     if not _is_current(data):
-        rebuild_index(data)
+        rebuild_index(data, held=held)
     return data.index_path
+
+
+def index_record(
+    connection: sqlite3.Connection,
+    data: DataDir,
+    kind: str,
+    partition: int,
+    record: Mapping[str, Any],
+) -> int:
+    """Adds a record just appended to a partition file; returns its line number.
+
+    `record` must be what reading the file back yields (for CSV, a row of strings), so the
+    row equals a rebuild's. Call it right after the append, inside the caller's transaction
+    (it does not commit) and under `index_lock`, with no other writer appending to that
+    file meanwhile, on an index that was current before the append. The file's new size
+    is recorded, so the index stays current.
+    """
+    path = data.partition_file(kind, partition)
+    (count,) = connection.execute(
+        "SELECT count(*) FROM records WHERE kind = ? AND partition = ?", (kind, partition)
+    ).fetchone()
+    line = int(count) + 1
+    connection.execute(
+        "INSERT INTO records VALUES (?, ?, ?, ?)", (kind, partition, line, encode_json(record))
+    )
+    connection.execute(
+        "INSERT OR REPLACE INTO sources VALUES (?, ?, ?)", (kind, partition, path.stat().st_size)
+    )
+    return line
 
 
 def _is_current(data: DataDir) -> bool:

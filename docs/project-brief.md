@@ -20,8 +20,9 @@ picker interface and broker.
 The repo has its guard rails (the `./dev` script, the gate lanes, CI and the
 docs check). The core layer has the types, the clock with its exchange
 calendar, experiment config loading and the data-directory helpers. The
-broker fills target weights, and the data layer captures daily bars from Yahoo
-into a point-in-time store (`sp capture`); the other layers are empty.
+broker fills target weights; the data layer captures daily bars from Yahoo into
+a point-in-time store (`sp capture`); the ledger backs `sp state` and
+`sp tick show`. Other layers are empty.
 
 ## Scope
 

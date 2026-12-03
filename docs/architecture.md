@@ -4,13 +4,11 @@
 
 ## Components
 
-Each is a package under `src/stockpicker/`.
-
 | Package | Responsibility |
 | --- | --- |
 | `core` | Shared types and the clock: a tick is a sequence number plus an as-of time |
 | `data` | The market-data source interface, capture, and the "bars as of T" store |
-| `ledger` | Append-only events, and the state and tick queries rebuilt from them |
+| `ledger` | Append-only events, and state and tick queries over them |
 | `broker` | Pure: turns target weights into fills, with costs and constraints |
 | `pickers` | The picker interface, the Claude CLI picker and the baselines |
 | `research` | Each tick's research set, and the researcher sessions that refresh it |
@@ -35,9 +33,10 @@ layer never knows what drives it.
   the same tick; prices have at most 8 decimal places. Weights are
   fractions of pre-trade value, costs included; breaking targets are rejected
   with a reason, never scaled.
-- **The ledger is the record.** State at any tick is replayed from events.
-- **Research is pushed.** The harness fixes each tick's research set; a
-  picker cannot request research.
+- **The ledger is the record.** State at any instant is replayed from events;
+  writes are idempotent per run, tick and step.
+- **Research is pushed.** The harness fixes each tick's research set;
+  pickers cannot request it.
 - **Experiments are directories.** `experiments/<name>/` holds one TOML config
   and its prompt; a new directory needs no code, and the config's fingerprint
   says which version a run used.
