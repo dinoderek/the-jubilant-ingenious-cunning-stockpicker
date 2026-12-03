@@ -36,7 +36,8 @@ SCHEMA_VERSION = 1
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PICKER = "picker"
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
-_KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
+PICKER_KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
+"""A picker kind's name, as configs and the picker registry spell it."""
 
 
 @dataclass(frozen=True)
@@ -294,7 +295,7 @@ def _baselines(table: Table) -> list[RunSpec]:
 
 def _kind(table: Table) -> str:
     kind = table.text("kind")
-    if not _KIND.fullmatch(kind):
+    if not PICKER_KIND.fullmatch(kind):
         raise table.fail("kind", f"a picker kind is lower-case letters, digits and -, got {kind!r}")
     return kind
 

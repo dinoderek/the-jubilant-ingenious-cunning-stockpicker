@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.calendar import TradingCalendar
-from stockpicker.core.config import CaptureSettings
+from stockpicker.core.config import CaptureSettings, load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.records import read_jsonl
-from stockpicker.data.capture import Capture, Pacing, default_start, latest_close
+from stockpicker.data.capture import Capture, Pacing, capture_universe, default_start, latest_close
 from stockpicker.data.store import MarketStore, Written
 from tests.stockpicker.data.fakes import (
     AAPL,
@@ -24,6 +24,7 @@ from tests.stockpicker.data.fakes import (
     bar,
     history,
 )
+from tests.stockpicker.runner.simulated import write_experiment
 
 START = datetime(2026, 11, 20, tzinfo=UTC)
 NOW = CLOSE_02 + timedelta(minutes=15)
@@ -185,3 +186,25 @@ def test_the_default_start_resumes_from_the_oldest_latest_bar(store: MarketStore
     assert default_start(store, [AAPL, KO], NOW, week) == NOW - week
     assert default_start(store, [MSFT, KO], NOW, timedelta(days=1)) == CLOSE_30
     assert default_start(store, [], NOW, week) == NOW - week
+
+
+def test_capture_universe_starts_from_the_default_or_a_given_start(
+    tmp_path: Path, store: MarketStore
+) -> None:
+    config = load_experiment(write_experiment(tmp_path))
+    clock = FakeTime(NOW)
+    calendars: list[TradingCalendar] = []
+
+    def source(calendar: TradingCalendar) -> FakeSource:
+        calendars.append(calendar)
+        return FakeSource(HISTORIES)
+
+    pacing = Pacing(clock.now, clock.sleep)
+    report = capture_universe(config, store, source, pacing)
+    assert report.symbols == config.universe.symbols
+    assert report.start == NOW - config.capture.lookback
+    assert calendars[0].covers_from == report.start - timedelta(days=7)
+    assert report.missing == ()
+    again = capture_universe(config, store, source, pacing, START)
+    assert again.start == START
+    assert calendars[1].covers_from == START - timedelta(days=7)

@@ -12,23 +12,22 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
-import re
 from collections.abc import Callable
 from typing import TypeVar
 
 import stockpicker.pickers
+from stockpicker.core.config import PICKER_KIND
 from stockpicker.pickers.interface import Picker, PickerSetup
 
 Factory = Callable[[PickerSetup], Picker]
 F = TypeVar("F", bound=Factory)
 
-_KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _KINDS: dict[str, Factory] = {}
 
 
 def register(kind: str) -> Callable[[F], F]:
     """Registers a factory under a kind name; a name taken twice is a ValueError."""
-    if not _KIND.fullmatch(kind):
+    if not PICKER_KIND.fullmatch(kind):
         raise ValueError(f"a picker kind is lower-case letters, digits and -, got {kind!r}")
 
     def add(factory: F) -> F:

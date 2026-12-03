@@ -4,7 +4,8 @@ Each trades only universe symbols the tick's snapshot prices, and keeps every
 weight within the position cap the briefing states.
 
 - `buy-and-hold-index`: at its first trade, the universe at the index's own
-  weighting, price weights as for the Dow; it never trades again.
+  weighting, price weights as for the Dow; it never trades again, so a symbol
+  unpriced at that tick is never bought.
 - `equal-weight`: rebalances to equal weights at every tick.
 - `random`: weights drawn afresh at every tick from its `seed` setting and the
   tick's sequence number, so one seed always gives the same draws.

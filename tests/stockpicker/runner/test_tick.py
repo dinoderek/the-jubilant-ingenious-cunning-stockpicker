@@ -10,14 +10,15 @@ import pytest
 
 from stockpicker.core.config import load_experiment
 from stockpicker.core.types import PriceSnapshot, TargetWeightOrder, Tick
+from stockpicker.data.store import MarketStore
 from stockpicker.ledger.events import FILL, Event, LedgerError, tick_event
 from stockpicker.ledger.replay import state_at
 from stockpicker.ledger.store import Ledger
 from stockpicker.pickers.briefing import Briefing
 from stockpicker.pickers.interface import Decision, PickerError, PickerSetup
 from stockpicker.pickers.registry import register
-from stockpicker.runner.tick import TICK_LOCK, RunnerError, run_due
-from tests.stockpicker.data.fakes import FakeSource
+from stockpicker.runner.tick import LATE, TICK_LOCK, UNCAPTURED, RunnerError, run_due
+from tests.stockpicker.data.fakes import FakeSource, bar, history
 from tests.stockpicker.runner.simulated import (
     AAPL,
     CLOSES,
@@ -102,6 +103,8 @@ def test_an_interrupted_tick_resumes_without_trading_twice(
         sim.step()
     monkeypatch.undo()
     assert steps(sim.events("sim.picker.1", 2))[-1].startswith("fill/")
+    # Resumed later in the window: the other runs share the recorded capture.
+    sim.clock.current += timedelta(minutes=10)
     resumed = sim.run()
     assert [(r.run, r.tick.sequence) for r in resumed] == [
         ("sim.picker.1", 2),
@@ -110,6 +113,92 @@ def test_an_interrupted_tick_resumes_without_trading_twice(
     ]
     for run in sim.runs:
         assert sim.events(run) == clean.events(run)
+
+
+def crash_before(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """Makes the ledger fail before recording `sim.picker.1`'s first `kind` event of tick 2."""
+    record = Ledger.record
+
+    def crash(ledger: Ledger, event: Event) -> bool:
+        if (event.run, event.tick, event.kind) == ("sim.picker.1", 2, kind):
+            raise RuntimeError("the process died")
+        return record(ledger, event)
+
+    monkeypatch.setattr(Ledger, "record", crash)
+
+
+@pytest.mark.parametrize(
+    ("kind", "recorded", "error"),
+    [
+        ("capture", ["tick", "execution"], UNCAPTURED),
+        ("orders", [*STEPS, "execution"], LATE),
+    ],
+)
+def test_a_tick_resumed_after_its_window_is_not_captured_or_decided_late(
+    tmp_path: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    recorded: list[str],
+    error: str,
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    sim.step()
+    crash_before(monkeypatch, kind)
+    with pytest.raises(RuntimeError):
+        sim.step()
+    monkeypatch.undo()
+    captures = len(sim.source.calls)
+    sim.clock.current = sim.events("sim.picker.1", 2)[0].at + timedelta(hours=4, minutes=1)
+    results = sim.run()
+    assert [(r.run, r.tick.sequence, r.skipped, r.fills, r.error) for r in results] == [
+        ("sim.picker.1", 2, False, 0, error),
+        ("sim.index", 2, True, 0, None),
+        ("sim.random", 2, True, 0, None),
+    ]
+    assert len(sim.source.calls) == captures
+    events = sim.events("sim.picker.1", 2)
+    assert steps(events) == recorded
+    if kind == "capture":
+        assert events[-1].data == {"fills": 0, "note": UNCAPTURED, "rejections": []}
+    else:
+        orders = next(e for e in events if e.step == "orders")
+        assert (orders.data["orders"], orders.data["error"]) == ([], LATE)
+    assert sim.run() == []
+
+
+def test_a_decision_recorded_in_its_window_still_fills_after_it(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    sim.step()
+    crash_before(monkeypatch, FILL)
+    with pytest.raises(RuntimeError):
+        sim.step()
+    monkeypatch.undo()
+    sim.clock.current = sim.events("sim.picker.1", 2)[0].at + timedelta(hours=5)
+    resumed = sim.run()[0]
+    assert (resumed.run, resumed.tick.sequence, resumed.error) == ("sim.picker.1", 2, None)
+    assert resumed.fills > 0
+
+
+def test_a_resumed_tick_keeps_its_recorded_snapshot(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    sim.step()
+    crash_before(monkeypatch, "valuation")
+    with pytest.raises(RuntimeError):
+        sim.step()
+    monkeypatch.undo()
+    snapshot = sim.events("sim.picker.1", 2)[2]
+    assert snapshot.data["prices"]["AAPL"] == "11.00000000"
+    # A capture running alongside stores a revised bar fetched before the snapshot instant.
+    revised = sim.clock.current - timedelta(seconds=1)
+    MarketStore(sim.data).write({AAPL: history(bar(CLOSES[4], "99"))}, revised, "other")
+    assert sim.run()[0].tick.sequence == 2
+    fills = [e for e in sim.events("sim.picker.1", 2) if e.step == "fill/AAPL"]
+    assert [f.data["price"] for f in fills] == ["11.00000000"]
 
 
 def test_a_missed_decision_window_is_recorded_as_skipped(tmp_path: Path, data_dir: Path) -> None:

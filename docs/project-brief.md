@@ -19,10 +19,10 @@ picker interface and broker.
 
 The repo has its guard rails (`./dev`, the gate lanes, CI and the docs
 check). `sp capture` stores daily Yahoo bars point in time. `sp run create`
-and `sp tick` run the baselines end to end: each tick is captured, valued,
-decided, filled at its snapshot and recorded in the ledger, which backs
-`sp state` and `sp tick show`. The Claude picker, research and the report come
-next.
+and `sp tick` run baseline pickers end to end: each tick is captured, valued,
+decided, filled and recorded; the ledger backs `sp state` and
+`sp tick show`. The MVP experiment awaits the Claude picker;
+research and the report come next.
 
 ## Scope
 
