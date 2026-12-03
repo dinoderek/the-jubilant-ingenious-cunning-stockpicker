@@ -19,12 +19,12 @@ Each is a package under `src/stockpicker/`.
 
 ## Layers
 
-Imports run one way: `core`, then `data`, `ledger` and `broker`, then
-`pickers` and `research`, then `runner`, then `cli`. A lower layer never knows
-what drives it, so each can be tested with fakes of the layers below. The
-`imports` lane enforces the rules in `scripts/import-rules.tsv`, including no
-cycles between modules or between packages of one layer. `devtools` and
-`stockpicker` never import each other.
+Imports run one way, from the lowest layer (core types and the clock) up to
+the command line; which package sits in which layer is in
+`scripts/import-rules.tsv`, which the `imports` lane enforces. A lower layer
+never knows what drives it, so each can be tested with fakes of the layers
+below, and nothing forms a cycle. The dev tooling and the harness stay
+independent of each other.
 
 ## Binding decisions
 

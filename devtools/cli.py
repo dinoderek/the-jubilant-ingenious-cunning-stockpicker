@@ -47,7 +47,7 @@ def check(root: Path, args: list[str], out: TextIO, err: TextIO) -> int:
 
 
 def worktrees(root: Path, args: list[str], out: TextIO, err: TextIO) -> int:
-    if len(args) != 2 or args[0] not in ("create", "release"):
+    if len(args) != len(("action", "branch")) or args[0] not in ("create", "release"):
         err.write("usage: ./dev worktree create|release <branch>\n")
         return 2
     action = worktree.create if args[0] == "create" else worktree.release

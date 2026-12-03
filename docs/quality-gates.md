@@ -51,8 +51,9 @@ Each row of a baseline in `scripts/baselines/` tolerates up to its count of
 one rule's findings in one file. Above the count the lane fails; below it the
 lane also fails until the row is lowered or deleted.
 An inline suppression is a `lint` finding of rule `suppression`, so it needs a
-row: any comment ruff, mypy, coverage or the formatter honours to skip a check,
-and any use of pytest-socket's markers or fixture that re-enable the network.
+row. What counts is listed in `devtools/checks/tools.py`: the suppression
+comments of ruff, mypy, coverage and the formatter, `typing.no_type_check`,
+and pytest-socket's markers and fixture that re-enable the network.
 
 Adding a row, raising a count, lowering a threshold, switching off a linter
 rule or loosening a doc row is a hard stop: it needs the operator's agreement,

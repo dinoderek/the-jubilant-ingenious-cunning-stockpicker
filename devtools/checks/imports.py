@@ -16,6 +16,7 @@ from devtools import baseline
 
 RULES = "scripts/import-rules.tsv"
 BASELINE = "scripts/baselines/imports.tsv"
+COLUMNS = 3  # kind, name, members
 
 
 @dataclass
@@ -51,7 +52,7 @@ def load_rules(path: Path) -> Rules:
         if not line.strip() or line.startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != 3 or fields[0] not in ("layer", "forbid"):
+        if len(fields) != COLUMNS or fields[0] not in ("layer", "forbid"):
             raise RulesError(f"{path.name}:{number}: want `layer|forbid<TAB>name<TAB>a,b`")
         members = [m for m in fields[2].split(",") if m]
         target = rules.layers if fields[0] == "layer" else rules.forbids

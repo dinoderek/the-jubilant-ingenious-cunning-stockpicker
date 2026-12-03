@@ -32,9 +32,12 @@ extend-exclude = [".test-ai-results"]
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PT", "PTH", "PL"]
 # The complexity lane owns the per-function limits (branches, returns,
-# statements, arguments), so pylint's overlapping counts are off. PLR2004
-# (magic-value comparison) is off because tests compare with literals.
-ignore = ["PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004"]
+# statements, arguments), so pylint's overlapping counts are off.
+ignore = ["PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests compare results with literal values.
+"tests/**" = ["PLR2004"]
 
 [tool.mypy]
 strict = true

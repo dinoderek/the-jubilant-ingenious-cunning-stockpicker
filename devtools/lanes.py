@@ -16,6 +16,7 @@ from devtools import repo
 REGISTRY = "scripts/lanes.tsv"
 RESULTS = ".test-ai-results"
 GATES = ("required", "extra")
+COLUMNS = 4  # name, gate, triggers, command
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ def load(path: Path) -> list[Lane]:
         if not line.strip() or line.startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != 4 or fields[1] not in GATES or not fields[3].strip():
+        if len(fields) != COLUMNS or fields[1] not in GATES or not fields[3].strip():
             raise RegistryError(
                 f"{path.name}:{number}: want `name<TAB>required|extra<TAB>triggers<TAB>command`"
             )

@@ -26,6 +26,8 @@ TRACKER = (
 )
 ITEM_ID = re.compile(r"(?<![\w-])[pt]\d+\b")
 SKIP_TRACKER = ("uv.lock",)
+# Fields per registry row, by kind.
+COLUMNS = {"budget": 3, "set": 4, "exempt": 2, "ephemeral": 2}
 
 
 @dataclass
@@ -51,14 +53,14 @@ def load_registry(path: Path) -> Registry:
             continue
         fields = line.split("\t")
         kind = fields[0]
-        if kind == "budget" and len(fields) == 3 and fields[2].isdigit():
+        if kind == "budget" and len(fields) == COLUMNS[kind] and fields[2].isdigit():
             if fields[1] == "*":
                 registry.default = int(fields[2])
             else:
                 registry.budgets[fields[1]] = int(fields[2])
-        elif kind == "set" and len(fields) == 4 and fields[2].isdigit():
+        elif kind == "set" and len(fields) == COLUMNS[kind] and fields[2].isdigit():
             registry.sets[fields[1]] = (int(fields[2]), [m for m in fields[3].split(",") if m])
-        elif kind in ("exempt", "ephemeral") and len(fields) == 2:
+        elif kind in ("exempt", "ephemeral") and len(fields) == COLUMNS[kind]:
             getattr(registry, kind).append(fields[1])
         else:
             raise RegistryError(f"{path.name}:{number}: unknown or malformed row")

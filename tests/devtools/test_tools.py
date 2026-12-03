@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from devtools.checks import tools
 from tests.conftest import CONFIG, write
 
@@ -95,6 +97,50 @@ def test_a_socket_opener_without_a_baseline_row_fails(tmp_path: Path) -> None:
     write(tmp_path, {"test_a.py": source})
     errors = tools.lint_check(tmp_path, check_args())
     assert errors == [f"test_a.py: suppression: line 4: {marker}"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# my" + "py: disable-error-code=no-untyped-def",
+        "# my" + "py: allow-untyped-defs",
+        "# fla" + "ke8: noqa",
+        "# ru" + "ff: disable[F401]",
+        "# ru" + "ff: enable[F401]",
+    ],
+)
+def test_suppressions_count_whole_file_and_range_directives(line: str) -> None:
+    assert len(tools.suppressions("a.py", line + "\nx = 1\n")) == 1
+
+
+def test_suppressions_count_typing_opt_outs() -> None:
+    source = "import typing\n\n\n@typing." + "no_type_check\ndef f(x):\n    return x\n"
+    assert [f.message for f in tools.suppressions("a.py", source)] == ["line 4: no_type_check"]
+
+
+def test_suppressions_count_opt_out_fixtures_named_as_strings() -> None:
+    fixture = "socket" + "_enabled"
+    source = (
+        f"import pytest\n\n\n@pytest.mark.usefixtures({fixture!r})\ndef test_a() -> None:\n"
+        f"    pass\n\n\ndef test_b(request: pytest.FixtureRequest) -> None:\n"
+        f"    request.getfixturevalue({fixture!r})\n    print({fixture!r})\n"
+    )
+    assert [f.message for f in tools.suppressions("t.py", source)] == [
+        f"line 4: usefixtures({fixture!r})",
+        f"line 10: getfixturevalue({fixture!r})",
+    ]
+
+
+def test_an_opt_out_fixture_string_without_a_baseline_row_fails(tmp_path: Path) -> None:
+    fixture = "socket" + "_enabled"
+    source = (
+        f"import pytest\n\n\n@pytest.mark.usefixtures({fixture!r})\n"
+        "def test_a() -> None:\n    pass\n"
+    )
+    write(tmp_path, {"test_a.py": source})
+    assert tools.lint_check(tmp_path, check_args()) == [
+        f"test_a.py: suppression: line 4: usefixtures({fixture!r})"
+    ]
 
 
 def test_suppressions_skip_files_that_do_not_tokenize() -> None:

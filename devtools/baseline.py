@@ -12,6 +12,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+COLUMNS = 3  # path, rule, count
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -38,7 +40,7 @@ def load(path: Path) -> dict[tuple[str, str], int]:
         if not line.strip() or line.startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != 3 or not fields[2].isdigit() or int(fields[2]) < 1:
+        if len(fields) != COLUMNS or not fields[2].isdigit() or int(fields[2]) < 1:
             raise BaselineError(f"{path.name}:{number}: want `path<TAB>rule<TAB>count>0`")
         key = (fields[0], fields[1])
         if key in rows:

@@ -7,6 +7,7 @@ the repository's own settings at a fixture.
 from __future__ import annotations
 
 import argparse
+import ast
 import io
 import json
 import re
@@ -18,17 +19,22 @@ from devtools import baseline, repo
 
 LINT_BASELINE = "scripts/baselines/lint.tsv"
 TYPES_BASELINE = "scripts/baselines/types.tsv"
-# Comments a tool honours to skip a check: ruff, mypy, coverage (whose
-# default pattern makes the colon optional), and the formatter's fmt, yapf
-# and isort directives.
+# Comments a tool honours to skip a check: ruff's and flake8's (any `ruff:`
+# directive, including disable and enable ranges), mypy's (any inline
+# `mypy:` config), coverage's (whose default pattern makes the colon
+# optional), and the formatter's fmt, yapf and isort directives.
 SUPPRESSION = re.compile(
-    r"#\s*(noqa\b|type:\s*ignore\b|pragma[:\s]?\s*no\s*(cover|branch)\b|ruff:\s*noqa\b"
-    r"|mypy:\s*ignore-errors\b|fmt:\s*(off|skip)\b|yapf:\s*disable\b"
-    r"|isort:\s*(skip|off|skip_file)\b)",
+    r"#\s*(noqa\b|type:\s*ignore\b|pragma[:\s]?\s*no\s*(cover|branch)\b|ruff:|flake8:\s*noqa\b"
+    r"|mypy:|fmt:\s*(off|skip)\b|yapf:\s*disable\b|isort:\s*(skip|off|skip_file)\b)",
     re.IGNORECASE,
 )
-# pytest-socket names that let a test reach the network despite the unit lane.
-SOCKET_OPENERS = frozenset({"enable_socket", "socket_enabled", "allow_hosts"})
+# Names that switch a check off: typing's opt-out of type checking, and
+# pytest-socket's markers and fixture that let a test reach the network.
+OPT_OUTS = frozenset(
+    {"no_type_check", "no_type_check_decorator", "enable_socket", "socket_enabled", "allow_hosts"}
+)
+# Calls that name a fixture in a string, so an opt-out fixture hides from the name scan.
+FIXTURE_CALLS = frozenset({"usefixtures", "getfixturevalue"})
 
 
 def options(prog: str, root: Path, args: list[str]) -> argparse.Namespace:
@@ -72,17 +78,37 @@ def format_check(root: Path, args: list[str]) -> list[str]:
 
 
 def suppressions(path: str, source: str) -> list[baseline.Finding]:
-    """Inline suppressions, and uses of a socket opener: each needs a baseline row."""
-    found: list[baseline.Finding] = []
+    """Inline suppressions and opt-outs: each needs a baseline row."""
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+        tree = ast.parse(source)
     except tokenize.TokenError, SyntaxError:
-        return found
-    for token in tokens:
-        comment = token.type == tokenize.COMMENT and SUPPRESSION.search(token.string)
-        if comment or (token.type == tokenize.NAME and token.string in SOCKET_OPENERS):
-            text = token.string.strip()
-            found.append(baseline.Finding(path, "suppression", f"line {token.start[0]}: {text}"))
+        return []
+    hits = [
+        (token.start[0], token.string.strip())
+        for token in tokens
+        if (token.type == tokenize.COMMENT and SUPPRESSION.search(token.string))
+        or (token.type == tokenize.NAME and token.string in OPT_OUTS)
+    ]
+    hits += fixture_opt_outs(tree)
+    return [
+        baseline.Finding(path, "suppression", f"line {line}: {text}") for line, text in sorted(hits)
+    ]
+
+
+def fixture_opt_outs(tree: ast.AST) -> list[tuple[int, str]]:
+    """Opt-out fixtures named as strings, as in usefixtures("socket_enabled")."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name not in FIXTURE_CALLS:
+            continue
+        for arg in node.args:
+            if isinstance(arg, ast.Constant) and arg.value in OPT_OUTS:
+                found.append((arg.lineno, f"{name}({arg.value!r})"))
     return found
 
 

@@ -152,12 +152,12 @@ def pr_merged_at(main: Path, branch: str, tip: str) -> str:
         ],
         cwd=main,
     )
-    fields = done.output.split()
-    if done.code != 0 or len(fields) != 2 or fields[0] != "MERGED":
+    state, _, head = done.output.strip().partition(" ")
+    if done.code != 0 or state != "MERGED" or not head:
         return "it is not merged and has no merged PR"
-    if fields[1] != tip:
+    if head != tip:
         return (
-            f"it has commits after its merged PR ({fields[1][:7]});"
+            f"it has commits after its merged PR ({head[:7]});"
             " push them or delete it with git branch -D"
         )
     return ""
