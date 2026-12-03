@@ -1,8 +1,9 @@
 """Executes one tick's target weights at the tick's price snapshot.
 
 The broker is pure: the same portfolio, snapshot, targets and rules always
-give the same orders, fills and rejections, and the order the targets are
-listed in changes nothing. Recording the result is the caller's job.
+give the same orders, fills and rejections. The order the targets are listed
+in changes no order or fill; rejections come back in that order. Recording
+the result is the caller's job.
 
 - A weight is a fraction of the portfolio's value at the snapshot, before
   trading. Holdings no target names are left alone.
@@ -11,11 +12,17 @@ listed in changes nothing. Recording the result is the caller's job.
 - If the targets that pass, plus the holdings they leave alone, come to more
   than the whole value, every target that would buy is rejected and the
   others still trade. Nothing is scaled.
+- A trade's cost comes out of its weight's change: a buy spends, cost
+  included, at most the gap between its target and its holding, and a sell
+  frees, net of cost, at least that gap. So a buy quantity rounds down and a
+  sell quantity up, to the share step, and targets coming to the whole value
+  stay affordable. A target of zero sells the whole holding.
 - Sells fill before buys, each in symbol order, so sales fund purchases. A
-  buy whose amount plus cost exceeds the cash left is rejected.
-- Every fill is at exactly the snapshot price. A quantity is rounded down to
-  the share step; a target of zero sells the whole holding. A trade costs its
-  notional value times the cost rate, paid in cash. Money is never rounded.
+  buy the cash left cannot cover is rejected: only a sell capped at its whole
+  holding frees less than its gap.
+- Every fill is at exactly the snapshot price. A trade costs its notional
+  value times the cost rate, paid in cash. Money is never rounded, so snapshot
+  prices may have at most `MAX_PRICE_PLACES` decimal places.
 """
 
 from __future__ import annotations
@@ -23,7 +30,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Context, Decimal, Inexact, localcontext
+from decimal import ROUND_DOWN, ROUND_UP, Context, Decimal, Inexact, localcontext
 from enum import StrEnum
 
 from stockpicker.broker.rules import Rules
@@ -35,8 +42,11 @@ from stockpicker.core.types import (
     TargetWeightOrder,
 )
 
-# Enough digits that sums and products of prices, quantities and amounts are
-# exact; the trap makes any rounding outside `_shares` an error, not a drift.
+MAX_PRICE_PLACES = 8
+# Sizing trades may round; filling them may not. With bounded price places,
+# 60 digits keep sums and products of prices, quantities and money exact, and
+# the trap makes any rounding while filling an error, not a drift.
+_SIZING = Context(prec=60)
 _EXACT = Context(prec=60, traps=[Inexact])
 
 
@@ -117,17 +127,17 @@ def execute(
     rules: Rules,
 ) -> Execution:
     """Turns target weights into orders and fills them at the snapshot (module docstring)."""
-    with localcontext(_EXACT):
-        unpriced = sorted(
-            s for s, q in portfolio.positions.items() if q and s not in snapshot.prices
-        )
-        if unpriced:
-            detail = f"no snapshot price for holdings {', '.join(unpriced)}, so no value"
-            reject_all = (Rejection(t, RejectReason.UNPRICED_HOLDING, detail) for t in targets)
-            return Execution((), (), tuple(reject_all), portfolio)
-        rejected: dict[int, Rejection] = {}
-        passed = _screen(targets, snapshot, rules, rejected)
+    _check_places(snapshot)
+    unpriced = sorted(s for s in portfolio.positions if s not in snapshot.prices)
+    if unpriced:
+        detail = f"no snapshot price for holdings {', '.join(unpriced)}, so no value"
+        reject_all = (Rejection(t, RejectReason.UNPRICED_HOLDING, detail) for t in targets)
+        return Execution((), (), tuple(reject_all), portfolio)
+    rejected: dict[int, Rejection] = {}
+    passed = _screen(targets, snapshot, rules, rejected)
+    with localcontext(_SIZING):
         orders = _orders(portfolio, snapshot, passed, rules, rejected)
+    with localcontext(_EXACT):
         book = _Book(portfolio)
         fills = [book.fill(o, snapshot, rules, rejected) for o in orders]
         done = [f for f in fills if f is not None]
@@ -137,6 +147,14 @@ def execute(
             rejections=tuple(rejected[i] for i in sorted(rejected)),
             portfolio=book.state(),
         )
+
+
+def _check_places(snapshot: PriceSnapshot) -> None:
+    for symbol, price in sorted(snapshot.prices.items()):
+        exponent = price.normalize().as_tuple().exponent
+        if isinstance(exponent, int) and exponent < -MAX_PRICE_PLACES:
+            places = MAX_PRICE_PLACES
+            raise ValueError(f"{symbol} price {price} has more than {places} decimal places")
 
 
 def _screen(
@@ -221,17 +239,19 @@ def _order(
     price = snapshot.prices[target.symbol]
     if target.weight == 0:
         return Order(target, Side.SELL, held) if held > 0 else None
-    change = target.weight * value - held * price
-    quantity = _shares(abs(change), price, rules.quantity_step)
-    if quantity == 0:
-        return None
-    return Order(target, Side.BUY if change > 0 else Side.SELL, quantity)
+    gap = target.weight * value - held * price
+    step, rate = rules.quantity_step, rules.cost_rate
+    if gap > 0:
+        quantity, side = _shares(gap, price * (1 + rate), step, ROUND_DOWN), Side.BUY
+    else:
+        quantity, side = min(held, _shares(-gap, price * (1 - rate), step, ROUND_UP)), Side.SELL
+    return None if quantity == 0 else Order(target, side, quantity)
 
 
-def _shares(amount: Decimal, price: Decimal, step: Decimal) -> Decimal:
-    """The whole steps of shares `amount` buys at `price`: the one place that rounds."""
-    with localcontext(Context(prec=60, rounding=ROUND_DOWN)):
-        return _tidy((amount / price).quantize(step))
+def _shares(amount: Decimal, unit: Decimal, step: Decimal, rounding: str) -> Decimal:
+    """`amount` over the cash per share, rounded to the share step in one direction."""
+    with localcontext(Context(prec=60, rounding=rounding)):
+        return _tidy((amount / unit).quantize(step))
 
 
 def _tidy(number: Decimal) -> Decimal:
@@ -273,4 +293,4 @@ class _Book:
 
     def state(self) -> PortfolioState:
         held = {s: q for s, q in sorted(self.positions.items()) if q != 0}
-        return PortfolioState(self.cash, held)
+        return PortfolioState(Money(_tidy(self.cash.amount), self.cash.currency), held)

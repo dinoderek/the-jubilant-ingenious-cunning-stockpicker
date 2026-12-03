@@ -36,6 +36,7 @@ def test_a_config_that_allows_shorting_is_refused() -> None:
     ("cost", "cap", "message"),
     [
         ("-1", "0.2", "trade cost"),
+        ("10000", "0.2", "trade cost"),
         ("NaN", "0.2", "trade cost"),
         ("5", "0", "position cap"),
         ("5", "1.5", "position cap"),

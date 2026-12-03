@@ -14,11 +14,14 @@ from stockpicker.core.types import (
     parse_symbol,
 )
 
-AAPL, IBM, KO, MSFT, XOM = (parse_symbol(s) for s in ("AAPL", "IBM", "KO", "MSFT", "XOM"))
-UNIVERSE = frozenset({AAPL, IBM, KO, MSFT})
+AAPL, IBM, JNJ, KO, MSFT, XOM = (
+    parse_symbol(s) for s in ("AAPL", "IBM", "JNJ", "KO", "MSFT", "XOM")
+)
+UNIVERSE = frozenset({AAPL, IBM, JNJ, KO, MSFT})
 AS_OF = datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
 RULES = Rules(UNIVERSE, Decimal(5), Decimal("0.2"), fractional_shares=True)
 OPEN_RULES = Rules(UNIVERSE, Decimal(5), Decimal(1), fractional_shares=True)
+WHOLE_RULES = Rules(UNIVERSE, Decimal(5), Decimal("0.2"), fractional_shares=False)
 
 
 def d(text: str | int) -> Decimal:
@@ -44,13 +47,18 @@ def traded(result: Execution) -> list[tuple[str, Side, Decimal, Decimal, Decimal
     ]
 
 
+def sides(result: Execution) -> list[tuple[str, Side]]:
+    return [(f.order.symbol, f.order.side) for f in result.fills]
+
+
 def reasons(result: Execution) -> list[tuple[str, RejectReason]]:
     return [(r.target.symbol, r.reason) for r in result.rejections]
 
 
-def test_buys_from_cash_fill_at_the_snapshot_price_with_costs() -> None:
+def test_a_buy_spends_its_weight_with_the_cost_inside_it() -> None:
+    # Value 100,050: AAPL's 0.2 is 20,010, which buys 100 shares at 200 plus 10 of cost.
     result = execute(
-        state(100_000),
+        state(100_050),
         snapshot(AAPL=200, MSFT=400),
         [target(MSFT, "0.1"), target(AAPL, "0.2")],
         RULES,
@@ -61,22 +69,23 @@ def test_buys_from_cash_fill_at_the_snapshot_price_with_costs() -> None:
     ]
     assert all(f.price == f.notional.amount / f.order.quantity for f in result.fills)
     assert result.orders == tuple(f.order for f in result.fills)
-    assert result.portfolio == state(69_985, AAPL=100, MSFT=25)
+    assert result.portfolio == state(70_035, AAPL=100, MSFT=25)
     assert result.rejections == ()
 
 
-def test_a_lower_weight_sells_down_and_the_proceeds_pay_the_cost() -> None:
-    result = execute(state(80_000, AAPL=100), snapshot(AAPL=200), [target(AAPL, "0.05")], RULES)
+def test_a_sell_frees_its_weight_net_of_the_cost() -> None:
+    # Value 100,150: AAPL holds 20,000 against a target of 5,007.5, so 14,992.5 must be freed.
+    result = execute(state(80_150, AAPL=100), snapshot(AAPL=200), [target(AAPL, "0.05")], RULES)
     assert traded(result) == [("AAPL", Side.SELL, d(75), d(15_000), d("7.5"))]
     assert result.fills[0].cash_change == Money(d("14992.5"))
-    assert result.portfolio == state("94992.5", AAPL=25)
+    assert result.portfolio == state("95142.5", AAPL=25)
 
 
 def test_a_rebalance_sells_first_so_the_proceeds_fund_the_buys() -> None:
     result = execute(
         state(0, AAPL=100),
         snapshot(AAPL=100, KO=50),
-        [target(KO, "0.5"), target(AAPL, "0")],
+        [target(KO, "0.50025"), target(AAPL, "0")],
         OPEN_RULES,
     )
     assert traded(result) == [
@@ -87,16 +96,42 @@ def test_a_rebalance_sells_first_so_the_proceeds_fund_the_buys() -> None:
     assert result.portfolio == state("4992.5", KO=100)
 
 
-def test_fractional_quantities_round_down_and_cash_stays_exact() -> None:
+def test_a_fractional_buy_rounds_down_and_cash_stays_exact() -> None:
     result = execute(state(1_000), snapshot(AAPL=3), [target(AAPL, "0.1")], RULES)
-    assert traded(result) == [("AAPL", Side.BUY, d("33.333333"), d("99.999999"), d("0.0499999995"))]
-    assert result.portfolio == state("899.9500010005", AAPL="33.333333")
+    assert traded(result) == [("AAPL", Side.BUY, d("33.316674"), d("99.950022"), d("0.049975011"))]
+    assert result.portfolio == state("900.000002989", AAPL="33.316674")
+
+
+def test_a_fractional_sell_rounds_up_so_it_frees_the_whole_gap() -> None:
+    result = execute(state(970, AAPL=10), snapshot(AAPL=3), [target(AAPL, "0.01")], RULES)
+    assert traded(result) == [("AAPL", Side.SELL, d("6.670002"), d("20.010006"), d("0.010005003"))]
+    assert result.portfolio == state("990.000000997", AAPL="3.329998")
 
 
 def test_without_fractional_shares_quantities_are_whole() -> None:
-    whole = Rules(UNIVERSE, Decimal(5), Decimal("0.2"), fractional_shares=False)
-    result = execute(state(1_000), snapshot(AAPL=3), [target(AAPL, "0.1")], whole)
+    result = execute(state(1_000), snapshot(AAPL=3), [target(AAPL, "0.1")], WHOLE_RULES)
     assert result.portfolio == state("900.9505", AAPL=33)
+
+
+def test_weights_coming_to_the_whole_value_all_fill_from_cash() -> None:
+    names = (AAPL, IBM, JNJ, KO, MSFT)
+    prices = snapshot(AAPL="187.43", IBM="201.07", JNJ="155.9", KO="61.5", MSFT="415.2")
+    result = execute(state(100_000), prices, [target(s, "0.2") for s in names], RULES)
+    assert result.rejections == ()
+    assert [f.order.symbol for f in result.fills] == list(names)
+    assert d(0) <= result.portfolio.cash.amount < d("0.01")
+
+
+def test_a_rebalance_to_the_whole_value_all_fills() -> None:
+    result = execute(
+        state(0, AAPL=100, KO=100),
+        snapshot(AAPL=100, KO=50, MSFT=30),
+        [target(AAPL, "0.4"), target(KO, "0.3"), target(MSFT, "0.3")],
+        OPEN_RULES,
+    )
+    assert result.rejections == ()
+    assert sides(result) == [("AAPL", Side.SELL), ("KO", Side.SELL), ("MSFT", Side.BUY)]
+    assert d(0) <= result.portfolio.cash.amount < d("0.01")
 
 
 def test_a_target_already_met_or_too_small_to_trade_places_no_order() -> None:
@@ -104,7 +139,7 @@ def test_a_target_already_met_or_too_small_to_trade_places_no_order() -> None:
         state(9_000, AAPL=10),
         snapshot(AAPL=100, KO=1_000_000_000, MSFT=100),
         [target(AAPL, "0.1"), target(KO, "0.000001"), target(MSFT, "0")],
-        Rules(UNIVERSE, Decimal(5), Decimal("0.2"), fractional_shares=False),
+        WHOLE_RULES,
     )
     assert result.orders == ()
     assert result.rejections == ()
@@ -120,7 +155,7 @@ def test_a_symbol_not_named_keeps_its_position() -> None:
     )
     assert result.portfolio.positions[KO] == 10
     assert MSFT not in result.portfolio.positions
-    assert [f.order.symbol for f in result.fills] == ["MSFT", "AAPL"]
+    assert sides(result) == [("MSFT", Side.SELL), ("AAPL", Side.BUY)]
 
 
 @pytest.mark.parametrize(
@@ -139,7 +174,7 @@ def test_a_target_breaking_a_constraint_is_rejected_and_the_rest_still_fill(
     assert reasons(result) == [(bad.symbol, reason)]
     assert result.rejections[0].target == bad
     assert result.rejections[0].detail
-    assert traded(result) == [("MSFT", Side.BUY, d(10), d(1_000), d("0.5"))]
+    assert sides(result) == [("MSFT", Side.BUY)]
 
 
 def test_a_symbol_named_twice_is_rejected_both_times() -> None:
@@ -149,7 +184,7 @@ def test_a_symbol_named_twice_is_rejected_both_times() -> None:
         ("AAPL", RejectReason.DUPLICATE_SYMBOL),
         ("AAPL", RejectReason.DUPLICATE_SYMBOL),
     ]
-    assert [f.order.symbol for f in result.fills] == ["MSFT"]
+    assert sides(result) == [("MSFT", Side.BUY)]
 
 
 def test_weights_over_the_whole_value_reject_every_buy() -> None:
@@ -180,25 +215,27 @@ def test_holdings_left_alone_count_towards_the_total_and_sells_still_fill() -> N
         ("IBM", RejectReason.WEIGHTS_OVER_TOTAL),
     ]
     assert "exceed the value 100000" in result.rejections[0].detail
-    assert traded(result) == [("MSFT", Side.SELL, d(40), d(20_000), d(10))]
-    assert result.portfolio == state(29_990, KO=500, MSFT=40)
+    assert sides(result) == [("MSFT", Side.SELL)]
+    assert result.portfolio.positions[KO] == 500
 
 
 def test_a_buy_the_remaining_cash_cannot_cover_is_rejected() -> None:
+    # Selling all of AAPL frees 999.5, less than its 999.9 gap, so KO's buy is short.
     result = execute(
-        state(10_000),
-        snapshot(AAPL=100, MSFT=100),
-        [target(MSFT, "0.5"), target(AAPL, "0.5")],
+        state(0, AAPL=10),
+        snapshot(AAPL=100, KO=100),
+        [target(KO, "0.9999"), target(AAPL, "0.0001")],
         OPEN_RULES,
     )
-    assert traded(result) == [("AAPL", Side.BUY, d(50), d(5_000), d("2.5"))]
-    assert reasons(result) == [("MSFT", RejectReason.INSUFFICIENT_CASH)]
-    assert result.rejections[0].detail == "needs 5002.5 with its cost; 4997.5 is left"
-    assert result.portfolio == state("4997.5", AAPL=50)
+    assert traded(result) == [("AAPL", Side.SELL, d(10), d(1_000), d("0.5"))]
+    assert reasons(result) == [("KO", RejectReason.INSUFFICIENT_CASH)]
+    assert result.rejections[0].detail == "needs 999.8999001 with its cost; 999.5 is left"
+    assert result.portfolio == state("999.5")
 
 
-def test_a_holding_with_no_price_rejects_every_target() -> None:
-    held = state(10_000, IBM=5)
+@pytest.mark.parametrize("quantity", ["5", "0"])
+def test_a_holding_with_no_price_rejects_every_target(quantity: str) -> None:
+    held = state(10_000, IBM=quantity)
     result = execute(held, snapshot(AAPL=100), [target(AAPL, "0.1"), target(IBM, "0")], RULES)
     assert reasons(result) == [
         ("AAPL", RejectReason.UNPRICED_HOLDING),
@@ -224,10 +261,17 @@ def test_the_same_inputs_give_identical_results_whatever_the_target_order() -> N
     shuffled = execute(portfolio, prices, list(reversed(targets)), RULES)
     assert shuffled.fills == first.fills
     assert shuffled.portfolio == first.portfolio
-    assert sorted(reasons(shuffled)) == sorted(reasons(first))
+    assert reasons(shuffled) == list(reversed(reasons(first)))
 
 
-def test_arithmetic_that_would_round_money_fails_instead() -> None:
-    long_price = "1." + "1" * 59
+def test_a_snapshot_price_with_too_many_places_is_refused() -> None:
+    eight = execute(state(1_000), snapshot(AAPL="1.123456780000"), [], RULES)
+    assert eight.portfolio == state(1_000)
+    with pytest.raises(ValueError, match=r"AAPL price 1\.123456789 has more than 8 decimal"):
+        execute(state(1_000), snapshot(AAPL="1.123456789"), [], RULES)
+
+
+def test_a_fill_that_would_round_money_fails_instead() -> None:
+    sixty_digits = "9" * 12 + "." + "9" * 48
     with pytest.raises(Inexact):
-        execute(state(10_000), snapshot(AAPL=long_price), [target(AAPL, "0.1")], RULES)
+        execute(state(sixty_digits, AAPL=1), snapshot(AAPL=1), [target(AAPL, "0")], RULES)

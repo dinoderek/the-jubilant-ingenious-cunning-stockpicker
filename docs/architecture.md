@@ -33,9 +33,9 @@ never knows what drives it.
 - **Point in time.** Every stored bar carries its event time and fetch time;
   a query as of T returns neither kind of time after T.
 - **Deterministic fills.** Orders fill at the tick's one price snapshot, in
-  the same tick; nothing is pending. Weights are fractions of pre-trade value;
-  a target breaking a constraint is rejected with a reason, never scaled; sells
-  fill first.
+  the same tick; prices have at most 8 decimal places. Weights are
+  fractions of pre-trade value, costs included; breaking targets are rejected
+  with a reason, never scaled.
 - **The ledger is the record.** State at any tick is replayed from events.
 - **Research is pushed.** The harness fixes each tick's research set; a
   picker cannot request research.

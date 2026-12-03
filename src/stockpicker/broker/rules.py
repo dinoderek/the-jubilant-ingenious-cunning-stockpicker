@@ -29,8 +29,9 @@ class Rules:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "universe", frozenset(self.universe))
-        if not self.trade_cost_bps.is_finite() or self.trade_cost_bps < 0:
-            raise ValueError(f"trade cost must be a non-negative number, got {self.trade_cost_bps}")
+        cost = self.trade_cost_bps
+        if not cost.is_finite() or not 0 <= cost < BPS:
+            raise ValueError(f"trade cost must be at least 0 and under {BPS} bps, got {cost}")
         cap = self.max_position_weight
         if not cap.is_finite() or not 0 < cap <= 1:
             raise ValueError(f"the position cap must be above 0 and at most 1, got {cap}")
