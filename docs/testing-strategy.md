@@ -6,12 +6,12 @@
 
 | Layer | Proves | How |
 | --- | --- | --- |
-| Unit | One function or module's behaviour | Plain inputs and `tmp_path` fixtures; no subprocess unless the code under test runs one |
-| Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch git repos with a local bare remote, fake binaries on `PATH`, fixture data |
-| Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, which only its extra lane runs, by name, never in CI |
+| Unit | One function or module's behaviour | Plain inputs and `tmp_path`; no subprocess unless the code runs one |
+| Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch repos with a local bare remote, fake binaries, fixture data |
+| Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, run only by its extra lane |
 
-Both unit and integration tests run in the `unit` and `coverage` lanes.
-Put a claim in the cheapest layer that can prove it.
+Unit and integration tests run in the `unit` and `coverage` lanes. Put a
+claim in the cheapest layer that can prove it.
 
 ## Rules
 
@@ -25,16 +25,16 @@ Put a claim in the cheapest layer that can prove it.
   `tests/stockpicker/data/fakes.py`; a simulated experiment on a fake clock in
   `tests/stockpicker/runner/simulated.py`; the fake `claude` in
   `tests/stockpicker/pickers/fake_claude.py`, on `PATH` in every non-live test.
+- **Golden ledger.** The simulated experiment's ledger must match the files
+  in `tests/stockpicker/runner/golden/`; regenerate them only on purpose,
+  with `uv run python -m tests.stockpicker.runner.golden`.
 - **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
-  `$STOCKPICKER_DATA` at a temporary directory; never build a data directory
-  anywhere else.
-- **Fixtures are built in the test.** Write fixture files under `tmp_path`;
-  a fixture that would trip a repo check itself, such as a tracker reference,
-  is assembled from pieces.
-- **Determinism.** No sleeps for ordering, no wall-clock assertions, no
-  dependence on test order; time comes from a fake clock.
-- **Git in tests** uses the identity in `tests/conftest.py` and no user
-  config.
+  `$STOCKPICKER_DATA` at a temporary directory; build no other.
+- **Fixtures are built in the test,** under `tmp_path`; one that would trip
+  a repo check itself, such as a tracker reference, is assembled from pieces.
+- **Determinism.** No sleeps for ordering, wall-clock assertions or
+  test-order dependence; time comes from a fake clock.
+- **Git in tests** uses the identity in `tests/conftest.py`, no user config.
 - **Tests mirror the code, without `src/`:** `src/stockpicker/<a>/<b>.py` is
   tested in `tests/stockpicker/<a>/test_<b>.py`, and `devtools/<a>/<b>.py` in
   `tests/devtools/<a>/test_<b>.py`; a package's `__main__` is tested beside

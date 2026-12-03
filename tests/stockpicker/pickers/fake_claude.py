@@ -13,9 +13,10 @@ next behaviour of its plan, and the last one again once the plan runs out:
     usage-limit  reports the usage limit as the CLI does, and exits 1
 
 Each call appends to `calls.jsonl` in its state directory what it saw: its
-argv, its working directory's files, `notes.md`, `CLAUDE.md` and the files of
-`research/`. Every behaviour first emits the CLI's `system` init event, listing
-the tools named by `--tools`. A new behaviour is a function in `BEHAVIOURS`.
+argv, its working directory's files, `notes.md`, `CLAUDE.md`, the files of
+`research/` and each symbol's price in `prices/summary.csv`. Every behaviour
+first emits the CLI's `system` init event, listing the tools named by
+`--tools`. A new behaviour is a function in `BEHAVIOURS`.
 
 A call whose tools include `WebSearch` is a researcher session instead. It
 plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
@@ -206,7 +207,10 @@ def _seen(argv: list[str]) -> dict[str, Any]:
     files = sorted(str(p.relative_to(here)) + ("/" if p.is_dir() else "") for p in here.rglob("*"))
     texts = {name: (here / name).read_text(encoding="utf-8") for name in ("notes.md", "CLAUDE.md")}
     research = {p.name: p.read_text(encoding="utf-8") for p in (here / "research").glob("*")}
-    return {"argv": argv, "cwd": str(here), "files": files, "research": research, **texts}
+    summary = (here / "prices" / "summary.csv").read_text(encoding="utf-8").splitlines()[1:]
+    prices = {row.split(",")[0]: row.split(",")[1] for row in summary}
+    seen = {"files": files, "research": research, "prices": prices}
+    return {"argv": argv, "cwd": str(here), **seen, **texts}
 
 
 def _next(counter: Path, plan: list[str]) -> str:

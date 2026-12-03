@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from devtools import lanes
-from tests.conftest import write
+from tests.conftest import REPO, write
 
 WAIT = """\
 import sys, time
@@ -161,3 +161,12 @@ def test_a_missing_command_fails_its_lane(tmp_path: Path) -> None:
     result = lanes.run_lane(lane, tmp_path, tmp_path)
     assert result.code == 127
     assert not result.passed
+
+
+def test_ci_runs_the_default_lanes_and_keeps_their_results() -> None:
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    runs = [line.strip() for line in workflow.splitlines() if line.strip().startswith("- run:")]
+    assert runs == ["- run: ./dev test"]
+    assert "name: test-ai-results" in workflow
+    assert f"path: {lanes.RESULTS}/" in workflow
+    assert "if: always()" in workflow

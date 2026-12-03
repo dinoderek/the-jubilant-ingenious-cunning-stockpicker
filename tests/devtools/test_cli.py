@@ -18,9 +18,11 @@ def run(argv: list[str], root: Path = REPO) -> tuple[int, str, str]:
 
 
 def test_dev_with_no_verb_prints_only_its_usage() -> None:
+    # As engine reads it: no verb, stdin from /dev/null, then the two worktree verbs.
     done = subprocess.run(
         ["./dev"],
         cwd=REPO,
+        stdin=subprocess.DEVNULL,
         env={**os.environ, "UV_OFFLINE": "1"},
         capture_output=True,
         text=True,
