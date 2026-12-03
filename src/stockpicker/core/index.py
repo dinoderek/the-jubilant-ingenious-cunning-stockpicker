@@ -12,13 +12,15 @@ header). Later layers add their own views or tables over it.
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from stockpicker.core.datadir import KINDS, DataDir
+from stockpicker.core.datadir import KINDS, PARTITION_DIGITS, DataDir
 from stockpicker.core.records import RecordError, encode_json, read_csv, read_jsonl
 
 _SCHEMA = """
@@ -30,13 +32,19 @@ CREATE TABLE records (
     PRIMARY KEY (kind, partition, line)
 ) WITHOUT ROWID
 """
-_PARTITION_FILE = re.compile(r"(\d+)\.(jsonl|csv)")
+_PARTITION_FILE = re.compile(rf"(\d{{{PARTITION_DIGITS}}})\.(jsonl|csv)")
 
 
 def rebuild_index(data: DataDir) -> Path:
-    """Replaces `index.sqlite` with one built from the partition files; returns its path."""
-    scratch = data.index_path.with_suffix(".sqlite.new")
-    scratch.unlink(missing_ok=True)
+    """Replaces `index.sqlite` with one built from the partition files; returns its path.
+
+    The new index is built in a uniquely named scratch file and moved into place, so a
+    failed or concurrent rebuild never leaves a partial index.
+    """
+    data.root.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix=".index-", suffix=".sqlite", dir=data.root)
+    os.close(handle)
+    scratch = Path(name)
     connection = sqlite3.connect(scratch)
     try:
         connection.execute(_SCHEMA)

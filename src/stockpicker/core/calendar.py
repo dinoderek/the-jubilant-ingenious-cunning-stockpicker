@@ -1,26 +1,30 @@
-"""The exchange calendar, behind a typed boundary.
+"""The exchange calendar.
 
-`exchange_calendars` ships no type information, so it is imported by name and
-used only here, through the small typed surface below. Sessions leave this
-module as instants (open and close), never as calendar dates.
+Only this module imports `exchange_calendars`, which ships no type
+information: the stubs in `typings/exchange_calendars/` declare the part used
+here. Sessions leave this module as instants (open and close), never as
+calendar dates.
 """
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING
+
+import exchange_calendars as xcals
+from exchange_calendars import ExchangeCalendar
 
 from stockpicker.core.timeutil import require_utc
 
-_xcals: Any = importlib.import_module("exchange_calendars")
+if TYPE_CHECKING:
+    from exchange_calendars import Timestamp
 
 
 def calendar_names() -> frozenset[str]:
     """Every exchange calendar name the library knows, aliases included."""
-    return frozenset(_xcals.get_calendar_names(include_aliases=True))
+    return frozenset(xcals.get_calendar_names(include_aliases=True))
 
 
 @dataclass(frozen=True)
@@ -45,7 +49,7 @@ class TradingCalendar:
         if end is not None:
             bounds["end"] = require_utc(end, "end").date().isoformat()
         self.name = name
-        self._calendar: Any = _xcals.get_calendar(name, **bounds)
+        self._calendar: ExchangeCalendar = xcals.get_calendar(name, **bounds)
 
     def sessions_closing_after(self, instant: datetime) -> Iterator[Session]:
         """Every session whose close is after the instant, in order, to the calendar's end."""
@@ -57,19 +61,19 @@ class TradingCalendar:
                 yield session
             label = self._following(label)
 
-    def _first_label(self, day: date) -> Any | None:
+    def _first_label(self, day: date) -> Timestamp | None:
         first = self._calendar.first_session.date()
         last = self._calendar.last_session.date()
         if day > last:
             return None
         return self._calendar.date_to_session(max(day, first).isoformat(), direction="next")
 
-    def _following(self, label: Any) -> Any | None:
+    def _following(self, label: Timestamp) -> Timestamp | None:
         if label >= self._calendar.last_session:
             return None
         return self._calendar.next_session(label)
 
-    def _session(self, label: Any) -> Session:
+    def _session(self, label: Timestamp) -> Session:
         return Session(
             open=self._calendar.session_open(label).to_pydatetime(),
             close=self._calendar.session_close(label).to_pydatetime(),

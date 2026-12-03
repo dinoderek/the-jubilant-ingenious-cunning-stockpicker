@@ -29,7 +29,7 @@ KINDS: Mapping[str, str] = {
     "sessions": "jsonl",
 }
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-_INDEX_WIDTH = 8
+PARTITION_DIGITS = 8
 
 
 def resolve_data_dir(environ: Mapping[str, str] | None = None, home: Path | None = None) -> Path:
@@ -71,4 +71,4 @@ class DataDir:
         """The file for one partition index of a kind."""
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind!r}; expected one of {', '.join(KINDS)}")
-        return self.root / kind / f"{index:0{_INDEX_WIDTH}d}.{KINDS[kind]}"
+        return self.root / kind / f"{index:0{PARTITION_DIGITS}d}.{KINDS[kind]}"

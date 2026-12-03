@@ -1,7 +1,10 @@
 """Append-only record files: JSON Lines and CSV.
 
 Appending never rewrites existing bytes. JSON is written canonically (sorted
-keys, no extra spaces), so the same record is always the same line.
+keys, no extra spaces, no NaN or infinity), so the same record is always the
+same line. Each append is one write, flushed to disk, but a crash mid-write can
+leave a partial last line: reading then raises `RecordError` naming the file
+and line, which must be repaired by hand.
 """
 
 from __future__ import annotations
@@ -19,8 +22,10 @@ class RecordError(Exception):
 
 
 def encode_json(record: Mapping[str, Any]) -> str:
-    """The canonical one-line JSON text of a record; raises TypeError for non-JSON values."""
-    return json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    """The canonical one-line JSON text of a record; raises for values JSON cannot hold."""
+    return json.dumps(
+        record, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
 
 
 def append_jsonl(path: Path, record: Mapping[str, Any]) -> None:

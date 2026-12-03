@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from stockpicker.core import calendar, clock, config, types
+from stockpicker.core import calendar, clock, config, datadir, index, types
 from stockpicker.core.types import (
     Bar,
     Money,
@@ -139,7 +139,7 @@ def _mentions_calendar_date(hint: typing.Any) -> bool:
 
 def _schema_classes() -> list[type]:
     found: list[type] = []
-    for module in (types, clock, config, calendar):
+    for module in (types, clock, config, calendar, datadir, index):
         for value in vars(module).values():
             owned = isinstance(value, type) and value.__module__ == module.__name__
             if owned and dataclasses.is_dataclass(value):
@@ -155,6 +155,7 @@ def test_no_schema_field_is_a_calendar_date() -> None:
         "DueTick",
         "Session",
         "ExperimentConfig",
+        "DataDir",
     }
     banned_names = {"date", "day", "trading_day", "session_date"}
     for cls in classes:

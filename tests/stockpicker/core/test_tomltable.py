@@ -39,6 +39,8 @@ def test_reads_typed_keys() -> None:
         (lambda t: t.integer("k", 0), {"k": 1.5}, "whole number"),
         (lambda t: t.number("k"), {"k": "1"}, "expected a number"),
         (lambda t: t.number("k"), {"k": False}, "expected a number"),
+        (lambda t: t.number("k"), {"k": float("nan")}, "expected a finite number"),
+        (lambda t: t.number("k"), {"k": float("-inf")}, "expected a finite number"),
         (lambda t: t.duration("k"), {"k": 5}, "duration string"),
         (lambda t: t.duration("k"), {"k": "5 minutes"}, "got '5 minutes'"),
         (lambda t: t.strings("k"), {"k": []}, "non-empty list"),

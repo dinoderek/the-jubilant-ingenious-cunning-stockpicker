@@ -95,6 +95,32 @@ def test_hidden_files_are_ignored_and_stray_files_are_an_error(tmp_path: Path) -
         rebuild_index(data)
 
 
+@pytest.mark.parametrize("name", ["1.jsonl", "000000001.jsonl", "0000000a.jsonl"])
+def test_a_partition_name_must_be_exactly_eight_digits(tmp_path: Path, name: str) -> None:
+    data = DataDir(tmp_path).ensure()
+    (data.root / "events" / name).write_text("{}\n", encoding="utf-8")
+    with pytest.raises(RecordError, match="not a partition file of events"):
+        rebuild_index(data)
+
+
+def test_the_index_has_no_date_column(tmp_path: Path) -> None:
+    connection = sqlite3.connect(rebuild_index(DataDir(tmp_path).ensure()))
+    try:
+        columns = connection.execute("PRAGMA table_info(records)").fetchall()
+    finally:
+        connection.close()
+    assert [(c[1], c[2]) for c in columns] == [
+        ("kind", "TEXT"),
+        ("partition", "INTEGER"),
+        ("line", "INTEGER"),
+        ("body", "TEXT"),
+    ]
+
+
+def test_rebuilding_creates_a_missing_data_directory(tmp_path: Path) -> None:
+    assert dump(rebuild_index(DataDir(tmp_path / "absent"))) == []
+
+
 def test_a_file_in_the_wrong_format_for_its_kind_is_an_error(tmp_path: Path) -> None:
     data = DataDir(tmp_path).ensure()
     (data.root / "bars" / "00000001.jsonl").write_text("{}\n", encoding="utf-8")
@@ -110,4 +136,4 @@ def test_a_failed_rebuild_keeps_the_previous_index(tmp_path: Path) -> None:
     with pytest.raises(RecordError, match="not valid JSON"):
         rebuild_index(data)
     assert dump(data.index_path) == good
-    assert not data.index_path.with_suffix(".sqlite.new").exists()
+    assert sorted(p.name for p in data.root.iterdir() if p.is_file()) == ["index.sqlite"]

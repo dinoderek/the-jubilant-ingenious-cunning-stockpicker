@@ -17,6 +17,8 @@ def test_json_is_canonical_and_one_line() -> None:
     assert encode_json({"b": 1, "a": [1, 2], "é": "ü"}) == '{"a":[1,2],"b":1,"é":"ü"}'
     with pytest.raises(TypeError):
         encode_json({"x": {1, 2}})
+    with pytest.raises(ValueError, match="JSON compliant"):
+        encode_json({"x": float("nan")})
 
 
 def test_jsonl_appends_and_reads_back_in_order(tmp_path: Path) -> None:

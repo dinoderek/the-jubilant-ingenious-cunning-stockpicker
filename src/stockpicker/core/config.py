@@ -192,7 +192,7 @@ def _portfolio(table: Table) -> Portfolio:
     if not 0 < cap <= 1:
         raise table.fail("max_position_weight", f"must be above 0 and at most 1, got {cap}")
     try:
-        money = Money(cash, currency)
+        money = Money(cash, currency)  # the amount is already checked: only the currency fails
     except ValueError as error:
         raise table.fail("currency", str(error)) from error
     portfolio = Portfolio(

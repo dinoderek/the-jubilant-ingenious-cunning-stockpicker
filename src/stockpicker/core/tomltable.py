@@ -68,11 +68,14 @@ class Table:
         return value
 
     def number(self, key: str) -> Decimal:
-        """A number, read exactly as written (a float is taken by its text, not its bits)."""
+        """A finite number, read exactly as written (a float by its text, not its bits)."""
         value = self._take(key)
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise self.fail(key, f"expected a number, got {value!r}")
-        return Decimal(str(value))
+        number = Decimal(str(value))
+        if not number.is_finite():
+            raise self.fail(key, f"expected a finite number, got {value!r}")
+        return number
 
     def duration(self, key: str) -> timedelta:
         """A duration written as text, such as `"5m"` or `"1h30m"`."""
