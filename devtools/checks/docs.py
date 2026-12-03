@@ -22,9 +22,11 @@ LANE_CITE = re.compile(r"\./dev test ([a-z][\w-]*)")
 NOT_A_PATH = re.compile(r"[\s<>*$~{}:=@()\[\]|,;\"']")
 TRACKER = (
     (re.compile(r"github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+"), "an issue or PR URL"),
-    (re.compile(r"(?<![\w&/#])#\d+\b"), "an issue or PR number"),
+    # Not after a quote, so a hex colour such as "#333" is not one.
+    (re.compile(r"(?<![\w&/#\"'])#\d+\b"), "an issue or PR number"),
 )
-ITEM_ID = re.compile(r"(?<![\w-])[pt]\d+\b")
+# Engine plan and task IDs have at least three digits; t1 or p95 are words.
+ITEM_ID = re.compile(r"(?<![\w-])[pt]\d{3,}\b")
 SKIP_TRACKER = ("uv.lock",)
 # Fields per registry row, by kind.
 COLUMNS = {"budget": 3, "set": 4, "exempt": 2, "ephemeral": 2}

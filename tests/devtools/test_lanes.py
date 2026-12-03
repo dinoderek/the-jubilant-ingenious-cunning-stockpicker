@@ -96,6 +96,7 @@ def test_select_for_paths_uses_triggers(tmp_path: Path) -> None:
 def test_a_registry_change_selects_every_required_lane(tmp_path: Path) -> None:
     loaded = registry(tmp_path)
     assert len(lanes.select(loaded, ["for", lanes.REGISTRY])) == 3
+    assert len(lanes.select(loaded, ["for", f"./{lanes.REGISTRY}"])) == 3
 
 
 def test_select_rejects_unknown_lanes_and_empty_for(tmp_path: Path) -> None:

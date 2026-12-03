@@ -158,9 +158,9 @@ def test_tracker_references_fail(tmp_path: Path, text: str, what: str) -> None:
 
 def test_tracker_references_in_code_fail_but_ids_only_in_docs(tmp_path: Path) -> None:
     code = "t" + "1 = 2  # see #" + "9\n"
-    root = fixture(tmp_path, {"src/a.py": code, ".github/x.yml": "p" + "12\n"})
+    root = fixture(tmp_path, {"src/a.py": code, ".github/x.yml": "p" + "123\n"})
     assert sorted(docs.check(root, [])) == [
-        ".github/x.yml: names a plan or task ID (p" + "12); docs never cite plans",
+        ".github/x.yml: names a plan or task ID (p" + "123); docs never cite plans",
         "src/a.py: names an issue or PR number (#" + "9); docs and code never cite the tracker",
     ]
 
@@ -178,3 +178,9 @@ def test_a_registry_without_an_always_load_set_fails(tmp_path: Path) -> None:
     registry = "\n".join(line for line in REGISTRY.splitlines() if not line.startswith("set"))
     root = fixture(tmp_path, {"scripts/doc-budgets.tsv": registry + "\n"})
     assert docs.check(root, []) == [f"{docs.REGISTRY}: needs an always-load set"]
+
+
+def test_hex_colours_and_short_words_are_not_tracker_references(tmp_path: Path) -> None:
+    text = VALID["docs/a.md"] + "Tick t1 has p95 latency.\n"
+    root = fixture(tmp_path, {"docs/a.md": text, "src/style.py": 'COLOUR = "#333"\n'})
+    assert docs.check(root, []) == []

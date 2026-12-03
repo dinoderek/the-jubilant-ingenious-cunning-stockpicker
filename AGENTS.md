@@ -27,8 +27,14 @@
      branch has invalidated; changed requirements; a review disagreement
      after a round; a missing tool, sign-in or setting; a denied permission
      in an unattended session;
-   - **loosening a gate:** a lower threshold, a baseline row or a higher
-     count, an inline suppression, a linter rule switched off, a bigger word
+   - **loosening a gate:** any change that lets more through a check. That
+     includes a lower threshold; a baseline row or a higher count; an inline
+     suppression; a linter rule or strict flag switched off, or a tool
+     override; excluding a path from a lane or tool (coverage `omit` or
+     `exclude_also`, ruff `extend-exclude`, a lane's `--exclude` or
+     `--package`); demoting a lane to `extra` or removing it; dropping the
+     socket block from pytest's options; moving a package down a layer or
+     deleting a `forbid` row in `scripts/import-rules.tsv`; and a bigger word
      budget, or an `exempt`, `ephemeral` or `set` row added or widened in
      `scripts/doc-budgets.tsv`;
    - **a new runtime dependency.** The runtime dependencies are the ones

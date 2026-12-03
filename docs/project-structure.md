@@ -23,7 +23,7 @@
   imports it and appends it to `COMMANDS`.
 - **A lane** is a row in `scripts/lanes.tsv`. A new check is a module in
   `devtools/checks/` registered in `CHECKS` in `devtools/checks/__init__.py`,
-  with tests in `tests/devtools/`.
+  with tests mirrored under `tests/`.
 - **A runtime dependency** is a hard stop; a dev tool goes in the `dev`
   dependency group of `pyproject.toml`, pinned with `==`, then `uv lock`.
 - **A doc** gets a budget row in `scripts/doc-budgets.tsv` if it needs more

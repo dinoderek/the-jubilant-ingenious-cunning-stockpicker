@@ -28,6 +28,7 @@ Put a claim in the cheapest layer that can prove it.
   dependence on test order; time comes from a fake clock.
 - **Git in tests** uses the identity in `tests/conftest.py` and no user
   config.
-- **Tests mirror the code:** the tests for `<path>/<module>.py` live in
-  `tests/<path>/test_<module>.py`; a package's `__main__` is tested beside
+- **Tests mirror the code, without `src/`:** `src/stockpicker/<a>/<b>.py` is
+  tested in `tests/stockpicker/<a>/test_<b>.py`, and `devtools/<a>/<b>.py` in
+  `tests/devtools/<a>/test_<b>.py`; a package's `__main__` is tested beside
   the module it runs.

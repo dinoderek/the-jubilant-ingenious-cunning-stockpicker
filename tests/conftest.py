@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -49,3 +51,19 @@ def git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     """Gives git in this test a fixed identity and no user config."""
     for key, value in GIT_IDENTITY.items():
         monkeypatch.setenv(key, value)
+
+
+def scratch_project(root: Path, dependencies: str = "") -> Path:
+    """A dependency-free uv project on the repo's pinned Python, with ./dev and devtools."""
+    with CONFIG.open("rb") as handle:
+        pin = tomllib.load(handle)["project"]["requires-python"]
+    project = (
+        f'[project]\nname = "scratch"\nversion = "0"\nrequires-python = "{pin}"\n'
+        f"dependencies = [{dependencies}]\n\n[tool.uv]\npackage = false\n"
+    )
+    write(root, {"pyproject.toml": project, ".gitignore": ".venv/\n__pycache__/\n"})
+    shutil.copy2(REPO / "dev", root / "dev")
+    shutil.copytree(
+        REPO / "devtools", root / "devtools", ignore=shutil.ignore_patterns("__pycache__")
+    )
+    return root

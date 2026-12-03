@@ -58,9 +58,8 @@ row. What counts is listed in `devtools/checks/tools.py`: the suppression
 comments of ruff, mypy, coverage and the formatter, `typing.no_type_check`,
 and pytest-socket's markers and fixture that re-enable the network.
 
-Adding a row, raising a count, lowering a threshold, switching off a linter
-rule or loosening a doc row is a hard stop: it needs the operator's agreement,
-stated in the PR. An agreed growth stays red until the operator lands the row
+Growing a baseline, like any loosening `AGENTS.md` lists, is a hard stop: it
+needs the operator's agreement, stated in the PR. An agreed growth stays red until the operator lands the row
 on the default branch.
 
 ## Doc rules

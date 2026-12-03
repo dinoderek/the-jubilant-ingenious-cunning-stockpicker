@@ -9,17 +9,7 @@ from pathlib import Path
 import pytest
 
 from devtools import worktree
-from tests.conftest import GIT_IDENTITY, REPO, git, write
-
-SCRATCH_PROJECT = """\
-[project]
-name = "scratch"
-version = "0"
-requires-python = "==3.14.*"
-
-[tool.uv]
-package = false
-"""
+from tests.conftest import GIT_IDENTITY, git, scratch_project, write
 
 
 @pytest.fixture
@@ -51,11 +41,7 @@ def clone(tmp_path: Path, env: dict[str, str]) -> Path:
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "--quiet", "-b", "main")
-    write(seed, {"pyproject.toml": SCRATCH_PROJECT, ".gitignore": ".venv/\n__pycache__/\n"})
-    shutil.copy2(REPO / "dev", seed / "dev")
-    shutil.copytree(
-        REPO / "devtools", seed / "devtools", ignore=shutil.ignore_patterns("__pycache__")
-    )
+    scratch_project(seed)
     subprocess.run(["uv", "lock", "--quiet", "--offline"], cwd=seed, check=True)
     git(seed, "add", ".")
     git(seed, "commit", "--quiet", "-m", "seed")

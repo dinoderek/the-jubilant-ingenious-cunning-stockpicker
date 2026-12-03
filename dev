@@ -11,7 +11,11 @@ fi
 if [ "$#" -eq 0 ] || [ "$1" = doctor ]; then
   # The usage, and doctor, which reports a failing sync instead of stopping
   # at it: no environment is synced first, but the Python is the pinned one.
-  pin=$(sed -n 's/^requires-python = "\(.*\)"$/\1/p' pyproject.toml)
+  pin=$(sed -n 's/^requires-python *= *["'"'"']\([^"'"'"']*\)["'"'"'].*$/\1/p' pyproject.toml)
+  if [ -z "$pin" ]; then
+    echo 'dev: pyproject.toml has no requires-python line to read the Python pin from' >&2
+    exit 1
+  fi
   exec uv run --no-project --python "$pin" --quiet python -m devtools "$@"
 fi
 exec uv run --frozen --quiet python -m devtools "$@"

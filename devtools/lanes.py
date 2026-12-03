@@ -89,7 +89,7 @@ def select(lanes: list[Lane], args: list[str]) -> list[Lane]:
         paths = args[1:]
         if not paths:
             raise RegistryError("`./dev test for` needs at least one path")
-        if REGISTRY in (p.strip("/") for p in paths):
+        if REGISTRY in (p.removeprefix("./").strip("/") for p in paths):
             return required
         return [
             lane for lane in required if any(matches(t, p) for t in lane.triggers for p in paths)

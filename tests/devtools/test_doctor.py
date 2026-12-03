@@ -1,12 +1,14 @@
 import io
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from devtools import doctor, repo
 from devtools.checks import versions
-from tests.conftest import REPO
+from tests.conftest import REPO, scratch_project
 
 
 def run(verb: str) -> tuple[int, str]:
@@ -15,11 +17,15 @@ def run(verb: str) -> tuple[int, str]:
     return code, out.getvalue()
 
 
-def test_doctor_passes_here(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_doctor_passes_on_a_synced_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UV_OFFLINE", "1")
-    code, out = run("doctor")
-    assert code == 0
-    assert out.endswith("the environment matches uv.lock\n")
+    root = scratch_project(tmp_path)
+    subprocess.run(["uv", "lock", "--quiet"], cwd=root, check=True)
+    out = io.StringIO()
+    code = doctor.doctor(root, out)
+    assert (code, out.getvalue().count("gap")) == (0, 0)
+    assert (root / ".venv").is_dir()
+    assert out.getvalue().endswith("the environment matches uv.lock\n")
 
 
 def test_doctor_reports_each_gap(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -39,9 +45,19 @@ def test_doctor_reports_a_failing_sync(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "gap   uv sync --frozen failed: no network" in out
 
 
-def test_dev_doctor_runs_without_syncing_first() -> None:
-    script = (REPO / "dev").read_text(encoding="utf-8")
-    assert '[ "$1" = doctor ]' in script
+def test_dev_doctor_reports_a_sync_that_stops_every_other_verb(tmp_path: Path) -> None:
+    # No uv.lock: every other verb fails at its sync before devtools starts.
+    root = scratch_project(tmp_path, '"missing-package==1.0"')
+    env = {**os.environ, "UV_OFFLINE": "1"}
+    other = subprocess.run(
+        ["./dev", "deps"], cwd=root, env=env, capture_output=True, text=True, check=False
+    )
+    assert other.returncode != 0
+    done = subprocess.run(
+        ["./dev", "doctor"], cwd=root, env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 1
+    assert "gap   uv sync --frozen failed" in done.stdout
 
 
 def test_deps_reports_what_uv_says(monkeypatch: pytest.MonkeyPatch) -> None:
