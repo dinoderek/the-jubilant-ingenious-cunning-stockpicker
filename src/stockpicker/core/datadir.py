@@ -25,6 +25,8 @@ PARTITION_SPAN = timedelta(hours=168)
 KINDS: Mapping[str, str] = {
     "events": "jsonl",
     "bars": "csv",
+    "actions": "csv",
+    "captures": "jsonl",
     "dossiers": "jsonl",
     "sessions": "jsonl",
 }

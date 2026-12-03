@@ -11,9 +11,10 @@ import argparse
 import sys
 from typing import TextIO
 
+from stockpicker.cli.capture import capture_command
 from stockpicker.cli.command import Command
 
-COMMANDS: tuple[Command, ...] = ()
+COMMANDS: tuple[Command, ...] = (capture_command(),)
 
 
 def parser(commands: tuple[Command, ...]) -> argparse.ArgumentParser:

@@ -19,28 +19,26 @@ Each is a package under `src/stockpicker/`.
 
 ## Layers
 
-Imports run one way, from the lowest layer (core types and the clock) up to
-the command line; which package sits in which layer is in
-`scripts/import-rules.tsv`, which the `imports` lane enforces. A lower layer
-never knows what drives it, and nothing forms a cycle. The dev tooling and the
-harness never import each other.
+Imports run one way, from the lowest layer up to the command line, by the
+layers in `scripts/import-rules.tsv` that the `imports` lane enforces. Nothing
+forms a cycle, and dev tooling and harness never import each other.
 
 ## Binding decisions
 
 - **Time is abstract.** No schema, identifier or interface is keyed by
-  calendar date; cadence and ages are durations in config. A tick whose
-  decision window has passed is skipped, never backfilled, and keeps its
-  sequence number.
+  calendar date; cadence and ages are durations in config. A tick past its
+  decision window is skipped, never backfilled, keeping its sequence number.
 - **Point in time.** Every stored bar carries its event time and fetch time;
-  a query as of T returns neither kind of time after T.
+  a query as of T returns neither kind of time after T. Prices are stored raw,
+  with split and dividend records, and adjusted on read. A snapshot prices
+  each symbol at its latest bar as of T, flagging one older than the latest
+  session close as stale.
 - **Deterministic fills.** Orders fill at the tick's one price snapshot, in
-  the same tick. There are no pending orders.
+  the same tick; none is pending.
 - **The ledger is the record.** State at any tick is replayed from events.
-- **Research is pushed.** The harness fixes each tick's research set; a
-  picker cannot request research.
+- **Research is pushed.** Pickers cannot request research.
 - **Experiments are directories.** `experiments/<name>/` holds one TOML config
-  and its prompt; a new directory needs no code, and the config's fingerprint
-  says which version a run used.
+  and its prompt; the config's fingerprint says which version a run used.
 - **Data stays out of the repo.** It lives in `$STOCKPICKER_DATA` (default
   `~/stockpicker-data`) as append-only JSON Lines and CSV files, partitioned by
   fixed spans since the epoch, never by date; the SQLite index is rebuilt from

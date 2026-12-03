@@ -1,8 +1,11 @@
-"""The `unit` and `coverage` lanes: the whole test suite, with no network.
+"""The `unit` and `coverage` lanes: the whole test suite, with no network; and the
+live lanes: named live test files, with the network allowed.
 
-Both run pytest with the settings in `pyproject.toml`, whose `addopts` block
+All run pytest with the settings in `pyproject.toml`, whose `addopts` block
 every socket but Unix ones (pytest-socket), so a test that reaches the
-network fails.
+network fails. Only a live lane lifts the block, for the files it names: they
+are named `live_<integration>.py`, so the suite's default collection, which
+takes `test_*.py`, never runs them.
 """
 
 from __future__ import annotations
@@ -81,3 +84,13 @@ def coverage_check(root: Path, args: list[str]) -> list[str]:
         return [f"pytest failed (exit {done.code}); its output is above"]
     totals = json.loads(report.read_text(encoding="utf-8"))["totals"]
     return threshold_errors(totals, opts.min_lines, opts.min_branches)
+
+
+def live_check(root: Path, args: list[str]) -> list[str]:
+    """The named live test files pass, with the network allowed."""
+    opts = options("live", root, args, thresholds=False)
+    if not opts.paths:
+        return ["name the live test files to run"]
+    done = pytest(root, opts.config, "-q", "--force-enable-socket", *opts.paths)
+    sys.stdout.write(done.output)
+    return [] if done.code == 0 else [f"pytest failed (exit {done.code}); its output is above"]

@@ -115,3 +115,34 @@ def test_the_coverage_lane_fails_when_the_suite_fails(tmp_path: Path) -> None:
     )
     errors = suite.coverage_check(tmp_path, ["--min-lines", "80", "--min-branches", "80"])
     assert errors == ["pytest failed (exit 1); its output is above"]
+
+
+def test_a_live_lane_lifts_the_socket_block_for_the_files_it_names(tmp_path: Path) -> None:
+    write(tmp_path, {"live_net.py": OPENS_A_SOCKET.replace("def test_", "def test_live_")})
+    assert suite.live_check(tmp_path, ["--config", str(CONFIG), "live_net.py"]) == []
+
+
+def test_a_live_lane_fails_when_a_live_test_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, {"live_bad.py": "def test_bad() -> None:\n    raise ValueError\n"})
+    errors = suite.live_check(tmp_path, ["--config", str(CONFIG), "live_bad.py"])
+    assert errors == ["pytest failed (exit 1); its output is above"]
+    assert "ValueError" in capsys.readouterr().out
+
+
+def test_a_live_lane_that_names_no_file_fails(tmp_path: Path) -> None:
+    assert suite.live_check(tmp_path, ["--config", str(CONFIG)]) == [
+        "name the live test files to run"
+    ]
+
+
+def test_the_unit_lane_does_not_collect_live_files(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "tests/live/live_net.py": OPENS_A_SOCKET,
+            "tests/test_ok.py": "def test_ok() -> None:\n    assert True\n",
+        },
+    )
+    assert suite.unit_check(tmp_path, ["--config", str(CONFIG)]) == []

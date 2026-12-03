@@ -7,7 +7,13 @@ rebuilding twice gives the same rows. One table holds every record:
     records(kind, partition, line, body)   primary key (kind, partition, line)
 
 `body` is the record as canonical JSON (a CSV row becomes an object keyed by its
-header). Later layers add their own views or tables over it.
+header). Later layers build their own tables from it, per connection, so a rebuild
+never leaves them stale.
+
+    sources(kind, partition, size)         primary key (kind, partition)
+
+records each file's size as read. Files only grow, so `current_index` can tell a
+stale index from the file sizes alone and rebuild it.
 """
 
 from __future__ import annotations
@@ -30,7 +36,13 @@ CREATE TABLE records (
     line INTEGER NOT NULL,
     body TEXT NOT NULL,
     PRIMARY KEY (kind, partition, line)
-) WITHOUT ROWID
+) WITHOUT ROWID;
+CREATE TABLE sources (
+    kind TEXT NOT NULL,
+    partition INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    PRIMARY KEY (kind, partition)
+) WITHOUT ROWID;
 """
 _PARTITION_FILE = re.compile(rf"(\d{{{PARTITION_DIGITS}}})\.(jsonl|csv)")
 
@@ -47,8 +59,10 @@ def rebuild_index(data: DataDir) -> Path:
     scratch = Path(name)
     connection = sqlite3.connect(scratch)
     try:
-        connection.execute(_SCHEMA)
-        connection.executemany("INSERT INTO records VALUES (?, ?, ?, ?)", _rows(data))
+        connection.executescript(_SCHEMA)
+        sources: list[tuple[str, int, int]] = []
+        connection.executemany("INSERT INTO records VALUES (?, ?, ?, ?)", _rows(data, sources))
+        connection.executemany("INSERT INTO sources VALUES (?, ?, ?)", sources)
         connection.commit()
     except BaseException:
         connection.close()
@@ -59,9 +73,43 @@ def rebuild_index(data: DataDir) -> Path:
     return data.index_path
 
 
-def _rows(data: DataDir) -> Iterator[tuple[str, int, int, str]]:
+def current_index(data: DataDir) -> Path:
+    """The index, rebuilt first if it is missing or any partition file changed size."""
+    if not _is_current(data):
+        rebuild_index(data)
+    return data.index_path
+
+
+def _is_current(data: DataDir) -> bool:
+    if not data.index_path.is_file():
+        return False
+    connection = sqlite3.connect(f"{data.index_path.as_uri()}?mode=ro", uri=True)
+    try:
+        indexed = set(connection.execute("SELECT kind, partition, size FROM sources"))
+    except sqlite3.DatabaseError:
+        return False
+    finally:
+        connection.close()
+    return indexed == set(_sizes(data))
+
+
+def _sizes(data: DataDir) -> Iterator[tuple[str, int, int]]:
     for kind in KINDS:
         for partition, path in _partition_files(data.root / kind, KINDS[kind]):
+            yield kind, partition, path.stat().st_size
+
+
+def _rows(
+    data: DataDir, sources: list[tuple[str, int, int]]
+) -> Iterator[tuple[str, int, int, str]]:
+    """Every record; appends each file's size, taken before it is read, to `sources`.
+
+    A file that grows while it is read is recorded at its smaller size, so the next
+    `current_index` sees the growth and rebuilds.
+    """
+    for kind in KINDS:
+        for partition, path in _partition_files(data.root / kind, KINDS[kind]):
+            sources.append((kind, partition, path.stat().st_size))
             for line, record in enumerate(_read(path, KINDS[kind]), start=1):
                 yield kind, partition, line, encode_json(record)
 

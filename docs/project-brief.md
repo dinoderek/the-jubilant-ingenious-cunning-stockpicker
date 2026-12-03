@@ -19,8 +19,9 @@ picker interface and broker.
 
 The repo has its guard rails (the `./dev` script, the gate lanes, CI and the
 docs check). The core layer has the types, the clock with its exchange
-calendar, experiment config loading and the data-directory helpers. The other
-layers are empty, and `sp` only prints its usage.
+calendar, experiment config loading and the data-directory helpers. The data
+layer captures daily bars from Yahoo into a point-in-time store (`sp capture`).
+The other layers are empty.
 
 ## Scope
 

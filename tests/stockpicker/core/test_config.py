@@ -10,6 +10,7 @@ from stockpicker.core.clock import IntervalCadence, SessionCadence
 from stockpicker.core.config import (
     CONFIG_FILE,
     SCHEMA_VERSION,
+    CaptureSettings,
     ExperimentConfig,
     load_experiment,
     load_experiments,
@@ -57,6 +58,9 @@ def test_the_mvp_experiment_loads_with_its_decided_values() -> None:
     assert config.runs == 1
     assert config.prompt.startswith("# Your goal")
     assert config.prompt_file == "prompt.md"
+    assert config.capture == CaptureSettings(
+        retries=2, backoff=timedelta(seconds=30), lookback=timedelta(days=30)
+    )
 
 
 def test_durations_are_typed_durations() -> None:
@@ -66,6 +70,8 @@ def test_durations_are_typed_durations() -> None:
         config.timing.decision_window,
         config.picker.timeout,
         config.researcher.agent.timeout,
+        config.capture.backoff,
+        config.capture.lookback,
     ):
         assert isinstance(value, timedelta)
 
@@ -151,6 +157,11 @@ def test_the_fingerprint_changes_with_the_config_or_the_prompt(tmp_path: Path) -
         ("retries = 2", "retries = -1", "picker.retries: expected a whole number"),
         ("concurrency = 4", "concurrency = 0", "researcher.concurrency: expected"),
         ("concurrency = 4", 'concurrency = 4\nmodel2 = "x"', "researcher.model2: unknown key"),
+        ("[capture]\nretries = 2", "[capture]\nretries = -1", "capture.retries: expected"),
+        ('backoff = "30s"', "backoff = 30", "capture.backoff: expected a duration"),
+        ('lookback = "30d"', 'lookback = "0s"', "capture.lookback: must be positive"),
+        ('lookback = "30d"', 'lookback = "30d"\nextra = 1', "capture.extra: unknown key"),
+        ("[capture]", "[capturing]", "capture: missing"),
     ],
 )
 def test_invalid_configs_are_rejected_with_a_clear_error(
