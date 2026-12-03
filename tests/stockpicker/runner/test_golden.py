@@ -28,7 +28,6 @@ def test_the_simulated_run_reproduces_its_golden_ledger(
     assert [subject for subject, _ in fake.researched()] == sorted(SUBJECTS * rounds)
 
 
-
 @pytest.mark.parametrize("cadence", list(CADENCES))
 def test_each_tick_fills_at_the_snapshot_prices_the_picker_saw(
     tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch, cadence: str
