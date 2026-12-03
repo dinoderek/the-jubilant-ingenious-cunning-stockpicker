@@ -13,11 +13,18 @@ from typing import TextIO
 
 from stockpicker.cli.capture import capture_command
 from stockpicker.cli.command import Command
+from stockpicker.cli.report import REPORT
 from stockpicker.cli.run import run_command
 from stockpicker.cli.state import STATE
 from stockpicker.cli.tick import tick_command
 
-COMMANDS: tuple[Command, ...] = (capture_command(), run_command(), tick_command(), STATE)
+COMMANDS: tuple[Command, ...] = (
+    capture_command(),
+    run_command(),
+    tick_command(),
+    STATE,
+    REPORT,
+)
 
 
 def parser(commands: tuple[Command, ...]) -> argparse.ArgumentParser:

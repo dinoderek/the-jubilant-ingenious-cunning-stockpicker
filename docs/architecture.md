@@ -6,13 +6,14 @@
 
 | Package | Responsibility |
 | --- | --- |
-| `core` | Shared types, config and the clock |
+| `core` | Types, config and the clock |
 | `data` | Market-data sources, capture, and the point-in-time store |
 | `ledger` | Append-only events, and queries over them |
 | `broker` | Pure: target weights to fills, with costs and constraints |
 | `pickers` | The picker interface, Claude CLI picker and baselines |
 | `research` | Each tick's research set and researcher sessions |
 | `runner` | Creates runs, and runs their due ticks |
+| `report` | Equity and token use, from the ledger alone |
 | `cli` | The `sp` command line |
 
 ## Layers
@@ -29,22 +30,22 @@ layer never knows what drives it.
   query as of T returns neither after T. Prices are stored raw with split and
   dividend records, adjusted on read.
 - **Deterministic fills.** Orders fill at their tick's one price snapshot,
-  taken when its capture finished, with at most 8 decimal places. Weights are
+  fixed when its capture finished, to at most 8 decimal places. Weights are
   fractions of pre-trade value, costs included; breaking targets are
   rejected with a reason, never scaled.
 - **The ledger is the record.** State is replayed from events; writes are
-  idempotent per run, tick and step, so a repeated tick resumes, reusing its
-  capture, research set and decision.
+  idempotent per run, tick and step, so a repeated tick resumes, reusing
+  what it recorded.
 - **One picker interface.** Every picker, baselines included, turns a
   briefing, snapshot and research into weighted orders and notes.
 - **Pushed research.** Each tick fixes one research set per experiment: the
   latest immutable dossier on the market and each symbol, regenerated past
   its maximum age. Pickers cannot request it.
-- **Lean sessions.** A picker session gets only file tools, in a fresh
-  workspace of copies: no shell, web or network. A researcher's gets
-  only web search, web fetch and file writing.
+- **Lean sessions.** A picker session gets only file tools in a fresh
+  workspace of copies; a researcher's, only web search, web fetch and file
+  writing.
 - **Experiments are directories.** `experiments/<name>/` holds a TOML config
   and its prompt; no code. Runs follow the current config; each decision
   records its fingerprint.
 - **Data stays out of the repo,** in `$STOCKPICKER_DATA`: append-only files
-  in fixed time partitions, indexed by a rebuildable SQLite file.
+  in time partitions, with a rebuildable SQLite index.
