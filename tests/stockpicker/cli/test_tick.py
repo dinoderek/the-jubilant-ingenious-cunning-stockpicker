@@ -79,7 +79,7 @@ def test_tick_show_errors_are_reported(capsys: pytest.CaptureFixture[str]) -> No
 @pytest.mark.parametrize(
     "argv",
     [
-        ["tick"],
+        ["tick", "show"],
         ["tick", "show", "r1", "-1"],
         ["tick", "show", "r1", str(2**63)],
         ["tick", "show", "r1", "x"],

@@ -28,6 +28,16 @@ class Table:
         self._path = path
         self._read: set[str] = set()
 
+    @property
+    def source(self) -> Path:
+        """The file the table came from."""
+        return self._source
+
+    @property
+    def path(self) -> str:
+        """The table's dotted key, empty for the top level."""
+        return self._path
+
     def fail(self, key: str, problem: str) -> ConfigError:
         """A ConfigError for a key of this table."""
         dotted = f"{self._path}.{key}" if self._path else key
@@ -101,6 +111,12 @@ class Table:
             raise self.fail(key, f"expected a table, got {value!r}")
         dotted = f"{self._path}.{key}" if self._path else key
         return Table(value, self._source, dotted)
+
+    def rest(self) -> dict[str, Any]:
+        """Every key nobody has read yet, with its value; they then count as read."""
+        unread = {key: value for key, value in self._data.items() if key not in self._read}
+        self._read.update(unread)
+        return unread
 
     def done(self) -> None:
         """Raises if the table holds a key nobody read."""

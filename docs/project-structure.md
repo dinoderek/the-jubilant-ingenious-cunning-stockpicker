@@ -20,18 +20,18 @@
 
 - **Harness code** goes in the package of its layer. A new package needs a
   `layer` row in `scripts/import-rules.tsv`, or the `imports` lane fails.
-- **Core code** is one module per concern, such as `types`, `clock`,
-  `config` or `datadir`.
+- **Core code** is one module per concern.
 - **An untyped library** is imported by one module, typed by stubs in
   `typings/`: `src/stockpicker/core/calendar.py` for `exchange_calendars`,
   `src/stockpicker/data/yahoo.py` for `yfinance`. A newly used call needs a stub line.
 - **An experiment** is a new directory under `experiments/`; no code changes.
+- **A picker kind** is a module in `src/stockpicker/pickers/` that registers
+  with `register` in `src/stockpicker/pickers/registry.py`.
 - **An `sp` command** is a module in `src/stockpicker/cli/` that builds a
   `Command` from `src/stockpicker/cli/command.py`; `src/stockpicker/cli/app.py`
-  imports it and appends it to `COMMANDS`.
+  lists it in `COMMANDS`.
 - **A lane** is a row in `scripts/lanes.tsv`. A new check is a module in
-  `devtools/checks/` registered in `CHECKS` in `devtools/checks/__init__.py`,
-  with tests mirrored under `tests/`.
+  `devtools/checks/` registered in `CHECKS` in `devtools/checks/__init__.py`.
 - **A runtime dependency** is a hard stop; a dev tool goes in the `dev`
   dependency group of `pyproject.toml`, pinned with `==`, then `uv lock`.
 - **A doc** gets a budget row in `scripts/doc-budgets.tsv` if it needs more

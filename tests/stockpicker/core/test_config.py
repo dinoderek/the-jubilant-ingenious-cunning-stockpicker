@@ -12,6 +12,7 @@ from stockpicker.core.config import (
     SCHEMA_VERSION,
     CaptureSettings,
     ExperimentConfig,
+    RunSpec,
     load_experiment,
     load_experiments,
 )
@@ -61,6 +62,30 @@ def test_the_mvp_experiment_loads_with_its_decided_values() -> None:
     assert config.capture == CaptureSettings(
         retries=2, backoff=timedelta(seconds=30), lookback=timedelta(days=30)
     )
+
+
+def test_the_mvp_experiment_names_its_picker_kind_and_baselines() -> None:
+    config = load_experiment(MVP)
+    source = MVP / CONFIG_FILE
+    assert config.run_specs == (
+        RunSpec("picker", "claude", 1, False, {}, source, "picker"),
+        RunSpec("index", "buy-and-hold-index", 1, True, {}, source, "baselines.index"),
+        RunSpec("equal-weight", "equal-weight", 1, True, {}, source, "baselines.equal-weight"),
+        RunSpec("random", "random", 1, True, {"seed": 1}, source, "baselines.random"),
+    )
+
+
+def test_a_kind_s_own_settings_are_kept_for_the_kind_to_read(tmp_path: Path) -> None:
+    directory = copy_mvp(tmp_path)
+    edit(directory, 'kind = "claude"', 'kind = "claude"\ntemperature = 0.5')
+    edit(directory, "runs = 1", "runs = 2")
+    picker = load_experiment(directory).run_specs[0]
+    assert (picker.count, picker.settings) == (2, {"temperature": 0.5})
+    table = picker.table()
+    assert table.number("temperature") == Decimal("0.5")
+    table.done()
+    with pytest.raises(ConfigError, match=r"experiment\.toml: picker\.temperature: unknown key"):
+        picker.table().done()
 
 
 def test_durations_are_typed_durations() -> None:
@@ -162,6 +187,12 @@ def test_the_fingerprint_changes_with_the_config_or_the_prompt(tmp_path: Path) -
         ('lookback = "30d"', 'lookback = "0s"', "capture.lookback: must be positive"),
         ('lookback = "30d"', 'lookback = "30d"\nextra = 1', "capture.extra: unknown key"),
         ("[capture]", "[capturing]", "capture: missing"),
+        ('kind = "claude"\n', "", "picker.kind: missing"),
+        ('kind = "claude"', 'kind = "Claude"', "picker.kind: a picker kind is lower-case"),
+        ("[baselines.index]", "[baselines.Index]", "baselines.Index: a baseline name is"),
+        ("[baselines.index]", "[baselines.picker]", "baselines.picker: a baseline name is"),
+        ('kind = "buy-and-hold-index"\n', "", "baselines.index.kind: missing"),
+        ("[baselines.index]", "[baselines]\nindex = 1\n[x]", "baselines.index: expected a table"),
     ],
 )
 def test_invalid_configs_are_rejected_with_a_clear_error(
@@ -171,6 +202,17 @@ def test_invalid_configs_are_rejected_with_a_clear_error(
     edit(directory, old, new)
     with pytest.raises(ConfigError, match=re.escape(str(directory / CONFIG_FILE)) + ".*" + message):
         load_experiment(directory)
+
+
+def test_the_baselines_table_is_required_and_may_be_empty(tmp_path: Path) -> None:
+    directory = copy_mvp(tmp_path)
+    text = (directory / CONFIG_FILE).read_text(encoding="utf-8")
+    start, end = text.index("[baselines.index]"), text.index("[researcher]")
+    (directory / CONFIG_FILE).write_text(text[:start] + text[end:], encoding="utf-8")
+    with pytest.raises(ConfigError, match="baselines: missing"):
+        load_experiment(directory)
+    (directory / CONFIG_FILE).write_text(text[:start] + "[baselines]\n" + text[end:])
+    assert [s.name for s in load_experiment(directory).run_specs] == ["picker"]
 
 
 def test_invalid_toml_is_a_config_error(tmp_path: Path) -> None:

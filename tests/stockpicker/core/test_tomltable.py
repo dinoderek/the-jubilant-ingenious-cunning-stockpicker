@@ -69,3 +69,12 @@ def test_errors_inside_a_nested_table_carry_the_dotted_path() -> None:
     inner = Table({"a": {}}, SOURCE).table("a")
     with pytest.raises(ConfigError, match=r"a\.b: missing"):
         inner.text("b")
+
+
+def test_rest_takes_every_unread_key_and_the_table_says_where_it_is() -> None:
+    t = Table({"kind": "x", "seed": 1, "deep": {"a": 1}}, SOURCE, "baselines.b")
+    assert t.text("kind") == "x"
+    assert t.rest() == {"seed": 1, "deep": {"a": 1}}
+    assert t.rest() == {}
+    t.done()
+    assert (t.source, t.path) == (SOURCE, "baselines.b")

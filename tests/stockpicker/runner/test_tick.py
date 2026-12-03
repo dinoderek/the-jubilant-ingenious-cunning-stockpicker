@@ -1,0 +1,257 @@
+"""The tick runner end to end: a fake clock, fixture bars and the baselines."""
+
+import fcntl
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from stockpicker.core.config import load_experiment
+from stockpicker.core.types import PriceSnapshot, TargetWeightOrder, Tick
+from stockpicker.ledger.events import FILL, Event, LedgerError, tick_event
+from stockpicker.ledger.replay import state_at
+from stockpicker.ledger.store import Ledger
+from stockpicker.pickers.briefing import Briefing
+from stockpicker.pickers.interface import Decision, PickerError, PickerSetup
+from stockpicker.pickers.registry import register
+from stockpicker.runner.tick import TICK_LOCK, RunnerError, run_due
+from tests.stockpicker.data.fakes import FakeSource
+from tests.stockpicker.runner.simulated import (
+    AAPL,
+    CLOSES,
+    HISTORIES,
+    INTERVAL,
+    KO,
+    MSFT,
+    NO_BASELINES,
+    SESSION,
+    Simulation,
+    write_experiment,
+)
+
+STEPS = ["tick", "capture", "snapshot", "valuation", "briefing", "orders"]
+
+
+def steps(events: list[Event]) -> list[str]:
+    return [e.step for e in events]
+
+
+def fill_ticks(sim: Simulation, run: str) -> list[int]:
+    return sorted({e.tick for e in sim.events(run) if e.kind == FILL})
+
+
+@pytest.mark.parametrize("cadence", [SESSION, INTERVAL], ids=["session", "five-minutes"])
+def test_a_multi_tick_run_records_every_step_at_either_cadence(
+    tmp_path: Path, data_dir: Path, cadence: str
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path, cadence=cadence))
+    assert sim.runs == ["sim.picker.1", "sim.index", "sim.random"]
+    for sequence in range(1, 7):
+        results = sim.step()
+        assert [(r.run, r.tick.sequence, r.skipped) for r in results] == [
+            (run, sequence, False) for run in sim.runs
+        ]
+        assert all(r.error is None and r.rejections == 0 and r.missing == () for r in results)
+    for run in sim.runs:
+        for sequence in range(1, 7):
+            recorded = steps(sim.events(run, sequence))
+            fills = [s for s in recorded if s.startswith("fill/")]
+            assert recorded == [*STEPS, *fills, "execution"]
+        state = state_at(sim.ledger, run)
+        assert state.tick == 6
+        assert state.value is not None
+        assert state.value.amount > 0
+    # The index buys once; the others trade at the first tick and again as prices move.
+    assert fill_ticks(sim, "sim.index") == [1]
+    assert len(fill_ticks(sim, "sim.picker.1")) > 1
+    assert len(fill_ticks(sim, "sim.random")) > 1
+
+
+@pytest.mark.parametrize("cadence", [SESSION, INTERVAL], ids=["session", "five-minutes"])
+def test_running_again_records_nothing_new(tmp_path: Path, data_dir: Path, cadence: str) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path, cadence=cadence))
+    sim.step()
+    sim.step()
+    before = sim.ledger_bytes()
+    assert sim.run() == []
+    assert sim.run() == []
+    assert sim.ledger_bytes() == before
+
+
+def test_an_interrupted_tick_resumes_without_trading_twice(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = write_experiment(tmp_path)
+    clean = Simulation(data_dir / "clean", experiment)
+    clean.step()
+    clean.step()
+    sim = Simulation(data_dir / "interrupted", experiment)
+    sim.step()
+    record = Ledger.record
+
+    def crash_after_one_fill(ledger: Ledger, event: Event) -> bool:
+        written = record(ledger, event)
+        if (event.run, event.tick, event.kind) == ("sim.picker.1", 2, FILL):
+            raise RuntimeError("the process died")
+        return written
+
+    monkeypatch.setattr(Ledger, "record", crash_after_one_fill)
+    with pytest.raises(RuntimeError, match="the process died"):
+        sim.step()
+    monkeypatch.undo()
+    assert steps(sim.events("sim.picker.1", 2))[-1].startswith("fill/")
+    resumed = sim.run()
+    assert [(r.run, r.tick.sequence) for r in resumed] == [
+        ("sim.picker.1", 2),
+        ("sim.index", 2),
+        ("sim.random", 2),
+    ]
+    for run in sim.runs:
+        assert sim.events(run) == clean.events(run)
+
+
+def test_a_missed_decision_window_is_recorded_as_skipped(tmp_path: Path, data_dir: Path) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    # Tick 1 was due at 21:15 on 30 November; its 4h window has long passed.
+    sim.clock.current = CLOSES[4] + timedelta(minutes=16)
+    results = sim.run()
+    assert [(r.run, r.tick.sequence, r.skipped) for r in results] == [
+        (run, sequence, sequence == 1) for run in sim.runs for sequence in (1, 2)
+    ]
+    for run in sim.runs:
+        skipped = sim.events(run, 1)
+        assert [(e.step, e.data["skipped"]) for e in skipped] == [("tick", True)]
+        assert steps(sim.events(run, 2))[: len(STEPS)] == STEPS
+    assert sim.run() == []
+
+
+def test_missing_and_unpriced_symbols_are_recorded(tmp_path: Path, data_dir: Path) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    sim.source = FakeSource(HISTORIES, drops=[{KO}])
+    results = sim.step()
+    assert {r.missing for r in results} == {(KO,)}
+    capture = sim.events("sim.picker.1", 1)[1]
+    assert capture.data["missing"] == capture.data["unpriced"] == ["KO"]
+    assert capture.data["stale"] == []
+    orders = next(e for e in sim.events("sim.picker.1", 1) if e.step == "orders")
+    assert [o["symbol"] for o in orders.data["orders"]] == ["AAPL", "MSFT"]
+
+
+def test_a_stale_price_is_recorded(tmp_path: Path, data_dir: Path) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    sim.step()
+    sim.source = FakeSource(HISTORIES, drops=[{MSFT}])
+    sim.step()
+    capture = sim.events("sim.index", 2)[1]
+    assert capture.data["missing"] == capture.data["stale"] == ["MSFT"]
+    assert capture.data["unpriced"] == []
+
+
+CALLS: list[tuple[str, int]] = []
+
+
+@register("test-undecided")
+class Undecided:
+    """Decides at its first tick, then cannot."""
+
+    def __init__(self, setup: PickerSetup):
+        setup.spec.table().done()
+
+    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+        CALLS.append((briefing.run, briefing.tick))
+        if briefing.tick > 1:
+            raise PickerError(f"no answer; my notes said {notes!r}")
+        orders = (TargetWeightOrder(AAPL, Decimal("0.5"), "a hunch"),)
+        return Decision(orders, "remember AAPL")
+
+
+def test_a_picker_that_cannot_decide_holds_and_keeps_its_notes(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    sim = Simulation(
+        data_dir, write_experiment(tmp_path, picker="test-undecided", baselines=NO_BASELINES)
+    )
+    assert sim.step()[0].fills == 1
+    held = sim.step()[0]
+    assert (held.fills, held.error) == (0, "no answer; my notes said 'remember AAPL'")
+    orders = next(e for e in sim.events("sim.picker.1", 2) if e.step == "orders")
+    assert orders.data == {
+        "picker": "test-undecided",
+        "orders": [],
+        "notes": "remember AAPL",
+        "error": "no answer; my notes said 'remember AAPL'",
+    }
+    assert state_at(sim.ledger, "sim.picker.1").portfolio.positions.keys() == {AAPL}
+
+
+def test_a_resumed_tick_reuses_the_recorded_decision(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = Simulation(
+        data_dir, write_experiment(tmp_path, picker="test-undecided", baselines=NO_BASELINES)
+    )
+    record = Ledger.record
+
+    def crash_on_fill(ledger: Ledger, event: Event) -> bool:
+        if event.kind == FILL:
+            raise RuntimeError("the process died")
+        return record(ledger, event)
+
+    monkeypatch.setattr(Ledger, "record", crash_on_fill)
+    CALLS.clear()
+    with pytest.raises(RuntimeError):
+        sim.step()
+    monkeypatch.undo()
+    assert sim.run()[0].fills == 1
+    assert CALLS == [("sim.picker.1", 1)]
+
+
+def test_only_one_tick_runner_works_on_a_data_directory(tmp_path: Path, data_dir: Path) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    with (data_dir / TICK_LOCK).open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        with pytest.raises(RunnerError, match="another sp tick is running"):
+            run_due(sim.inputs)
+    assert sim.step()
+
+
+def test_a_run_its_experiment_no_longer_asks_for_is_not_ticked(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    experiment = write_experiment(tmp_path)
+    sim = Simulation(data_dir, experiment)
+    shrunk = write_experiment(tmp_path / "shrunk", baselines=NO_BASELINES)
+    sim.inputs = replace(sim.inputs, experiments={"sim": load_experiment(shrunk)})
+    assert [r.run for r in sim.step()] == ["sim.picker.1"]
+
+
+@pytest.mark.parametrize(
+    ("step", "data", "message"),
+    [
+        ("capture", {"as_of": "soon"}, "bad capture event"),
+        ("orders", {"orders": [{"symbol": "AAPL"}], "notes": ""}, "bad orders event"),
+    ],
+)
+def test_a_recorded_step_that_cannot_be_read_back_is_a_ledger_error(
+    tmp_path: Path, data_dir: Path, step: str, data: dict[str, object], message: str
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path, baselines=NO_BASELINES))
+    at = sim.next_due()
+    sim.clock.current = at + timedelta(minutes=1)
+    tick = Tick(1, at, at + timedelta(days=1))
+    sim.ledger.record(tick_event("sim.picker.1", tick, skipped=False))
+    sim.ledger.record(Event("sim.picker.1", 1, step, step, at, data))
+    with pytest.raises(LedgerError, match=message):
+        sim.run()
+
+
+def test_a_tick_event_that_cannot_be_read_back_is_a_ledger_error(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path, baselines=NO_BASELINES))
+    at = sim.next_due()
+    sim.ledger.record(Event("sim.picker.1", 1, "tick", "tick", at, {"skipped": False}))
+    with pytest.raises(LedgerError, match="bad tick event"):
+        sim.run()

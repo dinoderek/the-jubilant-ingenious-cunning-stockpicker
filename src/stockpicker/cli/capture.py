@@ -8,25 +8,18 @@ other symbol's, are stored either way.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
 from stockpicker.cli.command import Command
-from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.config import ExperimentConfig, load_experiments
 from stockpicker.core.datadir import DataDir, resolve_data_dir
 from stockpicker.core.timeutil import format_instant, parse_instant
 from stockpicker.core.tomltable import ConfigError
-from stockpicker.data.capture import Capture, CaptureReport, Pacing, default_start
-from stockpicker.data.source import Source
+from stockpicker.data.capture import CaptureReport, Pacing, SourceFactory, capture_universe
 from stockpicker.data.store import MarketStore
 from stockpicker.data.yahoo import YahooSource
-
-SourceFactory = Callable[[TradingCalendar], Source]
-# The calendar reaches a week before the start: a bar's label can precede its close.
-_CALENDAR_MARGIN = timedelta(days=7)
 
 
 def capture_command(source: SourceFactory = YahooSource, pacing: Pacing | None = None) -> Command:
@@ -40,7 +33,7 @@ def capture_command(source: SourceFactory = YahooSource, pacing: Pacing | None =
             out.write(f"sp capture: {error}\n")
             return 2
         store = MarketStore(DataDir(resolve_data_dir()).ensure())
-        reports = [_capture(config, store, args.start, source, paced) for config in configs]
+        reports = [capture_universe(c, store, source, paced, args.start) for c in configs]
         for config, report in zip(configs, reports, strict=True):
             out.write(_summary(config.name, report))
         return 1 if any(report.missing for report in reports) else 0
@@ -77,20 +70,6 @@ def _chosen(root: Path, name: str | None) -> list[ExperimentConfig]:
     if name not in configs:
         raise ConfigError(f"no experiment {name!r} in {root}; have {', '.join(configs) or 'none'}")
     return [configs[name]]
-
-
-def _capture(
-    config: ExperimentConfig,
-    store: MarketStore,
-    start: datetime | None,
-    source: SourceFactory,
-    pacing: Pacing,
-) -> CaptureReport:
-    symbols = config.universe.symbols
-    begin = start or default_start(store, symbols, pacing.now(), config.capture.lookback)
-    calendar = TradingCalendar(config.universe.calendar, start=begin - _CALENDAR_MARGIN)
-    capture = Capture(source(calendar), store, calendar, config.capture, pacing)
-    return capture.run(symbols, begin)
 
 
 def _summary(name: str, report: CaptureReport) -> str:

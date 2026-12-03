@@ -5,6 +5,10 @@ a Markdown file beside it. The directory name is the experiment's name, so a
 new experiment is a new directory and no code change. Loading is strict: a
 missing, mistyped or unknown key raises `ConfigError`.
 
+Runs: `runs` runs of the picker kind `[picker]` names, plus one run per
+`[baselines.<name>]` table, each naming its own kind. A key such a table holds
+beyond those the loader reads is the kind's own setting, which the kind reads.
+
 Versions: `schema_version` is the config format; `fingerprint` identifies the
 content (config and prompt bytes), so the ledger can record which config a run
 used.
@@ -13,11 +17,14 @@ used.
 from __future__ import annotations
 
 import hashlib
+import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from stockpicker.core.calendar import calendar_names
 from stockpicker.core.clock import Cadence, IntervalCadence, SessionCadence
@@ -27,6 +34,9 @@ from stockpicker.core.types import Money, Symbol, parse_symbol
 CONFIG_FILE = "experiment.toml"
 SCHEMA_VERSION = 1
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+PICKER = "picker"
+_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+_KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
 @dataclass(frozen=True)
@@ -86,6 +96,24 @@ class Researcher:
 
 
 @dataclass(frozen=True)
+class RunSpec:
+    """`count` runs of one picker kind. `name` is `picker` for the experiment's picker, else
+    the baseline's table name; `settings` holds the kind's own keys from the `key` table."""
+
+    name: str
+    kind: str
+    count: int
+    baseline: bool
+    settings: Mapping[str, Any]
+    source: Path
+    key: str
+
+    def table(self) -> Table:
+        """The kind's own settings, as a strict table that names where they came from."""
+        return Table(dict(self.settings), self.source, self.key)
+
+
+@dataclass(frozen=True)
 class ExperimentConfig:
     """One experiment, fully loaded."""
 
@@ -102,6 +130,8 @@ class ExperimentConfig:
     dossier_max_age: timedelta
     picker: Agent
     researcher: Researcher
+    run_specs: tuple[RunSpec, ...]
+    """The experiment's picker first, then each baseline in file order."""
 
 
 def load_experiment(directory: Path) -> ExperimentConfig:
@@ -120,20 +150,23 @@ def load_experiment(directory: Path) -> ExperimentConfig:
         raise top.fail("schema_version", f"expected {SCHEMA_VERSION}, got {version}")
     prompt_file = top.text("prompt")
     prompt_bytes = _read_prompt(top, directory, prompt_file)
+    runs = top.integer("runs", 1)
+    picker, picker_spec = _picker(top.table(PICKER), runs)
     config = ExperimentConfig(
         name=directory.name,
         schema_version=version,
         fingerprint=hashlib.sha256(raw + b"\0" + prompt_bytes).hexdigest(),
         prompt_file=prompt_file,
         prompt=prompt_bytes.decode("utf-8"),
-        runs=top.integer("runs", 1),
+        runs=runs,
         universe=_universe(top.table("universe")),
         timing=_timing(top.table("cadence")),
         capture=_capture(top.table("capture")),
         portfolio=_portfolio(top.table("portfolio")),
         dossier_max_age=_dossier_max_age(top.table("research")),
-        picker=_agent(top.table("picker")),
+        picker=picker,
         researcher=_researcher(top.table("researcher")),
+        run_specs=(picker_spec, *_baselines(top.table("baselines"))),
     )
     top.done()
     return config
@@ -239,10 +272,31 @@ def _dossier_max_age(table: Table) -> timedelta:
     return age
 
 
-def _agent(table: Table) -> Agent:
+def _picker(table: Table, runs: int) -> tuple[Agent, RunSpec]:
+    kind = _kind(table)
     agent = _read_agent(table)
-    table.done()
-    return agent
+    spec = RunSpec(PICKER, kind, runs, False, table.rest(), table.source, PICKER)
+    return agent, spec
+
+
+def _baselines(table: Table) -> list[RunSpec]:
+    specs: list[RunSpec] = []
+    for name in table.rest():
+        if not _NAME.fullmatch(name) or name == PICKER:
+            raise table.fail(
+                name, f"a baseline name is lower-case letters, digits and -, never {PICKER}"
+            )
+        baseline = table.table(name)
+        kind = _kind(baseline)
+        specs.append(RunSpec(name, kind, 1, True, baseline.rest(), table.source, baseline.path))
+    return specs
+
+
+def _kind(table: Table) -> str:
+    kind = table.text("kind")
+    if not _KIND.fullmatch(kind):
+        raise table.fail("kind", f"a picker kind is lower-case letters, digits and -, got {kind!r}")
+    return kind
 
 
 def _read_agent(table: Table) -> Agent:
