@@ -35,6 +35,7 @@ def test_each_tick_fills_at_the_snapshot_prices_the_picker_saw(
     fake = install(tmp_path, monkeypatch, "ok")
     sim = simulate(tmp_path / "experiments", data_dir, cadence)
     seen = [{s: Decimal(p) for s, p in call["prices"].items()} for call in fake.calls()]
+    assert len(seen) == TICKS
     filled = 0
     for run in sim.runs:
         for tick in range(1, TICKS + 1):

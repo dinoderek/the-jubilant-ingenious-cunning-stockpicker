@@ -26,8 +26,8 @@ claim in the cheapest layer that can prove it.
   `tests/stockpicker/runner/simulated.py`; the fake `claude` in
   `tests/stockpicker/pickers/fake_claude.py`, on `PATH` in every non-live test.
 - **Golden ledger.** The simulated experiment's ledger must match the files
-  `tests/stockpicker/runner/golden.py` checks in; regenerate them only on
-  purpose, with `uv run python -m tests.stockpicker.runner.golden`.
+  in `tests/stockpicker/runner/golden/`; regenerate them only on purpose,
+  with `uv run python -m tests.stockpicker.runner.golden`.
 - **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
   `$STOCKPICKER_DATA` at a temporary directory; build no other.
 - **Fixtures are built in the test,** under `tmp_path`; one that would trip
