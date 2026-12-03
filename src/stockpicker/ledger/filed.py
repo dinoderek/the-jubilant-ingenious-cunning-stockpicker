@@ -22,7 +22,7 @@ SESSIONS = "sessions"
 DOSSIERS = "dossiers"
 
 
-class TranscriptError(Exception):
+class FiledError(Exception):
     """A pointer that names no filed record."""
 
 
@@ -47,11 +47,11 @@ def read_filed(data: DataDir, kind: str, pointer: str) -> dict[str, Any]:
     path = (data.root / where).resolve()
     inside = path.parent == (data.root / kind).resolve()
     if not inside or not number.isdecimal() or not path.is_file():
-        raise TranscriptError(f"no {kind} record at {pointer!r}")
+        raise FiledError(f"no {kind} record at {pointer!r}")
     for line, record in enumerate(read_jsonl(path), start=1):
         if line == int(number):
             return record
-    raise TranscriptError(f"no {kind} record at {pointer!r}")
+    raise FiledError(f"no {kind} record at {pointer!r}")
 
 
 def record_transcript(data: DataDir, at: datetime, record: Mapping[str, Any]) -> str:

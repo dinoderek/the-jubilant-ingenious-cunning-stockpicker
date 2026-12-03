@@ -18,7 +18,7 @@ from stockpicker.pickers.workspace import (
 )
 from tests.stockpicker.pickers.test_baselines import PRICES, briefing
 
-RESEARCH = Research({"index.md": "# Research\n", "AAPL.md": "# AAPL\n"})
+RESEARCH = Research({"contents.md": "# Research\n", "AAPL.md": "# AAPL\n"})
 
 
 def inputs(
@@ -46,7 +46,7 @@ def test_the_workspace_holds_every_item_as_a_fresh_copy(tmp_path: Path) -> None:
         "prices/summary.csv",
         "research",
         "research/AAPL.md",
-        "research/index.md",
+        "research/contents.md",
     ]
     assert not any(p.is_symlink() for p in directory.rglob("*"))
     assert (directory / "CLAUDE.md").read_text(encoding="utf-8") == PROTOCOL + "Pick well.\n"
@@ -87,6 +87,12 @@ def test_the_workspace_must_start_empty(tmp_path: Path) -> None:
 def test_a_research_file_name_must_be_plain(tmp_path: Path, name: str) -> None:
     with pytest.raises(ValueError, match="not a research file name"):
         build_workspace(workspace(tmp_path), inputs(tmp_path, research=Research({name: "x"})))
+
+
+def test_research_file_names_must_differ_ignoring_case(tmp_path: Path) -> None:
+    research = Research({"overview.md": "a", "OVERVIEW.md": "b"})
+    with pytest.raises(ValueError, match="clash ignoring case"):
+        build_workspace(workspace(tmp_path), inputs(tmp_path, research=research))
 
 
 def test_with_no_research_the_directory_is_empty(tmp_path: Path) -> None:

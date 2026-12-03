@@ -2,7 +2,7 @@
 
 A dossier is one subject's research: a universe symbol's, or the market
 overview's (`MARKET`). Its record is one JSON line, filed in the partition of
-the instant it was created (`stockpicker.ledger.transcripts`). Schema 1:
+the instant it was created (`stockpicker.ledger.filed`). Schema 1:
 
     schema      1
     subject     a ticker symbol, or `market`
@@ -27,7 +27,7 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.records import read_jsonl
 from stockpicker.core.timeutil import format_instant, parse_instant
 from stockpicker.ledger.events import LedgerError
-from stockpicker.ledger.transcripts import DOSSIERS, file_record, read_filed
+from stockpicker.ledger.filed import DOSSIERS, file_record, read_filed
 
 SCHEMA = 1
 MARKET = "market"

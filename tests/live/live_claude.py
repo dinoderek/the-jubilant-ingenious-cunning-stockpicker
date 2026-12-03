@@ -18,7 +18,7 @@ import pytest
 
 from stockpicker.core.config import Agent
 from stockpicker.core.timeutil import utc_now
-from stockpicker.ledger.transcripts import read_transcript
+from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
 from stockpicker.research.dossiers import store_dossier
 from stockpicker.research.researcher import TOOLS, Job, check, research, researcher
@@ -172,9 +172,12 @@ def processes_in(directory: Path) -> list[int]:
 
 
 def _lsof_processes_in(directory: Path) -> list[int]:
-    listing = subprocess.run(
-        ["lsof", "-d", "cwd", "-F", "pn"], capture_output=True, text=True, check=False
-    ).stdout
+    argv = ["lsof", "-d", "cwd", "-F", "pn"]
+    done = subprocess.run(argv, check=False, capture_output=True, text=True)
+    # lsof exits 1 when it could not read some processes, but still lists the rest.
+    assert done.returncode in (0, 1), done.stderr
+    assert done.stdout, done.stderr
+    listing = done.stdout
     found: list[int] = []
     pid = 0
     for line in listing.splitlines():
@@ -195,3 +198,10 @@ def test_the_timeout_kills_the_session_and_everything_it_started(workspace: Path
     assert (result.outcome, result.exit) == (Outcome.TIMEOUT, None)
     assert 3000 <= result.duration_ms < 60_000
     assert processes_in(workspace.resolve()) == []
+    # A positive control: the same check finds a process that is still running there.
+    control = subprocess.Popen(["sleep", "30"], cwd=workspace)
+    try:
+        assert processes_in(workspace.resolve()) == [control.pid]
+    finally:
+        control.kill()
+        control.wait()

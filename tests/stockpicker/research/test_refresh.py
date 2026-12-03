@@ -3,6 +3,7 @@ fake `claude` scripting the researcher sessions."""
 
 import io
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,9 +13,9 @@ from stockpicker.cli import main
 from stockpicker.cli.tick import tick_command
 from stockpicker.core.datadir import DataDir
 from stockpicker.ledger.events import LedgerError
-from stockpicker.ledger.transcripts import read_transcript
+from stockpicker.ledger.filed import read_transcript
 from stockpicker.research.dossiers import MARKET, Researcher, read_dossier, store_dossier
-from stockpicker.research.refresh import INDEX, served
+from stockpicker.research.refresh import INDEX, OVERVIEW, served
 from stockpicker.research.researcher import check
 from tests.stockpicker.pickers.fake_claude import FakeClaude, install
 from tests.stockpicker.pickers.test_claude import FAKE_TOKENS
@@ -32,6 +33,7 @@ from tests.stockpicker.runner.test_tick import crash_before
 RUN = "sim.picker.1"
 SYMBOLS = ["AAPL", "MSFT", "KO"]
 SUBJECTS = [MARKET, *SYMBOLS]
+FILES = {MARKET: OVERVIEW, **{s: f"{s}.md" for s in SYMBOLS}}
 
 
 @dataclass(frozen=True)
@@ -97,20 +99,18 @@ def test_the_first_tick_builds_every_dossier_and_the_overview(
     assert fake.researched() == sorted((s, "dossier") for s in SUBJECTS)
 
 
-def test_a_later_tick_within_the_maximum_age_regenerates_only_the_overview(
+def test_a_later_tick_within_the_maximum_age_regenerates_none(
     tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = install(tmp_path, monkeypatch, "ok")
     sim = simulate(tmp_path, data_dir)
     sim.step()
     sim.step()
-    assert refreshed(sim, 2) == [MARKET]
-    first, second = pointers(sim, 1), pointers(sim, 2)
-    assert second[MARKET] != first[MARKET]
-    assert {s: second[s] for s in SYMBOLS} == {s: first[s] for s in SYMBOLS}
+    assert refreshed(sim, 2) == []
+    assert pointers(sim, 2) == pointers(sim, 1)
     ages = {d["subject"]: d["age"] for d in research_set(sim, 2)["dossiers"]}
-    assert ages == {MARKET: "0s", "AAPL": "1d", "MSFT": "1d", "KO": "1d"}
-    assert len(fake.research_calls()) == 5
+    assert ages == dict.fromkeys(SUBJECTS, "1d")
+    assert len(fake.research_calls()) == 4
 
 
 def test_past_the_age_only_the_stale_dossiers_regenerate(
@@ -123,7 +123,7 @@ def test_past_the_age_only_the_stale_dossiers_regenerate(
     assert pointers(sim, 1)["AAPL"] is None
     assert refreshed(sim, 1) == SUBJECTS
     # AAPL has none, so it is stale; the others are a day old.
-    assert refreshed(sim, 2) == [MARKET, "AAPL"]
+    assert refreshed(sim, 2) == ["AAPL"]
     # Two days on, the first tick's dossiers are past 36 hours; AAPL's is a day old.
     assert refreshed(sim, 3) == [MARKET, "MSFT", "KO"]
     assert pointers(sim, 3)["AAPL"] == pointers(sim, 2)["AAPL"]
@@ -175,11 +175,12 @@ def test_the_ledgers_set_is_what_the_workspace_served_and_tick_show_lists_it(
     for tick, call in enumerate(fake.calls(), start=1):
         fixed = research_set(sim, tick)
         assert call["research"] == served(sim.data, fixed).files
-        assert sorted(call["research"]) == sorted([INDEX, *(f"{s}.md" for s in SUBJECTS)])
+        assert sorted(call["research"]) == sorted([INDEX, *FILES.values()])
         for entry in fixed["dossiers"]:
+            name = FILES[entry["subject"]]
             text = read_dossier(sim.data, entry["dossier"]).text
-            assert call["research"][f"{entry['subject']}.md"].endswith(text)
-            row = f"| {entry['subject']} | `{entry['subject']}.md` | {entry['created']} |"
+            assert call["research"][name].endswith(text)
+            row = f"| {entry['subject']} | `{name}` | {entry['created']} |"
             assert row in call["research"][INDEX]
     out = io.StringIO()
     assert main(["tick", "show", RUN, "2"], (tick_command(),), out) == 0
@@ -200,16 +201,15 @@ def test_two_cadences_research_alike_with_ages_as_durations(
     sim = simulate(tmp_path, data_dir, Setup(cadence=cadence, max_age=max_age))
     for _ in range(5):
         sim.step()
-    regenerated = [[s for s in refreshed(sim, tick) if s != MARKET] for tick in range(1, 6)]
-    assert regenerated == [SYMBOLS, [], SYMBOLS, [], SYMBOLS]
-    assert all(refreshed(sim, tick)[0] == MARKET for tick in range(1, 6))
+    regenerated = [refreshed(sim, tick) for tick in range(1, 6)]
+    assert regenerated == [SUBJECTS, [], SUBJECTS, [], SUBJECTS]
 
 
 def test_runs_share_one_research_set_and_a_resumed_tick_serves_it_again(
     tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake: FakeClaude = install(tmp_path, monkeypatch, "ok")
-    sim = simulate(tmp_path, data_dir, Setup(baselines=BASELINES))
+    sim = simulate(tmp_path, data_dir, Setup(max_age="12h", baselines=BASELINES))
     sim.step()
     assert len(fake.research_calls()) == 4
     assert {str(research_set(sim, 1, run)) for run in sim.runs} == {str(research_set(sim, 1))}
@@ -217,10 +217,11 @@ def test_runs_share_one_research_set_and_a_resumed_tick_serves_it_again(
     with pytest.raises(RuntimeError):
         sim.step()
     monkeypatch.undo()
-    calls = len(fake.research_calls())
-    assert calls == 5
+    assert len(fake.research_calls()) == 8
+    sim.clock.current += timedelta(minutes=10)
     sim.run()
-    assert len(fake.research_calls()) == calls
+    assert len(fake.research_calls()) == 8
+    assert refreshed(sim, 2) == SUBJECTS
     assert {str(research_set(sim, 2, run)) for run in sim.runs} == {str(research_set(sim, 2))}
 
 

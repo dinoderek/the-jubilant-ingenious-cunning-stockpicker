@@ -37,14 +37,14 @@ layer never knows what drives it.
   capture, research set and decision.
 - **One picker interface.** Every picker, baselines included, turns a
   briefing, snapshot and research into weighted orders and notes.
-- **Pushed research.** Each tick fixes one research set per experiment: a
-  fresh market overview and each symbol's latest immutable dossier,
-  regenerated past its maximum age. Pickers cannot request it.
+- **Pushed research.** Each tick fixes one research set per experiment: the
+  latest immutable dossier on the market and each symbol, regenerated past
+  its maximum age. Pickers cannot request it.
 - **Lean sessions.** A picker session gets only file tools, in a fresh
   workspace of copies: no shell, web or network. A researcher's gets
   only web search, web fetch and file writing.
 - **Experiments are directories.** `experiments/<name>/` holds a TOML config
-  and its prompt; no code. Each decision records the config's fingerprint.
+  and its prompt; no code. Runs follow the current config; each decision
+  records its fingerprint.
 - **Data stays out of the repo,** in `$STOCKPICKER_DATA`: append-only files
-  partitioned by fixed spans since the epoch, indexed by a rebuildable SQLite
-  file.
+  in fixed time partitions, indexed by a rebuildable SQLite file.

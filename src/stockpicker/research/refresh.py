@@ -2,15 +2,13 @@
 
 `fix_research_set` runs at a tick, before the briefing. Its subjects are the
 market overview (`market`), then each universe symbol, whatever any picker
-did. As of now, a symbol is stale when it has no dossier or its latest is
-older than the experiment's `dossier_max_age`; the market overview is stale
-unless one was created at or after the tick's as-of, so it is written afresh
-each tick. Each stale subject gets a researcher job
-(`stockpicker.research.researcher`), `concurrency` at a time; a job's
-dossier is stored once it and the jobs before it finish, created at that
-instant. A failed job
-stores nothing, so the subject's previous dossier stays. When every job is
-done, the set is fixed: as of that instant, each subject's latest dossier.
+did. As of now, a subject is stale when it has no dossier or its latest is
+older than the experiment's `dossier_max_age`. Each stale subject gets a
+researcher job (`stockpicker.research.researcher`), `concurrency` at a
+time; a job's dossier is stored once it and the jobs before it finish,
+created at that instant. A failed job stores nothing, so the subject's
+previous dossier stays. When every job is done, the set is fixed: as of that
+instant, each subject's latest dossier.
 
 The set is recorded as each run's `research-set` event. Its data:
 
@@ -31,8 +29,10 @@ Every run of an experiment ticking at one instant records the same set, so a
 refresh appears in each of their events: count its tokens once. A transcript
 record is the picker's, with `experiment` and `subject` for `run` and `tick`.
 
-`served` turns a recorded set into the picker's `research/` files: `index.md`,
-and `<subject>.md` per dossier, headed by when it was created and its age.
+`served` turns a recorded set into the picker's `research/` files: the index,
+`contents.md`; the market's dossier, `overview.md`; and `<SYMBOL>.md` per
+symbol's, each headed by when it was created and its age. No ticker can
+spell either fixed name, in any case.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from stockpicker.core.config import ExperimentConfig
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_duration, format_instant, parse_instant
 from stockpicker.ledger.events import LedgerError
-from stockpicker.ledger.transcripts import TranscriptError, record_transcript
+from stockpicker.ledger.filed import FiledError, record_transcript
 from stockpicker.pickers.interface import Research
 from stockpicker.pickers.session import Clock, Outcome, Tokens
 from stockpicker.research.dossiers import (
@@ -64,7 +64,8 @@ from stockpicker.research.dossiers import (
 from stockpicker.research.researcher import Attempt, Job, research, researcher
 
 SCHEMA = 1
-INDEX = "index.md"
+INDEX = "contents.md"
+OVERVIEW = "overview.md"
 STORED = "dossier"
 FAILED = "failed"
 USAGE_LIMIT = "usage-limit"
@@ -88,32 +89,25 @@ def fix_research_set(inputs: ResearchInputs, tick_at: datetime) -> dict[str, Any
     who = researcher(config.researcher.agent)
     subjects = [MARKET, *config.universe.symbols]
     started = inputs.now()
-    held = latest(stored_dossiers(inputs.data), subjects, who, started)
-    stale = [
-        s for s in subjects if _stale(s, held.get(s), (started, tick_at), config.dossier_max_age)
-    ]
-    refreshes = _refresh(inputs, _Batch(stale, started, tick_at, who))
+    dossiers = stored_dossiers(inputs.data)
+    held = latest(dossiers, subjects, who, started)
+    stale = [s for s in subjects if _stale(held.get(s), started, config.dossier_max_age)]
+    filed = _refresh(inputs, _Batch(stale, started, tick_at, who))
+    dossiers += [dossier for _, dossier in filed if dossier is not None]
     as_of = inputs.now()
-    fixed = latest(stored_dossiers(inputs.data), subjects, who, as_of)
+    fixed = latest(dossiers, subjects, who, as_of)
     return {
         "schema": SCHEMA,
         "as_of": format_instant(as_of),
         "max_age": format_duration(config.dossier_max_age),
         "researcher": who.to_data(),
         "dossiers": [_entry(s, fixed.get(s), as_of) for s in subjects],
-        "refreshes": refreshes,
+        "refreshes": [entry for entry, _ in filed],
     }
 
 
-def _stale(
-    subject: str, held: Dossier | None, at: tuple[datetime, datetime], max_age: timedelta
-) -> bool:
-    now, tick_at = at
-    if held is None:
-        return True
-    if subject == MARKET:
-        return held.created < tick_at
-    return now - held.created > max_age
+def _stale(held: Dossier | None, now: datetime, max_age: timedelta) -> bool:
+    return held is None or now - held.created > max_age
 
 
 @dataclass(frozen=True)
@@ -124,7 +118,7 @@ class _Batch:
     researcher: Researcher
 
 
-def _refresh(inputs: ResearchInputs, batch: _Batch) -> list[dict[str, Any]]:
+def _refresh(inputs: ResearchInputs, batch: _Batch) -> list[tuple[dict[str, Any], Dossier | None]]:
     """Each stale subject's refresh, run `concurrency` at a time. Each is filed once it and
     every subject before it have finished, so the files' order never depends on timing."""
     agent = inputs.config.researcher.agent
@@ -142,8 +136,8 @@ def _refresh(inputs: ResearchInputs, batch: _Batch) -> list[dict[str, Any]]:
 
 def _file(
     inputs: ResearchInputs, batch: _Batch, subject: str, attempts: Sequence[Attempt]
-) -> dict[str, Any]:
-    """Files a job's transcripts and any dossier; returns its refresh entry."""
+) -> tuple[dict[str, Any], Dossier | None]:
+    """Files a job's transcripts and any dossier; returns its refresh entry and dossier."""
     sessions: list[dict[str, Any]] = []
     tokens, duration = Tokens(), 0
     for number, attempt in enumerate(attempts, start=1):
@@ -169,23 +163,23 @@ def _file(
         sessions.append({**summary, "transcript": pointer})
         tokens += result.tokens
         duration += result.duration_ms
-    outcome, error, dossier = _outcome(attempts), None, None
+    outcome, error, stored = _outcome(attempts), None, None
     last = attempts[-1] if attempts else None
     if last is not None and last.dossier is not None:
         stored = store_dossier(inputs.data, subject, inputs.now(), batch.researcher, last.dossier)
-        dossier = stored.pointer
     else:
         error = _error(outcome, last)
-    return {
+    entry = {
         "subject": subject,
         "outcome": outcome,
-        "dossier": dossier,
+        "dossier": None if stored is None else stored.pointer,
         "error": error,
         "attempts": len(attempts),
         "duration_ms": duration,
         "tokens": tokens.to_data(),
         "sessions": sessions,
     }
+    return entry, stored
 
 
 def _outcome(attempts: Sequence[Attempt]) -> str:
@@ -223,9 +217,8 @@ INDEX_HEAD = """\
 # Research for this tick
 
 Fixed at {as_of}. A researcher session with web access wrote each dossier at
-the time shown; its age is how long before {as_of} that was. The market
-overview is written afresh every tick, and a symbol's dossier once it is
-older than {max_age}.
+the time shown; its age is how long before {as_of} that was. A dossier is
+written afresh once it is older than {max_age}.
 
 | Subject | File | Created | Age |
 | --- | --- | --- | --- |
@@ -246,12 +239,12 @@ def served(data: DataDir, research_set: Mapping[str, Any]) -> Research:
         as_of = parse_instant(str(research_set["as_of"]))
         max_age = str(research_set["max_age"])
         entries = [_read_entry(data, e) for e in research_set["dossiers"]]
-    except (KeyError, TypeError, ValueError, TranscriptError) as error:
+    except (KeyError, TypeError, ValueError, FiledError) as error:
         raise LedgerError(f"bad research set: {error}") from error
     index = INDEX_HEAD.format(as_of=format_instant(as_of), max_age=max_age)
     files: dict[str, str] = {}
     for entry in entries:
-        name = f"{entry.subject}.md"
+        name = OVERVIEW if entry.subject == MARKET else f"{entry.subject}.md"
         if entry.dossier is None:
             index += f"| {entry.subject} | none yet | | |\n"
             continue

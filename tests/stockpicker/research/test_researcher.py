@@ -138,6 +138,16 @@ def test_a_failed_session_is_tried_again_within_the_retries(
         assert (first.result.outcome, first.problems) == (Outcome.OK, (MISSING,))
 
 
+def test_a_session_past_its_timeout_is_killed_and_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(tmp_path, monkeypatch, "ok", research="AAPL=hang,dossier")
+    job = Job("AAPL", NOW, Agent("sonnet", "medium", timedelta(seconds=1), 1))
+    first, second = research(job, threading.Event())
+    assert (first.result.outcome, first.result.exit, first.dossier) == (Outcome.TIMEOUT, None, None)
+    assert second.dossier is not None
+
+
 def test_retries_run_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     install(tmp_path, monkeypatch, "ok", research="AAPL=crash")
     attempts = run(retries=2)

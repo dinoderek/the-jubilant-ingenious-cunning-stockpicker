@@ -1,4 +1,4 @@
-"""Session transcripts: filed by instant, found by pointer, indexed as they are written."""
+"""Filed records: transcripts and dossiers, by instant and pointer, indexed as written."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
 from stockpicker.core.index import current_index, rebuild_index
-from stockpicker.ledger.transcripts import TranscriptError, read_transcript, record_transcript
+from stockpicker.ledger.filed import FiledError, read_transcript, record_transcript
 
 AT = datetime(2026, 12, 1, 21, 15, tzinfo=UTC)
 
@@ -48,5 +48,5 @@ def test_a_pointer_to_nothing_is_an_error(tmp_path: Path, pointer: str) -> None:
     data = DataDir(tmp_path)
     record_transcript(data, AT, {"session": 1})
     assert partition_index(AT) == 2969
-    with pytest.raises(TranscriptError, match="no sessions record at"):
+    with pytest.raises(FiledError, match="no sessions record at"):
         read_transcript(data, pointer)

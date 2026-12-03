@@ -14,7 +14,7 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.core.types import PriceSnapshot, Symbol, TargetWeightOrder
 from stockpicker.ledger.events import FILL, Event
-from stockpicker.ledger.transcripts import read_transcript
+from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers.briefing import Position
 from stockpicker.pickers.claude import MISSING, ClaudePicker, check_shape, validate
 from stockpicker.pickers.interface import PickerSetup
@@ -121,8 +121,8 @@ def test_the_session_runs_in_a_fresh_workspace_outside_the_repo_and_data(
         "research/AAPL.md",
         "research/KO.md",
         "research/MSFT.md",
-        "research/index.md",
-        "research/market.md",
+        "research/contents.md",
+        "research/overview.md",
     ]
     assert first["CLAUDE.md"].endswith("Pick well.\n")
     assert first["cwd"] != second["cwd"]

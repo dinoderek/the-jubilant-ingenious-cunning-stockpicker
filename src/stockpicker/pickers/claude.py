@@ -18,7 +18,7 @@ In either phase a session that crashes or times out is tried again, up to the
 limit holds the run at once, with no retry. The notes of the last finished
 session are the decision's notes; a hold keeps the earlier ones.
 
-Each session's transcript is filed in `sessions/` (`stockpicker.ledger.transcripts`),
+Each session's transcript is filed in `sessions/` (`stockpicker.ledger.filed`),
 and the decision's `session` data, recorded as the tick's `session` event, is:
 
     outcome      orders, invalid (held), failed (held) or usage-limit (held)
@@ -43,7 +43,7 @@ from stockpicker.broker import execute as broker
 from stockpicker.broker.rules import Rules, rules_for
 from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, TargetWeightOrder
 from stockpicker.data.store import MarketStore
-from stockpicker.ledger.transcripts import record_transcript
+from stockpicker.ledger.filed import record_transcript
 from stockpicker.pickers.briefing import Briefing
 from stockpicker.pickers.interface import Decision, PickerError, PickerSetup, Research
 from stockpicker.pickers.orders import OrdersError, parse_orders
