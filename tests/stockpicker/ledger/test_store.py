@@ -1,5 +1,6 @@
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -7,9 +8,10 @@ import pytest
 from stockpicker.core.datadir import DataDir, partition_index
 from stockpicker.core.index import rebuild_index
 from stockpicker.core.records import append_jsonl
-from stockpicker.ledger.events import Event, LedgerError, run_event
+from stockpicker.core.types import Money
+from stockpicker.ledger.events import Event, Fill, LedgerError, money_data, run_event
 from stockpicker.ledger.store import LOCK_FILE, Ledger, LedgerConflictError
-from tests.stockpicker.ledger.scripted import AT, START, record_script, script, usd
+from tests.stockpicker.ledger.scripted import AAPL, AT, START, record_script, script, usd
 
 
 def files(root: Path) -> dict[str, bytes]:
@@ -186,18 +188,24 @@ def start_record(**changes: object) -> dict[str, object]:
     return {**run_event("r1", START, usd("1")).to_record(), **changes}
 
 
+def tick_record(**changes: object) -> dict[str, object]:
+    return {**Event("r1", 1, "tick", "tick", AT[1]).to_record(), **changes}
+
+
 @pytest.mark.parametrize(
     ("records", "message"),
     [
-        ([start_record()], "recorded twice"),
-        ([start_record(schema=2)], "unknown event schema 2"),
-        ([start_record(tick=-1)], "tick must be"),
-        ([start_record(run="r2", step="x", kind="x")], "run r2 has events but no run event"),
-        ([start_record(tick=1, step="t", at="2026-12-01T20:00:00Z")], "out of order"),
+        ([tick_record(), tick_record()], "recorded twice"),
+        ([tick_record(schema=2)], "unknown event schema 2"),
+        ([tick_record(tick=-1)], "tick must be"),
+        ([tick_record(run="r2")], "run r2's first event is not its run event"),
+        ([start_record()], "run r1 has a second run event"),
+        ([tick_record(kind="run")], "run r1 has a second run event"),
+        ([tick_record(at="2026-12-01T20:00:00Z")], "out of order"),
         (
             [
-                start_record(tick=1, step="a", at="2026-12-01T22:00:00Z"),
-                start_record(tick=1, step="b", at="2026-12-01T23:00:00Z"),
+                tick_record(step="a", at="2026-12-01T22:00:00Z"),
+                tick_record(step="b", at="2026-12-01T23:00:00Z"),
             ],
             "run r1 tick 1: its time is out of order",
         ),
@@ -217,3 +225,50 @@ def test_calls_hold_a_lock_file_outside_the_partitions(data: DataDir) -> None:
     record_script(Ledger(data))
     assert (data.root / LOCK_FILE).exists()
     assert sorted(p.name for p in data.root.iterdir() if p.is_dir()) == ["events"]
+
+
+EUR = Money(Decimal("0.01"), "EUR")
+FILL_DATA = Fill(AAPL, Decimal(2), Decimal(10), usd("0.01")).to_data()
+
+
+@pytest.mark.parametrize(
+    ("event", "message"),
+    [
+        (Event("r2", 0, "run", "run", START, {"starting_cash": "lots"}), "must be money"),
+        (Event("r1", 1, "fill/AAPL", "fill", AT[1], {"symbol": "AAPL"}), "decimal string"),
+        (
+            Event("r1", 1, "fill/AAPL", "fill", AT[1], {**FILL_DATA, "price": "0"}),
+            "fill price must be positive",
+        ),
+        (Event("r1", 1, "fill/AAPL-2", "fill", AT[1], FILL_DATA), "must use the step fill/AAPL"),
+        (
+            Event("r1", 1, "fill/AAPL", "fill", AT[1], {**FILL_DATA, "cost": money_data(EUR)}),
+            "fill cost is in EUR, the run in USD",
+        ),
+        (Event("r1", 1, "prices", "snapshot", AT[1], {"prices": {}}), "step must be snapshot"),
+        (Event("r1", 1, "snapshot", "snapshot", AT[1], {"prices": []}), "must be an object"),
+        (
+            Event("r1", 1, "snapshot", "snapshot", AT[1], {"prices": {"AAPL": "-1"}}),
+            "price of AAPL must be positive",
+        ),
+        (Event("r1", 1, "snapshot", "snapshot", AT[1], {"prices": {"x": "1"}}), "ticker symbol"),
+    ],
+)
+def test_a_payload_replay_could_not_add_up_is_refused(
+    data: DataDir, event: Event, message: str
+) -> None:
+    ledger = Ledger(data)
+    ledger.record(run_event("r1", START, usd("100")))
+    before = files(data.root)
+    with pytest.raises(LedgerError, match=message):
+        ledger.record(event)
+    assert files(data.root) == before
+    assert ledger.events(event.run, tick=event.tick) == []
+
+
+def test_good_payloads_are_recorded(data: DataDir) -> None:
+    ledger = Ledger(data)
+    ledger.record(run_event("r1", START, Money(Decimal(100), "EUR")))
+    data_eur = {**FILL_DATA, "cost": money_data(EUR)}
+    assert ledger.record(Event("r1", 1, "fill/AAPL", "fill", AT[1], data_eur))
+    assert ledger.record(Event("r1", 1, "snapshot", "snapshot", AT[1], {"prices": {"AAPL": "1"}}))

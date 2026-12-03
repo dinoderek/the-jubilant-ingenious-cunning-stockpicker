@@ -156,6 +156,7 @@ def test_fill_event() -> None:
     ("changes", "message"),
     [
         ({"price": "0"}, "fill price must be positive"),
+        ({"price": "-1"}, "fill price must be positive"),
         ({"symbol": None}, "ticker symbol"),
         ({"quantity": 1}, "decimal string"),
         ({"cost": "1"}, "must be money"),
@@ -200,3 +201,11 @@ def test_bad_symbols_are_refused(value: object) -> None:
     with pytest.raises(LedgerError, match="ticker symbol"):
         read_symbol({"s": value}, "s")
     assert read_symbol({"s": "BRK.B"}, "s") == Symbol("BRK.B")
+
+
+@pytest.mark.parametrize(
+    ("quantity", "price"), [(Decimal("NaN"), Decimal(1)), (Decimal(1), Decimal("Infinity"))]
+)
+def test_a_fill_needs_finite_numbers(quantity: Decimal, price: Decimal) -> None:
+    with pytest.raises(LedgerError, match="fill"):
+        Fill(AAPL, quantity, price, Money(Decimal(0)))

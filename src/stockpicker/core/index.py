@@ -110,9 +110,11 @@ def index_record(
 ) -> int:
     """Adds a record just appended to a partition file; returns its line number.
 
-    Call it right after the append, inside the caller's transaction (it does not commit),
-    with no other writer appending to that file meanwhile, on an index that was current
-    before the append. The file's new size is recorded, so the index stays current.
+    `record` must be what reading the file back yields (for CSV, a row of strings), so the
+    row equals a rebuild's. Call it right after the append, inside the caller's transaction
+    (it does not commit), with no other writer appending to that file meanwhile, on an
+    index that was current before the append. The file's new size is recorded, so the
+    index stays current.
     """
     path = data.partition_file(kind, partition)
     (count,) = connection.execute(

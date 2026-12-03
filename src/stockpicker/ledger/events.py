@@ -206,6 +206,12 @@ class Fill:
     price: Decimal
     cost: Money
 
+    def __post_init__(self) -> None:
+        if not self.quantity.is_finite():
+            raise LedgerError(f"fill quantity must be finite, got {self.quantity}")
+        if not self.price.is_finite() or self.price <= 0:
+            raise LedgerError(f"fill price must be positive, got {self.price}")
+
     def to_data(self) -> dict[str, Any]:
         """The fill as event data."""
         return {
@@ -218,13 +224,10 @@ class Fill:
     @classmethod
     def from_data(cls, data: Mapping[str, Any]) -> Fill:
         """Reads a fill event's data; raises LedgerError if it is not a fill."""
-        price = read_decimal(data, "price")
-        if price <= 0:
-            raise LedgerError(f"fill price must be positive, got {price}")
         return cls(
             read_symbol(data, "symbol"),
             read_decimal(data, "quantity"),
-            price,
+            read_decimal(data, "price"),
             read_money(data, "cost"),
         )
 
@@ -232,3 +235,38 @@ class Fill:
 def fill_event(run: str, tick: Tick, fill: Fill) -> Event:
     """A filled order, under the step `fill/<symbol>`: one fill per symbol per tick."""
     return Event(run, tick.sequence, f"{FILL}/{fill.symbol}", FILL, tick.as_of, fill.to_data())
+
+
+def read_prices(data: Mapping[str, Any]) -> dict[Symbol, Decimal]:
+    """A snapshot event's prices: ticker symbols to positive decimals."""
+    prices = data.get("prices")
+    if not isinstance(prices, Mapping):
+        raise LedgerError("snapshot prices must be an object")
+    read: dict[Symbol, Decimal] = {}
+    for name in prices:
+        price = read_decimal(prices, name)
+        if price <= 0:
+            raise LedgerError(f"snapshot price of {name} must be positive, got {price}")
+        read[read_symbol({"symbol": name}, "symbol")] = price
+    return read
+
+
+def check_payload(event: Event, currency: str | None) -> None:
+    """Refuses a run, snapshot or fill event that replay could not add up.
+
+    `currency` is the run's, from its run event; it is unused for the run event itself.
+    A snapshot must use the step `snapshot` (one per tick), and a fill `fill/<symbol>`
+    (one per symbol per tick), paying its cost in the run's currency.
+    """
+    if event.kind == RUN:
+        read_money(event.data, "starting_cash")
+    elif event.kind == SNAPSHOT:
+        if event.step != SNAPSHOT:
+            raise LedgerError(f"a snapshot's step must be {SNAPSHOT}, got {event.step}")
+        read_prices(event.data)
+    elif event.kind == FILL:
+        fill = Fill.from_data(event.data)
+        if event.step != f"{FILL}/{fill.symbol}":
+            raise LedgerError(f"a fill of {fill.symbol} must use the step {FILL}/{fill.symbol}")
+        if fill.cost.currency != currency:
+            raise LedgerError(f"fill cost is in {fill.cost.currency}, the run in {currency}")

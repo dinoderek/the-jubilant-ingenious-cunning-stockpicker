@@ -16,9 +16,13 @@ Rules every write and rebuild enforces:
 
 - **Idempotent.** An event whose run, tick and step are already recorded is
   not written again; a different event under that key is a `LedgerConflictError`.
-- **A run begins with its start.** Its first event is its `run` event.
+- **A run begins with its start.** Its first event is its `run` event, and it
+  has no other.
 - **Time runs one way.** Every event of a tick shares its `at`, and a later
   tick never has an earlier `at`.
+
+A write also refuses a run, snapshot or fill payload that replay could not add
+up (`check_payload`); a rebuild checks only the rules above.
 
 Every call holds an exclusive lock on `.ledger.lock` in the data directory, so
 concurrent processes write one at a time.
@@ -39,7 +43,7 @@ from stockpicker.core.datadir import DataDir, partition_index
 from stockpicker.core.index import index_is_current, index_record, rebuild_index
 from stockpicker.core.records import append_jsonl, encode_json
 from stockpicker.core.timeutil import format_instant, require_utc
-from stockpicker.ledger.events import RUN, Event, LedgerError
+from stockpicker.ledger.events import FILL, RUN, Event, LedgerError, check_payload, read_money
 
 LOCK_FILE = ".ledger.lock"
 EVENTS = "events"
@@ -100,6 +104,7 @@ class Ledger:
                     f"a different event: {stored}"
                 )
             _check_place(connection, event)
+            check_payload(event, _currency(connection, event.run) if event.kind == FILL else None)
             partition = _partition(event)
             append_jsonl(self._data.partition_file(EVENTS, partition), record)
             line = index_record(connection, self._data, EVENTS, partition, record)
@@ -188,9 +193,12 @@ def _ensure_table(connection: sqlite3.Connection) -> None:
         "SELECT partition, line, body FROM records WHERE kind = ? ORDER BY partition, line",
         (EVENTS,),
     ).fetchall()
+    started: set[str] = set()
     for partition, line, body in rows:
         try:
-            _insert(connection, _decode(body), partition, line)
+            event = _decode(body)
+            _check_start(event, started)
+            _insert(connection, event, partition, line)
         except LedgerError as error:
             connection.rollback()
             raise LedgerError(f"events partition {partition}, line {line}: {error}") from error
@@ -199,15 +207,17 @@ def _ensure_table(connection: sqlite3.Connection) -> None:
         connection.rollback()
         run, tick = disorder
         raise LedgerError(f"run {run} tick {tick}: its time is out of order with the run's")
-    starts = connection.execute(
-        "SELECT run FROM ledger_events GROUP BY run "
-        "HAVING sum(tick = 0 AND step = ? AND kind = ?) = 0 ORDER BY run LIMIT 1",
-        (RUN, RUN),
-    ).fetchone()
-    if starts is not None:
-        connection.rollback()
-        raise LedgerError(f"run {starts[0]} has events but no {RUN} event")
     connection.commit()
+
+
+def _check_start(event: Event, started: set[str]) -> None:
+    """Refuses a run whose first event is not its run event, or that has a second one."""
+    is_start = (event.tick, event.step, event.kind) == (0, RUN, RUN)
+    if event.run not in started and not is_start:
+        raise LedgerError(f"run {event.run}'s first event is not its {RUN} event")
+    if event.run in started and event.kind == RUN:
+        raise LedgerError(f"run {event.run} has a second {RUN} event")
+    started.add(event.run)
 
 
 def _insert(connection: sqlite3.Connection, event: Event, partition: int, line: int) -> None:
@@ -252,6 +262,18 @@ def _check_place(connection: sqlite3.Connection, event: Event) -> None:
         raise LedgerError(f"run {event.run} tick {event.tick} is at another time than {when}")
     if (before is not None and at < before) or (after is not None and at > after):
         raise LedgerError(f"run {event.run} tick {event.tick} at {when} is out of order")
+
+
+def _currency(connection: sqlite3.Connection, run: str) -> str:
+    """The run's currency, from its run event's starting cash."""
+    start = _decode(
+        str(
+            connection.execute(
+                _SELECT + " WHERE e.run = ? AND e.tick = 0 AND e.step = ?", (run, RUN)
+            ).fetchone()[0]
+        )
+    )
+    return read_money(start.data, "starting_cash").currency
 
 
 def _partition(event: Event) -> int:

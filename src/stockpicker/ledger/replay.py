@@ -24,9 +24,8 @@ from stockpicker.ledger.events import (
     Fill,
     LedgerError,
     money_data,
-    read_decimal,
     read_money,
-    read_symbol,
+    read_prices,
 )
 from stockpicker.ledger.store import Ledger
 
@@ -120,17 +119,7 @@ def _fill(event: Event, cash: Money, positions: dict[Symbol, Decimal]) -> Money:
 
 
 def _prices(event: Event) -> dict[Symbol, Decimal]:
-    prices = event.data.get("prices")
-    if not isinstance(prices, Mapping):
-        raise LedgerError(f"tick {event.tick} snapshot: prices must be an object")
-    marks: dict[Symbol, Decimal] = {}
-    for name in prices:
-        symbol = read_symbol({"symbol": name}, "symbol")
-        marks[symbol] = _positive(read_decimal(prices, name), event, f"price of {name}")
-    return marks
-
-
-def _positive(number: Decimal, event: Event, what: str) -> Decimal:
-    if number <= 0:
-        raise LedgerError(f"tick {event.tick}: {what} must be positive, got {number}")
-    return number
+    try:
+        return read_prices(event.data)
+    except LedgerError as error:
+        raise LedgerError(f"tick {event.tick} snapshot: {error}") from error

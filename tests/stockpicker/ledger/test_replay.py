@@ -134,6 +134,7 @@ def test_a_held_symbol_with_no_price_has_no_value() -> None:
 
 
 START_EVENT = run_event("r1", START, usd("100"))
+ONE_AAPL = Fill(AAPL, Decimal(1), Decimal(1), usd("0"))
 
 
 @pytest.mark.parametrize(
@@ -153,7 +154,10 @@ START_EVENT = run_event("r1", START, usd("100"))
             "tick 1 fill: cannot mix USD and EUR",
         ),
         (
-            [START_EVENT, fill_event("r1", tick(1), Fill(AAPL, Decimal(1), Decimal(0), usd("0")))],
+            [
+                START_EVENT,
+                Event("r1", 1, "fill/AAPL", "fill", AT[1], {**ONE_AAPL.to_data(), "price": "0"}),
+            ],
             "tick 1 fill: fill price must be positive",
         ),
         (
