@@ -6,7 +6,7 @@
 
 | Package | Responsibility |
 | --- | --- |
-| `core` | Shared types and the clock: a tick is a sequence number plus an as-of time |
+| `core` | Shared types, config and the clock |
 | `data` | Market-data sources, capture, and the point-in-time store |
 | `ledger` | Append-only events, and queries over them |
 | `broker` | Pure: target weights to fills, with costs and constraints |
@@ -17,8 +17,8 @@
 
 ## Layers
 
-Imports run one way, lowest layer first, by the layers in
-`scripts/import-rules.tsv`; a lower layer never knows what drives it.
+Imports run one way, by the layers in `scripts/import-rules.tsv`: a lower
+layer never knows what drives it.
 
 ## Binding decisions
 
@@ -28,8 +28,8 @@ Imports run one way, lowest layer first, by the layers in
 - **Point in time.** Every stored bar carries its event time and fetch time;
   a query as of T returns neither kind of time after T. Prices are stored raw
   with split and dividend records, adjusted on read.
-- **Deterministic fills.** Orders fill in their tick at its one price
-  snapshot, as of when the tick's capture finished; prices have at most 8
+- **Deterministic fills.** Orders fill at their tick's one price snapshot,
+  taken when its capture finished; prices have at most 8
   decimal places. Weights are fractions of pre-trade value, costs included;
   breaking targets are rejected with a reason, never scaled.
 - **The ledger is the record.** State is replayed from events; writes are
@@ -38,11 +38,12 @@ Imports run one way, lowest layer first, by the layers in
 - **One picker interface.** Every picker, baselines included, turns a
   briefing and the snapshot into target weights with reasons, and notes;
   kinds register themselves.
-- **Research is pushed.** The harness fixes each tick's research set;
-  pickers cannot request it.
+- **Pushed inputs, file tools only.** The harness fixes each tick's research
+  set; pickers cannot request it. A Claude session gets only file tools,
+  confined to a fresh workspace of copies: no shell, no web, no network.
 - **Experiments are directories.** `experiments/<name>/` holds one TOML config
   and its prompt; a new one needs no code. Runs follow the current config;
   each decision records its fingerprint.
 - **Data stays out of the repo,** in `$STOCKPICKER_DATA`, as append-only files
-  partitioned by fixed spans since the epoch, never by date; the SQLite index
-  is rebuilt from them.
+  partitioned by fixed spans since the epoch; the SQLite index is rebuilt
+  from them.

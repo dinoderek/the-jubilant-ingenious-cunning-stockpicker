@@ -25,14 +25,17 @@ records these steps, in order, each keyed by run, tick and step:
    fingerprint when it was made), `orders` (`stockpicker.pickers.orders`),
    `notes`, and `error`: null, or why the picker did not decide, when the run
    holds and its notes carry over.
-8. `fill/<SYM>`: the broker's fills at the snapshot.
-9. `execution`: `fills` (their count), `rejections` (each order the broker
-   refused, with its reason) and `note` (null, or why the tick closed with no
-   capture); it marks the tick done.
+8. `session`: only for a picker that runs model sessions, what they did,
+   whether it decided or not (`stockpicker.pickers.claude`).
+9. `fill/<SYM>`: the broker's fills at the snapshot.
+10. `execution`: `fills` (their count), `rejections` (each order the broker
+    refused, with its reason) and `note` (null, or why the tick closed with no
+    capture); it marks the tick done.
 
 A resumed tick writes each step again, which the ledger keeps once, but reads
 back its capture, snapshot and decision instead of redoing them, and fills
-from the portfolio before the tick's fills, so nothing trades twice. A tick
+from the portfolio before the tick's fills, so nothing trades twice; a
+decision an interruption left without its `session` event stays without it. A tick
 resumed after its decision window is never captured or decided late: with no
 capture recorded it closes with no trades, and with no decision recorded it
 holds; a recorded decision still fills at its recorded snapshot.
@@ -66,6 +69,7 @@ from stockpicker.data.store import MarketStore
 from stockpicker.ledger.events import (
     FILL,
     ORDERS,
+    SESSION,
     SNAPSHOT,
     TICK,
     Event,
@@ -327,7 +331,8 @@ class _Experiment:
             if picker is not None:
                 decision = picker.decide(briefing, prices, notes)
         except PickerError as failure:
-            decision, error = Decision((), notes), str(failure) or type(failure).__name__
+            error = str(failure) or type(failure).__name__
+            decision = Decision((), notes, failure.session)
         data = {
             "picker": plan.spec.kind,
             "config": self._config.fingerprint,
@@ -336,6 +341,8 @@ class _Experiment:
             "error": error,
         }
         self._record(plan.run, tick, ORDERS, data)
+        if decision.session is not None:
+            self._record(plan.run, tick, SESSION, decision.session)
         return decision, error
 
 

@@ -1,0 +1,268 @@
+"""One headless Claude CLI session: the lean launch, a hard timeout, and what it did.
+
+`command` is the lean launch: print mode with a one-line kickoff, streaming
+JSON events, and only the file tools (`FILE_TOOLS`), pre-approved so nothing
+prompts. There is no shell and no web tool, so the session cannot reach the
+network: the tool list enforces it, not the prompt. `--restricted` confines
+the file tools to the working directory, the workspace, and ignores user,
+project and local settings. `--safe-mode` loads no `CLAUDE.md` memory (the
+user's, or any above the workspace; the kickoff has the agent read the
+workspace's own), plugins, hooks or custom agents. There are no MCP servers,
+no slash commands or skills, and no saved session.
+
+`run_session` starts the command in the workspace, in a process group of its
+own, with stdin closed and the parent's `CLAUDE*` variables removed but for
+credentials and provider choices (`KEPT_ENV`), so a session started from
+inside another Claude session runs as one started from cron. Past the timeout
+it kills the whole group, so nothing it started is left running. The outcome:
+
+- `timeout`: killed at the timeout.
+- `ok`: exited 0 with a last result event that is not an error, whatever else
+  it reported.
+- `usage-limit`: otherwise, the CLI said the account's usage limit is reached
+  (a rejected `rate_limit_event`, an assistant message with error
+  `rate_limit`, or an error result with API status 429). Retrying cannot help.
+- `crash`: anything else, including a command that would not start.
+
+Tokens come from the result event's usage, or, without one, from the last
+usage each assistant message reported.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from stockpicker.core.records import encode_json
+
+BINARY = "claude"
+KICKOFF = "Read CLAUDE.md in this directory and follow it."
+FILE_TOOLS = ("Read", "Grep", "Glob", "Write", "Edit")
+NO_MCP_SERVERS = '{"mcpServers":{}}'
+# Credentials and provider choices a headless session may need; every other CLAUDE*
+# variable, such as those tying a process to a parent Claude session, is dropped.
+KEPT_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"})
+KEPT_ENV_PREFIX = "CLAUDE_CODE_USE_"
+
+STDERR_KEPT = 20_000
+USAGE_LIMIT_STATUS = 429
+
+Clock = Callable[[], float]
+
+
+class Outcome(StrEnum):
+    """How a session ended."""
+
+    OK = "ok"
+    CRASH = "crash"
+    TIMEOUT = "timeout"
+    USAGE_LIMIT = "usage-limit"
+
+
+@dataclass(frozen=True)
+class Tokens:
+    """Token counts: fresh input, output, and input written to and read from the cache."""
+
+    input: int = 0
+    output: int = 0
+    cache_creation: int = 0
+    cache_read: int = 0
+
+    def __add__(self, other: Tokens) -> Tokens:
+        return Tokens(
+            self.input + other.input,
+            self.output + other.output,
+            self.cache_creation + other.cache_creation,
+            self.cache_read + other.cache_read,
+        )
+
+    def to_data(self) -> dict[str, int]:
+        """The counts as a JSON object."""
+        return {
+            "input": self.input,
+            "output": self.output,
+            "cache_creation": self.cache_creation,
+            "cache_read": self.cache_read,
+        }
+
+    @classmethod
+    def from_usage(cls, usage: Any) -> Tokens:
+        """The counts in a CLI `usage` object; a missing or malformed count is 0."""
+        if not isinstance(usage, Mapping):
+            return cls()
+        return cls(
+            _count(usage, "input_tokens"),
+            _count(usage, "output_tokens"),
+            _count(usage, "cache_creation_input_tokens"),
+            _count(usage, "cache_read_input_tokens"),
+        )
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    """What one session did: its outcome, exit status (None if killed or never started),
+    wall-clock duration, tokens, its stream of JSON events, and its stderr."""
+
+    outcome: Outcome
+    exit: int | None
+    duration_ms: int
+    tokens: Tokens
+    events: list[dict[str, Any]] = field(default_factory=list)
+    stderr: str = ""
+
+
+def command(model: str, effort: str, binary: str = BINARY) -> list[str]:
+    """The lean launch's command line."""
+    tools = ",".join(FILE_TOOLS)
+    return [
+        *(binary, "--print", KICKOFF),
+        *("--output-format", "stream-json", "--verbose"),
+        *("--model", model, "--effort", effort),
+        *("--tools", tools, "--allowedTools", tools, "--permission-prompts", "none"),
+        "--restricted",
+        "--safe-mode",
+        *("--strict-mcp-config", "--mcp-config", NO_MCP_SERVERS),
+        *("--setting-sources", ""),
+        "--disable-slash-commands",
+        "--no-session-persistence",
+    ]
+
+
+def session_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """The environment without the parent's `CLAUDE*` variables, but for its credentials
+    and provider choices."""
+    return {
+        k: v
+        for k, v in environ.items()
+        if not k.startswith("CLAUDE") or k in KEPT_ENV or k.startswith(KEPT_ENV_PREFIX)
+    }
+
+
+def run_session(
+    argv: Sequence[str], workspace: Path, timeout: timedelta, clock: Clock = time.monotonic
+) -> SessionResult:
+    """Runs one session in `workspace`, killing its process group at `timeout`."""
+    with tempfile.TemporaryDirectory(prefix="stockpicker-session-") as scratch:
+        out, err = Path(scratch) / "stdout", Path(scratch) / "stderr"
+        started = clock()
+        with out.open("wb") as stdout, err.open("wb") as stderr:
+            try:
+                process = subprocess.Popen(
+                    list(argv),
+                    cwd=workspace,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout,
+                    stderr=stderr,
+                    env=session_env(os.environ),
+                    start_new_session=True,
+                )
+            except OSError as error:
+                return SessionResult(Outcome.CRASH, None, 0, Tokens(), [], f"not started: {error}")
+            code = _wait(process, timeout)
+        duration = round((clock() - started) * 1000)
+        events = read_events(out.read_bytes().decode("utf-8", errors="replace").splitlines())
+        text = err.read_bytes().decode("utf-8", errors="replace")[-STDERR_KEPT:]
+    return SessionResult(_outcome(code, events), code, duration, tokens(events), events, text)
+
+
+def _wait(process: subprocess.Popen[bytes], timeout: timedelta) -> int | None:
+    """The exit status, or None if the timeout killed it; either way, no process of its
+    group is left running."""
+    try:
+        code: int | None = process.wait(timeout.total_seconds())
+    except subprocess.TimeoutExpired:
+        code = None
+    # A killed leader is not reaped yet, and after a normal exit the group's ID stays
+    # reserved while any member lives, so the ID cannot name another group.
+    _kill_group(process.pid)
+    process.wait()
+    return code
+
+
+def _kill_group(group: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signal.SIGKILL)
+
+
+def read_events(lines: Iterable[str]) -> list[dict[str, Any]]:
+    """The JSON object on each non-blank line; any other line, or an object the ledger
+    could not write as UTF-8 (such as one holding a lone surrogate), is kept as
+    `{"unparsed": …}`."""
+    events: list[dict[str, Any]] = []
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line, parse_constant=_reject)
+        except ValueError:
+            event = None
+        events.append(event if isinstance(event, dict) and _writable(event) else {"unparsed": line})
+    return events
+
+
+def _writable(event: dict[str, Any]) -> bool:
+    try:
+        encode_json(event).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _reject(name: str) -> object:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _outcome(code: int | None, events: Sequence[Mapping[str, Any]]) -> Outcome:
+    if code is None:
+        return Outcome.TIMEOUT
+    results = [e for e in events if e.get("type") == "result"]
+    if code == 0 and results and results[-1].get("is_error") is False:
+        return Outcome.OK
+    if any(_limited(e) for e in events):
+        return Outcome.USAGE_LIMIT
+    return Outcome.CRASH
+
+
+def _limited(event: Mapping[str, Any]) -> bool:
+    """Whether an event says the account's usage limit is reached."""
+    kind = event.get("type")
+    info = event.get("rate_limit_info")
+    if kind == "rate_limit_event" and isinstance(info, Mapping):
+        return info.get("status") == "rejected"
+    if kind == "assistant":
+        return event.get("error") == "rate_limit"
+    return (
+        kind == "result"
+        and event.get("is_error") is True
+        and event.get("api_error_status") == USAGE_LIMIT_STATUS
+    )
+
+
+def tokens(events: Sequence[Mapping[str, Any]]) -> Tokens:
+    """The session's tokens: its last result's usage, else each assistant message's last."""
+    results = [e for e in events if e.get("type") == "result"]
+    if results:
+        return Tokens.from_usage(results[-1].get("usage"))
+    messages: dict[str, Tokens] = {}
+    for event in events:
+        message = event.get("message")
+        if event.get("type") == "assistant" and isinstance(message, Mapping):
+            key = str(message.get("id", len(messages)))
+            messages[key] = Tokens.from_usage(message.get("usage"))
+    return sum(messages.values(), Tokens())
+
+
+def _count(usage: Mapping[str, Any], key: str) -> int:
+    value = usage.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0

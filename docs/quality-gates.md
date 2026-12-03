@@ -28,10 +28,11 @@ lane is local-only.
 | `imports` | the layer rules and no import cycles | `scripts/import-rules.tsv`, `scripts/baselines/imports.tsv` |
 | `versions` | the pins agree, and the gates run on the pinned Python | `pyproject.toml`, `uv.lock` |
 | `docs-check` | the doc rules below | `scripts/doc-budgets.tsv` |
-| `live-yahoo` | extra: against real Yahoo, bar shape, split and dividend records, and missing-symbol detection | `tests/live/live_yahoo.py` |
+| `live-yahoo` | extra: real Yahoo's bar shape, splits, dividends and missing symbols | `tests/live/live_yahoo.py` |
+| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, and no shell, web or outside reads | `tests/live/live_claude.py` |
 
-Every threshold (coverage minimums, the per-function limits, the line limit)
-is a flag on its lane's command in `scripts/lanes.tsv`, and only there.
+Every threshold is a flag on its lane's command in `scripts/lanes.tsv`, and
+only there.
 
 `complexity` measures what `devtools/checks/complexity.py` defines: SonarSource
 cognitive complexity; nesting counts `if`, loops, `try` and `match`, not
@@ -95,5 +96,4 @@ exempt, and the design directory ephemeral. It enforces:
 - A baseline failure that says "lower or delete the row" means you fixed a
   violation: shrink the row.
 - `versions` after changing a pin: run `uv lock`.
-- In CI, download the run's `test-ai-results` artifact.
 - A lane red on `main` itself is a hard stop, not something to work around.

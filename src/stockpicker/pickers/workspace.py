@@ -1,0 +1,163 @@
+"""The Claude picker's workspace: a fresh directory of copies, built for one session.
+
+    CLAUDE.md       the fixed protocol (`PROTOCOL`), then the experiment's prompt
+    briefing.json   the briefing (`stockpicker.pickers.briefing`)
+    notes.md        the notes the run left at its last decision
+    prices/         the tick's prices (`stockpicker.pickers.pricefiles`)
+    research/       the research served this tick; empty until research is pushed
+    orders.json     the output, which the harness reads back with `notes.md`
+
+Everything is written fresh, never linked, so nothing the agent writes reaches
+the data directory. A repair session's workspace also holds the invalid
+`orders.json` it is to fix, and its `CLAUDE.md` lists the validator's problems.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from stockpicker.core.types import PriceSnapshot
+from stockpicker.data.store import MarketStore
+from stockpicker.pickers.briefing import Briefing
+from stockpicker.pickers.pricefiles import write_prices
+
+INSTRUCTIONS = "CLAUDE.md"
+BRIEFING = "briefing.json"
+NOTES = "notes.md"
+PRICES = "prices"
+RESEARCH = "research"
+ORDERS = "orders.json"
+
+PROTOCOL = """\
+# Workspace protocol
+
+You are the stock picker for one run of an experiment, at one tick. Everything
+you may use is in this directory, and you have file tools only: read, search
+and write. Decide your target portfolio, write `orders.json` and `notes.md`,
+then stop. Nothing else you write is read.
+
+## What is here
+
+- `briefing.json`: the time now and when the next tick is due, your cash,
+  positions, last fills, performance, and the constraints you trade under.
+  Numbers are decimal strings; weights and returns are fractions (0.05 is 5%).
+- `notes.md`: the notes you left at your last tick.
+- `prices/summary.csv`: one row per symbol you may trade: `price` is what an
+  order fills at this tick, then statistics over recent bars (one bar per
+  trading session): `return_<n>` is the change over the last n bars,
+  `volatility_20` the spread of the last 20 one-bar returns, `sma_<n>` the
+  mean close of the last n bars, `high_60` and `low_60` the range of the last
+  60 bars. A blank means too few bars.
+- `prices/<SYMBOL>.csv`: each bar up to now, oldest first, split-adjusted.
+- `research/`: the research prepared for this tick, if any.
+
+## What to write
+
+`orders.json`, exactly this shape:
+
+```json
+{"orders": [{"symbol": "AAPL", "weight": "0.05", "reason": "why"}]}
+```
+
+- `weight` is the target fraction of the portfolio's value before this
+  tick's trades, a number or a decimal string. A symbol you leave out keeps
+  its position; weight 0 sells it all; an empty list holds everything.
+- Each symbol at most once, from the briefing's universe, priced in
+  `prices/summary.csv`, at no more than the briefing's `max_position_weight`.
+- Long only: no negative weights. The weights you name, plus the weights of
+  the holdings you leave out, come to at most 1; the rest stays in cash.
+  Trades cost `trade_cost_bps` basis points, so leave room for costs.
+- `reason` is a short, non-empty reason for that symbol.
+
+Orders fill at once, at the `price` in `prices/summary.csv`. A file of the
+wrong shape, or an order that breaks these rules, gets one chance to be
+fixed. After that, a file of the wrong shape holds the run this tick, and an
+order that breaks a rule is refused while the rest fill.
+
+`notes.md`: your notes for your next tick, replacing these. Keep what you
+need to remember; you will see nothing else from this tick.
+
+## The experiment's instructions
+
+"""
+
+REPAIR = """
+## Fix your orders
+
+Your `orders.json` was not accepted, for these reasons:
+
+{problems}
+
+Write a corrected `orders.json` in this directory (the rejected one is still
+here, if there was one), keeping your decision where you
+can, and update `notes.md` if your decision changes. This is the only retry.
+"""
+
+
+@dataclass(frozen=True)
+class Repair:
+    """An invalid `orders.json` to fix (None if there was none), and the validator's
+    problems with it."""
+
+    orders: str | None
+    problems: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class WorkspaceInputs:
+    """What a workspace is built from."""
+
+    prompt: str
+    briefing: Briefing
+    prices: PriceSnapshot
+    notes: str
+    store: MarketStore
+    repair: Repair | None = None
+
+
+def build_workspace(directory: Path, inputs: WorkspaceInputs) -> None:
+    """Fills `directory`, which must be empty."""
+    if any(directory.iterdir()):
+        raise ValueError(f"{directory} is not empty")
+    briefing = inputs.briefing
+    _write(directory / INSTRUCTIONS, instructions(inputs.prompt, inputs.repair))
+    _write(directory / BRIEFING, json.dumps(briefing.to_data(), indent=2) + "\n")
+    _write(directory / NOTES, inputs.notes)
+    write_prices(directory / PRICES, inputs.store, briefing.constraints.universe, inputs.prices)
+    (directory / RESEARCH).mkdir()
+    if inputs.repair is not None and inputs.repair.orders is not None:
+        _write(directory / ORDERS, inputs.repair.orders)
+
+
+def instructions(prompt: str, repair: Repair | None = None) -> str:
+    """The workspace's `CLAUDE.md`: the protocol, the prompt, and any repair."""
+    text = PROTOCOL + prompt.rstrip("\n") + "\n"
+    if repair is not None:
+        text += REPAIR.format(problems=_bullets(repair.problems))
+    return text
+
+
+def read_output(directory: Path) -> tuple[str | None, str]:
+    """`orders.json`'s text (None if it is missing or not UTF-8) and `notes.md`'s
+    (empty if missing)."""
+    return _read(directory / ORDERS), _read(directory / NOTES) or ""
+
+
+def _bullets(lines: Sequence[str]) -> str:
+    return "\n".join(f"- {line}" for line in lines)
+
+
+def _write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+
+
+def _read(path: Path) -> str | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
