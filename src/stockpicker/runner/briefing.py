@@ -10,8 +10,17 @@ from collections.abc import Sequence
 from decimal import ROUND_HALF_EVEN, Decimal
 
 from stockpicker.core.config import ExperimentConfig
+from stockpicker.core.timeutil import parse_instant
 from stockpicker.core.types import Tick
-from stockpicker.ledger.events import FILL, VALUATION, Event, Fill, read_money
+from stockpicker.ledger.events import (
+    FILL,
+    SNAPSHOT,
+    VALUATION,
+    Event,
+    Fill,
+    LedgerError,
+    read_money,
+)
 from stockpicker.ledger.replay import RunState, replay
 from stockpicker.pickers.briefing import (
     Briefing,
@@ -32,11 +41,15 @@ def build_briefing(events: Sequence[Event], tick: Tick, config: ExperimentConfig
     none of this tick's fills.
     """
     state = replay(events)
+    snapshot = next((e for e in events if e.tick == tick.sequence and e.kind == SNAPSHOT), None)
+    if snapshot is None:
+        raise LedgerError(f"run {state.run} tick {tick.sequence}: no snapshot to brief from")
     portfolio = config.portfolio
     return Briefing(
         run=state.run,
         tick=tick.sequence,
         now=tick.as_of,
+        prices_as_of=parse_instant(str(snapshot.data["as_of"])),
         next_tick=tick.next_due,
         currency=state.portfolio.cash.currency,
         cash=state.portfolio.cash.amount,

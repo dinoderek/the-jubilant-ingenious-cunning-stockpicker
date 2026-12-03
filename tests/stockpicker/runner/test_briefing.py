@@ -8,7 +8,15 @@ import pytest
 
 from stockpicker.core.config import ExperimentConfig, load_experiment
 from stockpicker.core.types import Money, PriceSnapshot, Symbol, Tick
-from stockpicker.ledger.events import Event, Fill, fill_event, run_event, snapshot_event, tick_event
+from stockpicker.ledger.events import (
+    Event,
+    Fill,
+    LedgerError,
+    fill_event,
+    run_event,
+    snapshot_event,
+    tick_event,
+)
 from stockpicker.ledger.replay import replay, valuation_event
 from stockpicker.pickers.briefing import LastFills, PastFill, Performance, Position
 from stockpicker.runner.briefing import build_briefing
@@ -58,6 +66,7 @@ def test_the_briefing_holds_the_run_before_it_trades(config: ExperimentConfig) -
         tick(2).as_of,
         tick(2).next_due,
     )
+    assert briefing.prices_as_of == tick(2).as_of
     assert (briefing.currency, briefing.cash) == ("USD", Decimal("99.3"))
     assert briefing.positions == (
         Position(AAPL, Decimal(50), Decimal(12), Decimal(600), Decimal("0.566412")),
@@ -127,3 +136,9 @@ def test_the_first_tick_has_no_earlier_valuation_or_fills(config: ExperimentConf
     assert briefing.performance == Performance(
         Decimal(1000), Decimal(1000), Decimal(0), None, Decimal(1000), Decimal(0)
     )
+
+
+def test_a_tick_with_no_snapshot_cannot_be_briefed(config: ExperimentConfig) -> None:
+    events = [run_event("r", START, usd("1000")), tick_event("r", tick(1), False)]
+    with pytest.raises(LedgerError, match="no snapshot"):
+        build_briefing(events, tick(1), config)

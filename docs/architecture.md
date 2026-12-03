@@ -41,8 +41,8 @@ Imports run one way, lowest layer first, by the layers in
 - **Research is pushed.** The harness fixes each tick's research set;
   pickers cannot request it.
 - **Experiments are directories.** `experiments/<name>/` holds one TOML config
-  and its prompt; a new one needs no code, and the fingerprint says which
-  version a run used.
+  and its prompt; a new one needs no code. Runs follow the current config;
+  each decision records its fingerprint.
 - **Data stays out of the repo,** in `$STOCKPICKER_DATA`, as append-only files
   partitioned by fixed spans since the epoch, never by date; the SQLite index
   is rebuilt from them.

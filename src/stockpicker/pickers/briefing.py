@@ -7,6 +7,7 @@ they read back exactly; instants are UTC text. Schema 1:
     schema       1
     run, tick    the run's ID and the tick's sequence number
     now          the tick's as-of instant
+    prices_as_of the instant the snapshot's prices are as of, at or after now
     next_tick    when the next tick is due
     currency     the run's currency; every amount below is in it
     cash         cash before this tick's trades
@@ -95,6 +96,7 @@ class Briefing:
     run: str
     tick: int
     now: datetime
+    prices_as_of: datetime
     next_tick: datetime
     currency: str
     cash: Decimal
@@ -111,6 +113,7 @@ class Briefing:
             "run": self.run,
             "tick": self.tick,
             "now": format_instant(self.now),
+            "prices_as_of": format_instant(self.prices_as_of),
             "next_tick": format_instant(self.next_tick),
             "currency": self.currency,
             "cash": str(self.cash),

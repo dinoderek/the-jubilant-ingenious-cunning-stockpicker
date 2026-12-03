@@ -20,6 +20,7 @@ def test_the_briefing_is_a_json_object_of_exact_decimal_text() -> None:
         run="mvp.picker.1",
         tick=3,
         now=datetime(2026, 12, 2, 21, 15, tzinfo=UTC),
+        prices_as_of=datetime(2026, 12, 2, 21, 20, tzinfo=UTC),
         next_tick=datetime(2026, 12, 3, 21, 15, tzinfo=UTC),
         currency="USD",
         cash=Decimal("100.5"),
@@ -38,6 +39,7 @@ def test_the_briefing_is_a_json_object_of_exact_decimal_text() -> None:
         "run": "mvp.picker.1",
         "tick": 3,
         "now": "2026-12-02T21:15:00Z",
+        "prices_as_of": "2026-12-02T21:20:00Z",
         "next_tick": "2026-12-03T21:15:00Z",
         "currency": "USD",
         "cash": "100.5",
@@ -77,6 +79,7 @@ def test_no_last_fills_is_null() -> None:
     briefing = Briefing(
         "r",
         1,
+        datetime(2026, 12, 2, 21, 15, tzinfo=UTC),
         datetime(2026, 12, 2, 21, 15, tzinfo=UTC),
         datetime(2026, 12, 3, 21, 15, tzinfo=UTC),
         "USD",

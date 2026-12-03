@@ -191,6 +191,7 @@ def test_the_fingerprint_changes_with_the_config_or_the_prompt(tmp_path: Path) -
         ('kind = "claude"', 'kind = "Claude"', "picker.kind: a picker kind is lower-case"),
         ("[baselines.index]", "[baselines.Index]", "baselines.Index: a baseline name is"),
         ("[baselines.index]", "[baselines.picker]", "baselines.picker: a baseline name is"),
+        ("[baselines.index]", "[baselines.1]", "baselines.1: a baseline name is"),
         ('kind = "buy-and-hold-index"\n', "", "baselines.index.kind: missing"),
         ("[baselines.index]", "[baselines]\nindex = 1\n[x]", "baselines.index: expected a table"),
     ],

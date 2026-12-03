@@ -14,7 +14,7 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import Tick
 from stockpicker.ledger.events import Event
 from stockpicker.ledger.store import Ledger
-from stockpicker.runner.tick import TICK_LOCK, TickResult
+from stockpicker.runner.tick import TICK_LOCK, Report, RunFailure, TickResult
 from tests.stockpicker.cli.simulated_sp import SimulatedSp
 from tests.stockpicker.ledger.scripted import AT, record_script
 from tests.stockpicker.runner.simulated import CLOSES, KO
@@ -159,23 +159,32 @@ def test_tick_reports_a_bad_experiments_directory(
 
 def test_results_say_what_each_tick_did() -> None:
     tick = Tick(4, CLOSES[3] + timedelta(minutes=15), CLOSES[4] + timedelta(minutes=15))
-    results = [
+    ticks = [
         TickResult("a", tick, skipped=True),
         TickResult("b", tick, fills=1, rejections=2, error="timed out", missing=(KO,)),
     ]
-    assert render_results(results) == [
+    assert render_results(Report(ticks, [RunFailure("c", "bad kind")])) == [
         "a tick 4 at 2026-11-30T21:15:00Z: skipped, its decision window had passed",
         "b tick 4 at 2026-11-30T21:15:00Z: 1 fill, 2 rejected",
-        "  the picker could not decide, so the run held: timed out",
+        "  held: timed out",
         "  missing from the capture: KO",
+        "c: not ticked: bad kind",
     ]
+    assert render_results(Report([], [])) == ["no tick is due"]
+    assert render_results(Report([], [RunFailure("c", "bad kind")])) == ["c: not ticked: bad kind"]
 
 
-def test_tick_reports_a_run_whose_kind_is_unknown(
-    simulated: SimulatedSp, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_run_whose_kind_is_unknown_fails_alone(simulated: SimulatedSp) -> None:
     assert simulated("run", "create")[0] == 0
     config = simulated.experiments / "sim" / "experiment.toml"
     config.write_text(config.read_text(encoding="utf-8").replace("equal-weight", "no-such-kind"))
-    assert simulated("tick") == (1, "")
-    assert "unknown picker kind 'no-such-kind'" in capsys.readouterr().err
+    simulated.clock.current = CLOSES[3] + timedelta(minutes=16)
+    status, text = simulated("tick")
+    assert status == 1
+    lines = text.splitlines()
+    assert lines[:2] == [
+        "sim.index tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected",
+        "sim.random tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected",
+    ]
+    assert lines[2].startswith("sim.picker.1: not ticked: ")
+    assert "unknown picker kind 'no-such-kind'" in lines[2]

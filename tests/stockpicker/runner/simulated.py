@@ -11,6 +11,7 @@ tick, running `run_due` each time, as a cron job calling `sp tick` would.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from stockpicker.data.source import SymbolHistory
 from stockpicker.ledger.events import TICK, Event
 from stockpicker.ledger.store import Ledger
 from stockpicker.runner.runs import create_runs
-from stockpicker.runner.tick import Inputs, TickResult, run_due
+from stockpicker.runner.tick import Inputs, Report, TickResult, run_due
 from tests.stockpicker.data.fakes import FakeSource, FakeTime, bar, history
 
 AAPL, MSFT, KO = Symbol("AAPL"), Symbol("MSFT"), Symbol("KO")
@@ -124,6 +125,7 @@ class Simulation:
     """An experiment's runs, created at `start`, ticked by a fake clock and fixture bars."""
 
     def __init__(self, data_root: Path, experiment: Path, start: datetime = START):
+        self.experiment = experiment
         self.config: ExperimentConfig = load_experiment(experiment)
         self.data = DataDir(data_root).ensure()
         self.clock = FakeTime(start)
@@ -135,8 +137,19 @@ class Simulation:
         self.runs = [plan.run for plan, _ in create_runs(self.data, self.config, start)]
         self.start = start
 
+    def reload(self) -> None:
+        """Loads the experiment's config again, as the next `sp tick` would."""
+        self.config = load_experiment(self.experiment)
+        self.inputs = replace(self.inputs, experiments={self.config.name: self.config})
+
     def run(self) -> list[TickResult]:
-        """`sp tick` at the clock's current time."""
+        """`sp tick` at the clock's current time, which every run must tick through."""
+        report = self.report()
+        assert report.failures == []
+        return report.ticks
+
+    def report(self) -> Report:
+        """`sp tick` at the clock's current time, with any run that could not tick."""
         return run_due(self.inputs)
 
     def step(self) -> list[TickResult]:

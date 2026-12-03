@@ -10,8 +10,8 @@ Runs: `runs` runs of the picker kind `[picker]` names, plus one run per
 beyond those the loader reads is the kind's own setting, which the kind reads.
 
 Versions: `schema_version` is the config format; `fingerprint` identifies the
-content (config and prompt bytes), so the ledger can record which config a run
-used.
+content (config and prompt bytes), so the ledger can record which config each
+of a run's decisions used.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ CONFIG_FILE = "experiment.toml"
 SCHEMA_VERSION = 1
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PICKER = "picker"
-_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
 PICKER_KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 """A picker kind's name, as configs and the picker registry spell it."""
 
@@ -285,7 +285,9 @@ def _baselines(table: Table) -> list[RunSpec]:
     for name in table.rest():
         if not _NAME.fullmatch(name) or name == PICKER:
             raise table.fail(
-                name, f"a baseline name is lower-case letters, digits and -, never {PICKER}"
+                name,
+                f"a baseline name is lower-case letters, digits and -, starting with a"
+                f" letter, never {PICKER}",
             )
         baseline = table.table(name)
         kind = _kind(baseline)

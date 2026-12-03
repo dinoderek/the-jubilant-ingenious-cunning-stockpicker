@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.config import load_experiment
+from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import PriceSnapshot, TargetWeightOrder, Tick
 from stockpicker.data.store import MarketStore
 from stockpicker.ledger.events import FILL, Event, LedgerError, tick_event
@@ -115,6 +116,13 @@ def test_an_interrupted_tick_resumes_without_trading_twice(
         assert sim.events(run) == clean.events(run)
 
 
+def edit_config(experiment: Path, old: str, new: str) -> None:
+    config = experiment / "experiment.toml"
+    text = config.read_text(encoding="utf-8")
+    assert old in text
+    config.write_text(text.replace(old, new), encoding="utf-8")
+
+
 def crash_before(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     """Makes the ledger fail before recording `sim.picker.1`'s first `kind` event of tick 2."""
     record = Ledger.record
@@ -201,6 +209,81 @@ def test_a_resumed_tick_keeps_its_recorded_snapshot(
     assert [f.data["price"] for f in fills] == ["11.00000000"]
 
 
+def test_runs_sharing_a_capture_share_its_snapshot(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path))
+    record = Ledger.record
+
+    def revise_after_the_first_snapshot(ledger: Ledger, event: Event) -> bool:
+        written = record(ledger, event)
+        if (event.run, event.step) == ("sim.picker.1", "snapshot"):
+            # A capture running alongside stores a bar fetched before the capture finished.
+            fetched = sim.clock.current - timedelta(seconds=1)
+            MarketStore(sim.data).write({AAPL: history(bar(CLOSES[3], "99"))}, fetched, "other")
+        return written
+
+    monkeypatch.setattr(Ledger, "record", revise_after_the_first_snapshot)
+    sim.step()
+    snapshots = [sim.events(run, 1)[2] for run in sim.runs]
+    assert {s.step for s in snapshots} == {"snapshot"}
+    assert [s.data for s in snapshots[1:]] == [snapshots[0].data] * 2
+
+
+def test_every_due_tick_in_its_window_runs_at_one_capture(tmp_path: Path, data_dir: Path) -> None:
+    sim = Simulation(data_dir, write_experiment(tmp_path, cadence=INTERVAL))
+    sim.step()
+    calls = len(sim.source.calls)
+    sim.clock.current += timedelta(minutes=31)
+    results = sim.run()
+    assert len(sim.source.calls) == calls + 1
+    for run in sim.runs:
+        ticks = [r.tick.sequence for r in results if r.run == run and not r.skipped]
+        assert ticks == [2, 3, 4, 5, 6]
+    captures = {
+        e.data["as_of"]
+        for run in sim.runs
+        for e in sim.events(run)
+        if e.tick > 1 and e.step == "capture"
+    }
+    assert captures == {format_instant(sim.clock.current)}
+
+
+def test_each_decision_records_the_config_it_was_made_under(tmp_path: Path, data_dir: Path) -> None:
+    experiment = write_experiment(tmp_path)
+    sim = Simulation(data_dir, experiment)
+    sim.step()
+    first = sim.config.fingerprint
+    edit_config(experiment, "trade_cost_bps = 5", "trade_cost_bps = 6")
+    sim.reload()
+    assert sim.config.fingerprint != first
+    sim.step()
+    for run in sim.runs:
+        decisions = [e for e in sim.events(run) if e.step == "orders"]
+        assert [d.data["config"] for d in decisions] == [first, sim.config.fingerprint]
+
+
+def test_a_run_a_config_edit_wedges_fails_alone_until_reverted(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = write_experiment(tmp_path)
+    sim = Simulation(data_dir, experiment)
+    sim.step()
+    crash_before(monkeypatch, FILL)
+    with pytest.raises(RuntimeError):
+        sim.step()
+    monkeypatch.undo()
+    edit_config(experiment, "max_position_weight = 0.5", "max_position_weight = 0.4")
+    sim.reload()
+    report = sim.report()
+    assert [f.run for f in report.failures] == ["sim.picker.1"]
+    assert "briefing already holds a different event" in report.failures[0].error
+    assert [(r.run, r.tick.sequence) for r in report.ticks] == [("sim.index", 2), ("sim.random", 2)]
+    edit_config(experiment, "max_position_weight = 0.4", "max_position_weight = 0.5")
+    sim.reload()
+    assert [(r.run, r.tick.sequence) for r in sim.run()] == [("sim.picker.1", 2)]
+
+
 def test_a_missed_decision_window_is_recorded_as_skipped(tmp_path: Path, data_dir: Path) -> None:
     sim = Simulation(data_dir, write_experiment(tmp_path))
     # Tick 1 was due at 21:15 on 30 November; its 4h window has long passed.
@@ -268,6 +351,7 @@ def test_a_picker_that_cannot_decide_holds_and_keeps_its_notes(
     orders = next(e for e in sim.events("sim.picker.1", 2) if e.step == "orders")
     assert orders.data == {
         "picker": "test-undecided",
+        "config": sim.config.fingerprint,
         "orders": [],
         "notes": "remember AAPL",
         "error": "no answer; my notes said 'remember AAPL'",

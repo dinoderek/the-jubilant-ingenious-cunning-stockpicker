@@ -37,6 +37,7 @@ def briefing(tick: int = 1, cap: str = "0.5", **changes: Any) -> Briefing:
         run="r",
         tick=tick,
         now=NOW,
+        prices_as_of=NOW,
         next_tick=NOW + timedelta(days=1),
         currency="USD",
         cash=Decimal("100000"),
