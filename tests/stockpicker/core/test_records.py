@@ -99,3 +99,11 @@ def test_jsonl_round_trips_what_json_loads(tmp_path: Path) -> None:
     append_jsonl(path, record)
     assert json.loads(path.read_text(encoding="utf-8")) == record
     assert list(read_jsonl(path)) == [record]
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_non_finite_json_constants_are_rejected_on_read(tmp_path: Path, constant: str) -> None:
+    path = tmp_path / "0.jsonl"
+    path.write_text(f'{{"x":1}}\n{{"x":{constant}}}\n', encoding="utf-8")
+    with pytest.raises(RecordError, match=rf"0\.jsonl:2: {constant} is not valid JSON"):
+        list(read_jsonl(path))

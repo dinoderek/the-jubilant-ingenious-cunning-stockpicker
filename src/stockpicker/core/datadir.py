@@ -33,17 +33,29 @@ PARTITION_DIGITS = 8
 
 
 def resolve_data_dir(environ: Mapping[str, str] | None = None, home: Path | None = None) -> Path:
-    """`$STOCKPICKER_DATA` if set and non-empty, else `<home>/stockpicker-data`."""
+    """`$STOCKPICKER_DATA` if set and non-empty, else `<home>/stockpicker-data`.
+
+    The variable must name an absolute path (`~` allowed), so the data never lands
+    wherever a command happens to run, such as inside the repo.
+    """
     env = os.environ if environ is None else environ
     chosen = env.get(ENV_VAR, "").strip()
     if chosen:
-        return Path(chosen).expanduser()
+        path = Path(chosen).expanduser()
+        if not path.is_absolute():
+            raise ValueError(f"${ENV_VAR} must be an absolute path, got {chosen!r}")
+        return path
     return (home or Path.home()) / DEFAULT_DIRNAME
 
 
 def partition_index(instant: datetime, span: timedelta = PARTITION_SPAN) -> int:
-    """The index of the `span`-long stretch since the Unix epoch that holds the instant."""
-    return (require_utc(instant) - _EPOCH) // span
+    """The index of the `span`-long stretch since the Unix epoch that holds the instant.
+
+    Instants before the epoch have no partition.
+    """
+    if require_utc(instant) < _EPOCH:
+        raise ValueError(f"no partition before the Unix epoch: {instant!r}")
+    return (instant - _EPOCH) // span
 
 
 @dataclass(frozen=True)

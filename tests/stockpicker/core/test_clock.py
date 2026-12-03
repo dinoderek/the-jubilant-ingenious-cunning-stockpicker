@@ -147,6 +147,12 @@ def test_a_calendar_that_ends_before_the_next_tick_is_an_error() -> None:
         clock.due(utc(2026, 1, 20))
 
 
+def test_a_start_before_the_calendar_begins_is_an_error(nyse: TradingCalendar) -> None:
+    with pytest.raises(ClockError, match="before the calendar's first session"):
+        session_clock(nyse, utc(2025, 6, 1))
+    assert session_clock(nyse, nyse.first_open).due(utc(2026, 1, 2, 21, 15))
+
+
 def test_due_requires_utc_times(nyse: TradingCalendar) -> None:
     with pytest.raises(ValueError, match="UTC"):
         session_clock(nyse, utc(2026, 11, 24)).due(datetime(2026, 12, 1))

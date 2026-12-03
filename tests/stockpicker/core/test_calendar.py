@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from stockpicker.core.calendar import TradingCalendar, calendar_names
-from stockpicker.core.timeutil import utc_now
 
 
 def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> datetime:
@@ -66,5 +65,11 @@ def test_sessions_are_timezone_aware_utc(nyse: TradingCalendar) -> None:
 
 
 def test_the_default_span_opens_without_bounds() -> None:
-    """The library's default span always reaches past the present."""
-    assert next(TradingCalendar("XNYS").sessions_closing_after(utc_now()))
+    """The library's default span reaches about twenty years back and a year ahead."""
+    calendar = TradingCalendar("XNYS")
+    assert calendar.first_open < utc(2026, 1, 1)
+    assert next(calendar.sessions_closing_after(utc(2026, 1, 1)))
+
+
+def test_first_open_is_the_first_sessions_open(nyse: TradingCalendar) -> None:
+    assert nyse.first_open == utc(2026, 1, 2, 14, 30)

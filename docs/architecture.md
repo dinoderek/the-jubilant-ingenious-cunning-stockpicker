@@ -22,7 +22,8 @@ Each is a package under `src/stockpicker/`.
 Imports run one way, from the lowest layer (core types and the clock) up to
 the command line; which package sits in which layer is in
 `scripts/import-rules.tsv`, which the `imports` lane enforces. A lower layer
-never knows what drives it, and nothing forms a cycle.
+never knows what drives it, and nothing forms a cycle. The dev tooling and the
+harness never import each other.
 
 ## Binding decisions
 

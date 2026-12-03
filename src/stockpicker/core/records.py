@@ -43,12 +43,18 @@ def read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
     with path.open("r", encoding="utf-8") as handle:
         for number, line in enumerate(handle, start=1):
             try:
-                record = json.loads(line)
+                record = json.loads(line, parse_constant=_reject_constant)
             except json.JSONDecodeError as error:
                 raise RecordError(f"{path}:{number}: not valid JSON: {error.msg}") from error
+            except ValueError as error:
+                raise RecordError(f"{path}:{number}: {error}") from error
             if not isinstance(record, dict):
                 raise RecordError(f"{path}:{number}: expected a JSON object")
             yield record
+
+
+def _reject_constant(name: str) -> object:
+    raise ValueError(f"{name} is not valid JSON")
 
 
 def append_csv(path: Path, columns: Sequence[str], row: Mapping[str, str]) -> None:

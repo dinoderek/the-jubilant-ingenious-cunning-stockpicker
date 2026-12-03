@@ -97,3 +97,14 @@ def test_partition_file_names_are_the_index_not_a_date(tmp_path: Path) -> None:
 def test_partition_index_needs_a_utc_instant() -> None:
     with pytest.raises(ValueError, match="UTC"):
         partition_index(datetime(2026, 1, 1))
+
+
+def test_a_relative_data_directory_is_rejected() -> None:
+    with pytest.raises(ValueError, match="must be an absolute path"):
+        resolve_data_dir({ENV_VAR: "stockpicker-data"})
+
+
+def test_instants_before_the_epoch_have_no_partition() -> None:
+    with pytest.raises(ValueError, match="before the Unix epoch"):
+        partition_index(datetime(1969, 12, 31, 23, 59, tzinfo=UTC))
+    assert partition_index(datetime(1970, 1, 1, tzinfo=UTC)) == 0

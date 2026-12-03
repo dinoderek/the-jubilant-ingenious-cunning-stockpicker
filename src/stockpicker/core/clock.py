@@ -38,7 +38,10 @@ class SessionCadence:
 
 @dataclass(frozen=True)
 class IntervalCadence:
-    """A tick every duration through each trading session, after its open, up to its close."""
+    """A tick every duration through each trading session, after its open, up to its close.
+
+    A session's midday break, on exchanges that have one, is not skipped.
+    """
 
     every: timedelta
 
@@ -83,9 +86,15 @@ class Clock:
         decision_window: timedelta,
         start: datetime,
     ):
-        """Ticks begin at the first instant on or after `start`."""
+        """Ticks begin at the first instant on or after `start`.
+
+        Raises ClockError if `start` is before the calendar's first session opens, since
+        the ticks between them are unknown.
+        """
         if decision_window <= timedelta(0):
             raise ValueError("the decision window must be positive")
+        if require_utc(start, "start") < calendar.first_open:
+            raise ClockError("the start is before the calendar's first session")
         self._calendar = calendar
         self._cadence = cadence
         self._window = decision_window

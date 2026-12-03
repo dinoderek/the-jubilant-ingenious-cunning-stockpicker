@@ -51,6 +51,11 @@ class TradingCalendar:
         self.name = name
         self._calendar: ExchangeCalendar = xcals.get_calendar(name, **bounds)
 
+    @property
+    def first_open(self) -> datetime:
+        """When the calendar's first session opens: nothing before it is known."""
+        return self._session(self._calendar.first_session).open
+
     def sessions_closing_after(self, instant: datetime) -> Iterator[Session]:
         """Every session whose close is after the instant, in order, to the calendar's end."""
         require_utc(instant, "instant")
