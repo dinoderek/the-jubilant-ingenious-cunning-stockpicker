@@ -17,7 +17,8 @@ from stockpicker.ledger.store import Ledger
 from stockpicker.runner.tick import TICK_LOCK, Report, RunFailure, TickResult
 from tests.stockpicker.cli.simulated_sp import SimulatedSp
 from tests.stockpicker.ledger.scripted import AT, record_script
-from tests.stockpicker.runner.simulated import CLOSES, KO
+from tests.stockpicker.pickers.fake_claude import install
+from tests.stockpicker.runner.simulated import CLOSES, KO, NO_BASELINES, write_experiment
 
 
 @pytest.fixture
@@ -139,6 +140,31 @@ def test_tick_runs_what_is_due_and_then_nothing(simulated: SimulatedSp) -> None:
     status, text = simulated("tick", "show", "sim.index", "1")
     assert status == 0
     assert "[briefing] briefing" in text
+
+
+def test_tick_show_shows_what_the_claude_session_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(tmp_path, monkeypatch, "crash,ok")
+    simulated = SimulatedSp(tmp_path, experiment=False)
+    write_experiment(simulated.experiments, picker="claude", baselines=NO_BASELINES)
+    simulated("run", "create")
+    simulated.clock.current = CLOSES[3] + timedelta(minutes=16)
+    assert simulated("tick")[0] == 0
+    status, text = simulated("tick", "show", "sim.picker.1", "1")
+    assert status == 0
+    shown = text.split("[session] session\n")[1].split("\n\n")[0]
+    for line in (
+        "  attempts: 2",
+        "  outcome: orders",
+        "      outcome: crash",
+        "      outcome: ok",
+        "      purpose: decide",
+        "    cache_read: 900",
+    ):
+        assert f"{line}\n" in f"{shown}\n"
+    assert "  duration_ms: " in shown
+    assert shown.count("      transcript: sessions/") == 2
 
 
 def test_tick_reports_a_busy_data_directory(

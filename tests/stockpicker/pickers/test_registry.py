@@ -61,7 +61,9 @@ def test_an_unknown_kind_names_the_known_ones(tmp_path: Path) -> None:
     spec = RunSpec("x", "nope", 1, True, {}, Path("e.toml"), "baselines.x")
     with pytest.raises(ConfigError, match=r"e\.toml: baselines\.x\.kind: unknown picker kind"):
         build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
-    with pytest.raises(ConfigError, match="known: buy-and-hold-index, equal-weight, random"):
+    with pytest.raises(
+        ConfigError, match="known: buy-and-hold-index, claude, equal-weight, random"
+    ):
         build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
 
 

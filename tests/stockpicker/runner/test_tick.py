@@ -428,3 +428,34 @@ def test_a_tick_event_that_cannot_be_read_back_is_a_ledger_error(
     sim.ledger.record(Event("sim.picker.1", 1, "tick", "tick", at, {"skipped": False}))
     with pytest.raises(LedgerError, match="bad tick event"):
         sim.run()
+
+
+@register("test-sessions")
+class WithSessions:
+    """Reports model sessions: deciding at its first tick, failing at its second."""
+
+    def __init__(self, setup: PickerSetup):
+        setup.spec.table().done()
+
+    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+        if briefing.tick > 1:
+            raise PickerError("limit", session={"outcome": "usage-limit", "attempts": 1})
+        orders = (TargetWeightOrder(AAPL, Decimal("0.5"), "a hunch"),)
+        return Decision(orders, "n", session={"outcome": "orders", "attempts": 2})
+
+
+def test_what_a_pickers_sessions_did_is_recorded_after_its_decision(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    sim = Simulation(
+        data_dir, write_experiment(tmp_path, picker="test-sessions", baselines=NO_BASELINES)
+    )
+    sim.step()
+    sim.step()
+    first, second = (sim.events("sim.picker.1", tick) for tick in (1, 2))
+    assert steps(first) == [*STEPS, "session", "fill/AAPL", "execution"]
+    assert steps(second) == [*STEPS, "session", "execution"]
+    assert [e.data for e in (*first, *second) if e.kind == "session"] == [
+        {"outcome": "orders", "attempts": 2},
+        {"outcome": "usage-limit", "attempts": 1},
+    ]
