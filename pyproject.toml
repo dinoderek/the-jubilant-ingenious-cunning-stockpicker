@@ -42,7 +42,7 @@ ignore = ["PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
 [tool.mypy]
 strict = true
 files = ["src", "devtools", "tests"]
-mypy_path = ["src", "."]
+mypy_path = ["src", ".", "typings"]
 explicit_package_bases = true
 
 [tool.pytest.ini_options]

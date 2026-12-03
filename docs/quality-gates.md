@@ -66,8 +66,8 @@ on the default branch.
 
 `docs-check` treats every Markdown file in the repo as a persistent doc,
 except under the `exempt` and `ephemeral` prefixes in
-`scripts/doc-budgets.tsv`. `.github/` is exempt and the design directory
-ephemeral. It enforces:
+`scripts/doc-budgets.tsv`. `.github/` and `experiments/` (experiment prompts) are
+exempt, and the design directory ephemeral. It enforces:
 
 1. **Word budgets:** each doc's own or the default, and each `set` row's
    total. The `always-load` set must hold exactly `AGENTS.md` and the docs

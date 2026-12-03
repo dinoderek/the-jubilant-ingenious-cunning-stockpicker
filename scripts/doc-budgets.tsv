@@ -25,3 +25,4 @@ budget	docs/quality-gates.md	850
 set	always-load	3200	AGENTS.md,docs/project-brief.md,docs/architecture.md,docs/project-structure.md,docs/testing-strategy.md,docs/quality-gates.md
 ephemeral	design/
 exempt	.github/
+exempt	experiments/
