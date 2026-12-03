@@ -18,8 +18,9 @@ picker interface and broker.
 ## State
 
 The repo has its guard rails (the `./dev` script, the gate lanes, CI and the
-docs check) and an empty package per layer, with an `sp` entry point that
-prints its usage. No harness behaviour exists yet.
+docs check). The core layer has the types, the clock with its exchange
+calendar, experiment config loading and the data-directory helpers. The other
+layers are empty, and `sp` only prints its usage.
 
 ## Scope
 

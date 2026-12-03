@@ -9,6 +9,7 @@
 | `dev` | The one developer script; it starts `devtools` on the pinned Python |
 | `devtools/` | The `./dev` verbs, the lane runner, baselines and the gate checks (`devtools/checks/`) |
 | `src/stockpicker/` | The harness, one package per layer |
+| `experiments/` | One directory per experiment: `experiment.toml` and its prompt |
 | `tests/` | Tests, mirroring the code: `tests/devtools/`, `tests/stockpicker/` |
 | `scripts/` | Registries: lanes, import rules, doc budgets, and `scripts/baselines/` |
 | `docs/` | Persistent docs, indexed in `AGENTS.md` |
@@ -18,6 +19,10 @@
 
 - **Harness code** goes in the package of its layer. A new package needs a
   `layer` row in `scripts/import-rules.tsv`, or the `imports` lane fails.
+- **Core code** is one module per concern: `types`, `clock`, `config`,
+  `datadir`, `records`, `index`. `calendar` is the only importer of
+  `exchange_calendars`, which ships no types.
+- **An experiment** is a new directory under `experiments/`; no code changes.
 - **An `sp` command** is a module in `src/stockpicker/cli/` that builds a
   `Command` from `src/stockpicker/cli/command.py`; `src/stockpicker/cli/app.py`
   imports it and appends it to `COMMANDS`.

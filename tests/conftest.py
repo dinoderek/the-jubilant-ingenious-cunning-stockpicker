@@ -67,3 +67,11 @@ def scratch_project(root: Path, dependencies: str = "") -> Path:
         REPO / "devtools", root / "devtools", ignore=shutil.ignore_patterns("__pycache__")
     )
     return root
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Points `$STOCKPICKER_DATA` at a temporary directory, so no test touches the default."""
+    path = tmp_path_factory.mktemp("stockpicker-data")
+    monkeypatch.setenv("STOCKPICKER_DATA", str(path))
+    return path

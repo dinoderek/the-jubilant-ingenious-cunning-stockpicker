@@ -1,0 +1,81 @@
+"""Append-only record files: JSON Lines and CSV.
+
+Appending never rewrites existing bytes. JSON is written canonically (sorted
+keys, no extra spaces), so the same record is always the same line.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+
+class RecordError(Exception):
+    """A record file that cannot be read back."""
+
+
+def encode_json(record: Mapping[str, Any]) -> str:
+    """The canonical one-line JSON text of a record; raises TypeError for non-JSON values."""
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
+    """Appends one record as a line, creating the file and its directory if needed."""
+    line = encode_json(record) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as handle:
+        handle.write(line.encode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
+    """Yields each record of a JSON Lines file; a bad line raises RecordError with its place."""
+    with path.open("r", encoding="utf-8") as handle:
+        for number, line in enumerate(handle, start=1):
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise RecordError(f"{path}:{number}: not valid JSON: {error.msg}") from error
+            if not isinstance(record, dict):
+                raise RecordError(f"{path}:{number}: expected a JSON object")
+            yield record
+
+
+def append_csv(path: Path, columns: Sequence[str], row: Mapping[str, str]) -> None:
+    """Appends one row, writing the header first if the file is new.
+
+    An existing file's header must equal `columns`, and the row must have exactly those keys.
+    """
+    if set(row) != set(columns):
+        raise ValueError(f"row keys {sorted(row)} do not match columns {sorted(columns)}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = not path.exists() or path.stat().st_size == 0
+    if not fresh and _header(path) != list(columns):
+        raise RecordError(f"{path}: header does not match the columns {list(columns)}")
+    with path.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(columns), lineterminator="\n")
+        if fresh:
+            writer.writeheader()
+        writer.writerow(row)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_csv(path: Path) -> Iterator[dict[str, str]]:
+    """Yields each CSV row as a dict keyed by its header; a ragged row raises RecordError."""
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            if None in row or None in row.values():
+                raise RecordError(f"{path}:{reader.line_num}: row does not match the header")
+            yield dict(row)
+
+
+def _header(path: Path) -> list[str]:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return next(csv.reader(handle), [])

@@ -1,0 +1,99 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from stockpicker.core.records import (
+    RecordError,
+    append_csv,
+    append_jsonl,
+    encode_json,
+    read_csv,
+    read_jsonl,
+)
+
+
+def test_json_is_canonical_and_one_line() -> None:
+    assert encode_json({"b": 1, "a": [1, 2], "é": "ü"}) == '{"a":[1,2],"b":1,"é":"ü"}'
+    with pytest.raises(TypeError):
+        encode_json({"x": {1, 2}})
+
+
+def test_jsonl_appends_and_reads_back_in_order(tmp_path: Path) -> None:
+    path = tmp_path / "deep" / "dir" / "0.jsonl"
+    append_jsonl(path, {"n": 1})
+    append_jsonl(path, {"n": 2, "a": "x"})
+    assert path.read_text(encoding="utf-8") == '{"n":1}\n{"a":"x","n":2}\n'
+    assert list(read_jsonl(path)) == [{"n": 1}, {"a": "x", "n": 2}]
+
+
+def test_appending_never_rewrites_what_is_already_there(tmp_path: Path) -> None:
+    path = tmp_path / "0.jsonl"
+    append_jsonl(path, {"n": 1})
+    before = path.read_bytes()
+    append_jsonl(path, {"n": 2})
+    assert path.read_bytes().startswith(before)
+
+
+def test_a_record_that_cannot_be_encoded_leaves_the_file_untouched(tmp_path: Path) -> None:
+    path = tmp_path / "0.jsonl"
+    append_jsonl(path, {"n": 1})
+    with pytest.raises(TypeError):
+        append_jsonl(path, {"n": object()})
+    assert path.read_text(encoding="utf-8") == '{"n":1}\n'
+
+
+@pytest.mark.parametrize("content", ['{"a":1}\nnot json\n', "[1,2]\n"])
+def test_a_bad_jsonl_line_names_its_file_and_line(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "0.jsonl"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(
+        RecordError, match=r"0\.jsonl:(2: not valid JSON|1: expected a JSON object)"
+    ):
+        list(read_jsonl(path))
+
+
+def test_csv_writes_the_header_once_and_reads_rows_back(tmp_path: Path) -> None:
+    path = tmp_path / "x" / "0.csv"
+    append_csv(path, ["symbol", "close"], {"symbol": "AAPL", "close": "10.5"})
+    append_csv(path, ["symbol", "close"], {"close": "11", "symbol": "MSFT, Inc."})
+    assert path.read_text(encoding="utf-8") == 'symbol,close\nAAPL,10.5\n"MSFT, Inc.",11\n'
+    assert list(read_csv(path)) == [
+        {"symbol": "AAPL", "close": "10.5"},
+        {"symbol": "MSFT, Inc.", "close": "11"},
+    ]
+
+
+def test_csv_refuses_a_row_or_header_that_does_not_match(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    with pytest.raises(ValueError, match="do not match columns"):
+        append_csv(path, ["a", "b"], {"a": "1"})
+    assert not path.exists()
+    append_csv(path, ["a", "b"], {"a": "1", "b": "2"})
+    with pytest.raises(RecordError, match="header does not match"):
+        append_csv(path, ["a", "c"], {"a": "1", "c": "2"})
+
+
+def test_an_empty_existing_csv_gets_its_header(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    path.write_text("", encoding="utf-8")
+    append_csv(path, ["a"], {"a": "1"})
+    assert path.read_text(encoding="utf-8") == "a\n1\n"
+
+
+def test_a_ragged_csv_row_is_an_error(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    path.write_text("a,b\n1,2,3\n", encoding="utf-8")
+    with pytest.raises(RecordError, match=r"0\.csv:2: row does not match"):
+        list(read_csv(path))
+    path.write_text("a,b\n1\n", encoding="utf-8")
+    with pytest.raises(RecordError, match="row does not match"):
+        list(read_csv(path))
+
+
+def test_jsonl_round_trips_what_json_loads(tmp_path: Path) -> None:
+    record = {"k": [1, {"z": None, "y": True}], "s": "line\nbreak"}
+    path = tmp_path / "0.jsonl"
+    append_jsonl(path, record)
+    assert json.loads(path.read_text(encoding="utf-8")) == record
+    assert list(read_jsonl(path)) == [record]

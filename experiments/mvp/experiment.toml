@@ -1,0 +1,42 @@
+# The MVP experiment: one prompt, the Dow Jones Industrial Average, one tick per
+# trading session. A five-minute cadence needs only the [cadence] table changed.
+schema_version = 1
+prompt = "prompt.md"
+runs = 1
+
+[universe]
+calendar = "XNYS"
+symbols = [
+    "AAPL", "AMGN", "AMZN", "AXP", "BA", "CAT", "CRM", "CSCO", "CVX", "DIS",
+    "GS", "HD", "HON", "IBM", "JNJ", "JPM", "KO", "MCD", "MMM", "MRK",
+    "MSFT", "NKE", "NVDA", "PG", "SHW", "TRV", "UNH", "V", "VZ", "WMT",
+]
+
+[cadence]
+kind = "session"
+after_close = "15m"
+decision_window = "4h"
+
+[portfolio]
+starting_cash = 100000
+currency = "USD"
+trade_cost_bps = 5
+max_position_weight = 0.2
+long_only = true
+fractional_shares = true
+
+[research]
+dossier_max_age = "7d"
+
+[picker]
+model = "sonnet"
+effort = "medium"
+timeout = "20m"
+retries = 2
+
+[researcher]
+model = "sonnet"
+effort = "medium"
+timeout = "15m"
+retries = 1
+concurrency = 4
