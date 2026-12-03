@@ -206,3 +206,19 @@ def test_types_reports_a_mypy_crash(tmp_path: Path) -> None:
 def test_relative_keeps_paths_outside_root(tmp_path: Path) -> None:
     assert tools.relative(tmp_path, "/elsewhere/a.py") == "/elsewhere/a.py"
     assert tools.relative(tmp_path, "a.py") == "a.py"
+
+
+def test_suppressions_count_a_coverage_pragma_inside_a_string() -> None:
+    source = 'x = """\n# pragma: ' + 'no cover\n"""\n'
+    assert [f.message for f in tools.suppressions("a.py", source)] == [
+        "line 2: # pragma: " + "no cover"
+    ]
+
+
+def test_suppressions_count_the_socket_plugin_module() -> None:
+    module = "pytest" + "_socket"
+    source = f"import {module}\n\n\ndef test_a() -> None:\n    {module}._remove_restrictions()\n"
+    assert [f.message for f in tools.suppressions("t.py", source)] == [
+        f"line 1: {module}",
+        f"line 5: {module}",
+    ]

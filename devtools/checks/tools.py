@@ -31,7 +31,8 @@ SUPPRESSION = re.compile(
 )
 # Names that switch a check off, as a name or as any string: typing's opt-out
 # of type checking, and pytest-socket's markers and fixture that let a test
-# reach the network. Built from pieces so this file does not count itself.
+# reach the network, or its module, whose functions lift the block. Built from
+# pieces so this file does not count itself.
 OPT_OUTS = frozenset(
     "_".join(parts)
     for parts in (
@@ -40,8 +41,11 @@ OPT_OUTS = frozenset(
         ("enable", "socket"),
         ("socket", "enabled"),
         ("allow", "hosts"),
+        ("pytest", "socket"),
     )
 )
+# Coverage applies its pragma to raw lines, so a pragma inside a string counts too.
+COVERAGE_PRAGMA = re.compile(r"#\s*pragma[:\s]?\s*no\s*(cover|branch)", re.IGNORECASE)
 
 
 def options(prog: str, root: Path, args: list[str]) -> argparse.Namespace:
@@ -98,6 +102,12 @@ def suppressions(path: str, source: str) -> list[baseline.Finding]:
         or (token.type == tokenize.NAME and token.string in OPT_OUTS)
     ]
     hits += string_opt_outs(tree)
+    seen = {line for line, _ in hits}
+    hits += [
+        (number, match.group(0))
+        for number, text in enumerate(source.splitlines(), 1)
+        if number not in seen and (match := COVERAGE_PRAGMA.search(text))
+    ]
     return [
         baseline.Finding(path, "suppression", f"line {line}: {text}") for line, text in sorted(hits)
     ]

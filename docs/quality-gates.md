@@ -51,8 +51,8 @@ Each row of a baseline in `scripts/baselines/` tolerates up to its count of
 one rule's findings in one file. Above the count the lane fails; below it the
 lane also fails until the row is lowered or deleted. The lane also fails when
 a row is new or higher than at the merge base with origin's default branch,
-and when it cannot find that merge base (fetch origin), so a baseline only
-shrinks.
+and when it cannot find that merge base (fetch origin). A renamed file's rows
+count as new.
 An inline suppression is a `lint` finding of rule `suppression`, so it needs a
 row. What counts is listed in `devtools/checks/tools.py`: the suppression
 comments of ruff, mypy, coverage and the formatter, `typing.no_type_check`,
@@ -60,8 +60,8 @@ and pytest-socket's markers and fixture that re-enable the network.
 
 Adding a row, raising a count, lowering a threshold, switching off a linter
 rule or loosening a doc row is a hard stop: it needs the operator's agreement,
-stated in the PR. A baseline the operator agreed to grow stays red until the
-operator lands that row on the default branch.
+stated in the PR. An agreed growth stays red until the operator lands the row
+on the default branch.
 
 ## Doc rules
 

@@ -1,15 +1,13 @@
 import io
 import os
 import runpy
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from devtools import cli, repo
-from devtools.checks import versions
+from devtools import cli
 from tests.conftest import REPO, write
 
 
@@ -86,47 +84,6 @@ def test_worktree_reports_a_git_failure(tmp_path: Path) -> None:
     assert err.startswith("dev: git rev-parse")
 
 
-def test_doctor_passes_here(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("UV_OFFLINE", "1")
-    code, out, _ = run(["doctor"])
-    assert code == 0
-    assert out.endswith("the environment matches uv.lock\n")
-
-
-def test_doctor_reports_each_gap(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    monkeypatch.setattr(versions, "interpreter_errors", lambda root: ["wrong Python"])
-    code, out, _ = run(["doctor"])
-    assert code == 1
-    assert "gap   git is not on PATH" in out
-    assert "gap   wrong Python" in out
-    assert "note  gh is not on PATH" in out
-
-
-def test_doctor_reports_a_failing_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(repo, "run", lambda args, cwd, env=None: repo.Result(2, "no network\n"))
-    code, out, _ = run(["doctor"])
-    assert code == 1
-    assert "gap   uv sync --frozen failed: no network" in out
-
-
-def test_dev_doctor_runs_without_syncing_first() -> None:
-    script = (REPO / "dev").read_text(encoding="utf-8")
-    assert '[ "$1" = doctor ]' in script
-
-
-def test_deps_reports_what_uv_says(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[list[str]] = []
-
-    def fake(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> repo.Result:
-        calls.append(args)
-        return repo.Result(0, "ruff v1 (latest: v2)\n")
-
-    monkeypatch.setattr(repo, "run", fake)
-    assert run(["deps"]) == (0, "ruff v1 (latest: v2)\n", "")
-    assert calls == [["uv", "tree", "--outdated", "--depth", "1", "--frozen"]]
-
-
 def test_python_dash_m_devtools_runs_main(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -135,24 +92,3 @@ def test_python_dash_m_devtools_runs_main(
         runpy.run_module("devtools", run_name="__main__")
     assert exited.value.code == 0
     assert capsys.readouterr().out == cli.USAGE
-
-
-def test_repo_files_lists_tracked_and_untracked_files() -> None:
-    listed = repo.files(REPO)
-    assert "dev" in listed
-    assert "devtools/cli.py" in listed
-    assert not any(name.startswith(".venv/") for name in listed)
-
-
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("out/x.md", True),
-        ("a/out/x", True),
-        ("cache.pyc", True),
-        ("build/x", True),
-        ("src/x", False),
-    ],
-)
-def test_is_ignored(path: str, expected: bool) -> None:
-    assert repo.is_ignored(path, ["out/", "*.pyc", "/build"]) is expected

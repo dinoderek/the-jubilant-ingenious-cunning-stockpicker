@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from devtools.checks import versions
-from tests.conftest import write
+from tests.conftest import REPO, write
 
 PYPROJECT = """\
 [project]
@@ -115,4 +115,4 @@ def test_a_missing_lock_fails(tmp_path: Path) -> None:
 
 
 def test_the_lane_passes_on_this_repository() -> None:
-    assert versions.check(Path(__file__).resolve().parents[2], []) == []
+    assert versions.check(REPO, []) == []
