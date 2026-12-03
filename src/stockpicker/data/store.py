@@ -46,6 +46,8 @@ BAR_COLUMNS = (
 )
 ACTION_COLUMNS = ("symbol", "kind", "event_time", "fetch_time", "value", "source")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Fills take prices to at most 8 decimal places; a split can leave a price with more.
+SNAPSHOT_PLACE = Decimal("0.00000001")
 _DERIVED = """
 CREATE TEMP TABLE bars AS
 SELECT json_extract(body, '$.symbol') AS symbol,
@@ -184,7 +186,8 @@ class MarketStore:
     def snapshot(
         self, symbols: Sequence[Symbol], as_of: datetime, current: datetime | None
     ) -> MarketSnapshot:
-        """The latest price per symbol as of an instant, on that instant's share basis.
+        """The latest price per symbol as of an instant, on that instant's share basis,
+        rounded to `SNAPSHOT_PLACE`.
 
         A symbol whose latest bar closed before `current` (the close it should have, such
         as the latest session's) is stale; with no `current`, none is.
@@ -196,7 +199,8 @@ class MarketStore:
                 rows = reader.query(_LATEST_BAR_AS_OF, symbol, t)
                 if rows:
                     bar = _bar(rows[0])
-                    price = bar.close / split_ratio(bar, reader.actions(symbol, t))
+                    ratio = split_ratio(bar, reader.actions(symbol, t))
+                    price = (bar.close / ratio).quantize(SNAPSHOT_PLACE)
                     quotes[symbol] = Quote(price, bar.event_time, bar.fetch_time)
         stale = {s for s, q in quotes.items() if current is not None and q.event_time < current}
         return MarketSnapshot(

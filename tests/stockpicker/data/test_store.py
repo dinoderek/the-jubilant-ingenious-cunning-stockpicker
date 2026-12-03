@@ -200,3 +200,11 @@ def test_reads_see_records_written_by_another_store(store: MarketStore) -> None:
     assert store.bars(AAPL, CLOSE_02) == []
     MarketStore(store.data).write({AAPL: history(bar(CLOSE_30, "10"))}, CLOSE_30 + HOUR, "f")
     assert closes(store.bars(AAPL, CLOSE_02)) == [(CLOSE_30, 10)]
+
+
+def test_a_snapshot_price_after_a_split_is_rounded_to_eight_places(store: MarketStore) -> None:
+    store.write({AAPL: history(bar(CLOSE_27, "100"))}, CLOSE_27 + HOUR, "f")
+    store.write({AAPL: history(actions=[split(OPEN_30, "3")])}, OPEN_30, "f")
+    view = store.snapshot([AAPL], OPEN_30 + HOUR, current=None)
+    assert view.prices.prices == {AAPL: Decimal("33.33333333")}
+    assert view.quotes[AAPL].price == Decimal("33.33333333")
