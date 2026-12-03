@@ -7,8 +7,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import TextIO
 
 from stockpicker.cli.command import Command
-from stockpicker.cli.errors import instant, reporting
-from stockpicker.core.datadir import DataDir, resolve_data_dir
+from stockpicker.cli.common import data_dir, instant, reporting
 from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Money
 from stockpicker.ledger.replay import RunState, state_at
@@ -28,7 +27,7 @@ def _arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(args: argparse.Namespace, out: TextIO) -> int:
-    ledger = Ledger(DataDir(resolve_data_dir()))
+    ledger = Ledger(data_dir())
     state = state_at(ledger, args.run, args.at)
     asked = f" at {format_instant(args.at)}" if args.at else ""
     out.write(

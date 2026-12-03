@@ -4,14 +4,13 @@ from typing import Any
 
 import pytest
 
-from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, Symbol, Tick
+from stockpicker.core.types import Money, PriceSnapshot, Symbol, Tick
 from stockpicker.ledger.events import (
     SCHEMA,
     Event,
     Fill,
     LedgerError,
     fill_event,
-    money_data,
     parse_run_id,
     read_decimal,
     read_money,
@@ -19,7 +18,6 @@ from stockpicker.ledger.events import (
     run_event,
     snapshot_event,
     tick_event,
-    valuation_event,
 )
 
 AT = datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
@@ -167,17 +165,6 @@ def test_bad_fills_are_refused(changes: dict[str, Any], message: str) -> None:
     data = {**Fill(AAPL, Decimal(1), Decimal(1), Money(Decimal(0))).to_data(), **changes}
     with pytest.raises(LedgerError, match=message):
         Fill.from_data(data)
-
-
-def test_valuation_event() -> None:
-    portfolio = PortfolioState(Money(Decimal("100")), {AAPL: Decimal("2")})
-    event = valuation_event("r1", TICK, portfolio, PriceSnapshot(AT, {AAPL: Decimal("10.5")}))
-    assert (event.tick, event.step, event.kind) == (4, "valuation", "valuation")
-    assert event.data == {
-        "cash": money_data(Money(Decimal("100"))),
-        "positions": money_data(Money(Decimal("21.0"))),
-        "total": money_data(Money(Decimal("121.0"))),
-    }
 
 
 @pytest.mark.parametrize(

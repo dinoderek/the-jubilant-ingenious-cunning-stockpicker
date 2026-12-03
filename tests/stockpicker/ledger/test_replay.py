@@ -14,7 +14,7 @@ from stockpicker.ledger.events import (
     run_event,
     snapshot_event,
 )
-from stockpicker.ledger.replay import RunState, replay, state_at
+from stockpicker.ledger.replay import RunState, replay, state_at, valuation_event
 from stockpicker.ledger.store import Ledger
 from tests.stockpicker.ledger.scripted import (
     AAPL,
@@ -177,3 +177,42 @@ START_EVENT = run_event("r1", START, usd("100"))
 def test_replay_refuses_events_it_cannot_add_up(events: list[Event], message: str) -> None:
     with pytest.raises(LedgerError, match=message):
         replay(events)
+
+
+def test_valuations_use_the_marks_replay_holds() -> None:
+    valuations = {e.tick: e.data for e in script() if e.kind == "valuation"}
+    assert valuations[1] == {
+        "cash": {"amount": "79990", "currency": "USD"},
+        "positions": {"amount": "20000", "currency": "USD"},
+        "total": {"amount": "99990", "currency": "USD"},
+        "unpriced": [],
+    }
+    # Tick 4's snapshot lacks AAPL: it is valued at its tick-2 price, as `sp state` does.
+    assert valuations[4]["total"] == {"amount": "100732.925", "currency": "USD"}
+
+
+def test_a_valuation_with_an_unpriced_holding_has_no_total() -> None:
+    events = [
+        run_event("r1", START, usd("100")),
+        fill_event("r1", tick(1), Fill(AAPL, Decimal(1), Decimal(10), usd("0"))),
+    ]
+    event = valuation_event(replay(events), tick(1))
+    assert (event.run, event.tick, event.step, event.kind, event.at) == (
+        "r1",
+        1,
+        "valuation",
+        "valuation",
+        AT[1],
+    )
+    assert event.data == {
+        "cash": {"amount": "90", "currency": "USD"},
+        "positions": None,
+        "total": None,
+        "unpriced": ["AAPL"],
+    }
+
+
+def test_a_valuation_needs_the_state_at_its_tick() -> None:
+    state = replay([run_event("r1", START, usd("100"))])
+    with pytest.raises(LedgerError, match="state is at tick 0, not 1"):
+        valuation_event(state, tick(1))

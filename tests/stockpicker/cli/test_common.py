@@ -1,11 +1,13 @@
 import argparse
 import io
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TextIO
 
 import pytest
 
-from stockpicker.cli.errors import instant, reporting
+from stockpicker.cli import common, main
+from stockpicker.cli.common import CommandError, instant, reporting
 from stockpicker.core.records import RecordError
 from stockpicker.ledger.events import LedgerError
 
@@ -16,7 +18,7 @@ def test_instant_parses_utc_text() -> None:
         instant("2026-12-03")
 
 
-@pytest.mark.parametrize("error", [LedgerError("bad"), RecordError("bad"), ValueError("bad")])
+@pytest.mark.parametrize("error", [CommandError("bad"), LedgerError("bad"), RecordError("bad")])
 def test_expected_errors_become_a_message_and_status_1(
     error: Exception, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -37,9 +39,24 @@ def test_success_passes_through() -> None:
     assert out.getvalue() == "done\n"
 
 
-def test_other_errors_are_not_swallowed() -> None:
+@pytest.mark.parametrize("error", [ValueError("bug"), KeyError("bug")])
+def test_other_errors_keep_their_traceback(error: Exception) -> None:
     def crash(args: argparse.Namespace, out: TextIO) -> int:
-        raise KeyError("boom")
+        raise error
 
-    with pytest.raises(KeyError):
+    with pytest.raises(type(error)):
         reporting("thing", crash)(argparse.Namespace(), io.StringIO())
+
+
+def test_data_dir_follows_the_environment(data_dir: Path) -> None:
+    assert common.data_dir().root == data_dir
+
+
+def test_a_relative_data_dir_is_a_command_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("STOCKPICKER_DATA", "relative/data")
+    with pytest.raises(CommandError, match="must be an absolute path"):
+        common.data_dir()
+    assert main(["state", "r1"], out=io.StringIO()) == 1
+    assert "sp state: $STOCKPICKER_DATA must be an absolute path" in capsys.readouterr().err

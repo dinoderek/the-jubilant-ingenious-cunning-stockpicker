@@ -1,4 +1,8 @@
-"""Turning a command's expected failures into a message and exit status 1."""
+"""What `sp` commands share: error reporting, instant arguments and the data directory.
+
+A command wraps its action in `reporting`, so an expected failure prints
+`sp <name>: <message>` and exits 1, while a bug keeps its traceback.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TextIO
 
+from stockpicker.core.datadir import DataDir, resolve_data_dir
 from stockpicker.core.records import RecordError
 from stockpicker.core.timeutil import parse_instant
 from stockpicker.ledger.events import LedgerError
@@ -15,13 +20,17 @@ from stockpicker.ledger.events import LedgerError
 Action = Callable[[argparse.Namespace, TextIO], int]
 
 
+class CommandError(Exception):
+    """A command cannot do what was asked, for a reason the user can fix."""
+
+
 def reporting(name: str, action: Action) -> Action:
-    """Runs the action; a ledger, record or value error prints `sp <name>: <message>` instead."""
+    """Runs the action; a command, ledger or record error prints `sp <name>: <message>`."""
 
     def run(args: argparse.Namespace, out: TextIO) -> int:
         try:
             return action(args, out)
-        except (LedgerError, RecordError, ValueError) as error:
+        except (CommandError, LedgerError, RecordError) as error:
             sys.stderr.write(f"sp {name}: {error}\n")
             return 1
 
@@ -34,3 +43,11 @@ def instant(text: str) -> datetime:
         return parse_instant(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def data_dir() -> DataDir:
+    """The data directory `$STOCKPICKER_DATA` names; a bad value is a CommandError."""
+    try:
+        return DataDir(resolve_data_dir())
+    except ValueError as error:
+        raise CommandError(str(error)) from error

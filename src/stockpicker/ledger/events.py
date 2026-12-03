@@ -21,7 +21,8 @@ every kind. Replay reads only these fields, and ignores any others:
     snapshot    snapshot      prices: symbol to price
     fill        fill/<SYM>    symbol, quantity (negative sells), price, cost (money): `Fill`
 
-The builders below write these, plus `tick` and `valuation`. The other kinds
+The builders below write these and `tick`; `valuation_event` in
+`stockpicker.ledger.replay` writes `valuation`. The other kinds
 (`research-set`, `orders`, `session`, and any new one) carry the payload their
 writer defines.
 
@@ -41,7 +42,7 @@ from typing import Any
 
 from stockpicker.core.records import encode_json
 from stockpicker.core.timeutil import format_instant, parse_instant, require_utc
-from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, Symbol, Tick, parse_symbol
+from stockpicker.core.types import Money, PriceSnapshot, Symbol, Tick, parse_symbol
 
 SCHEMA = 1
 
@@ -231,16 +232,3 @@ class Fill:
 def fill_event(run: str, tick: Tick, fill: Fill) -> Event:
     """A filled order, under the step `fill/<symbol>`: one fill per symbol per tick."""
     return Event(run, tick.sequence, f"{FILL}/{fill.symbol}", FILL, tick.as_of, fill.to_data())
-
-
-def valuation_event(
-    run: str, tick: Tick, portfolio: PortfolioState, snapshot: PriceSnapshot
-) -> Event:
-    """The run marked to market at the tick's snapshot."""
-    total = portfolio.value(snapshot)
-    data = {
-        "cash": money_data(portfolio.cash),
-        "positions": money_data(total - portfolio.cash),
-        "total": money_data(total),
-    }
-    return Event(run, tick.sequence, VALUATION, VALUATION, tick.as_of, data)

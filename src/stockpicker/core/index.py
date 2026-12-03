@@ -11,8 +11,9 @@ rebuilding twice gives the same rows. Two tables:
 header); `line` is its 1-based position among the file's records. `sources`
 holds each file's size in bytes when it was read: the files are append-only, so
 `index_is_current` compares those sizes with the files to tell whether the index
-still matches them. A writer that appends a record can keep the index current
-with `index_record` instead of rebuilding. Later layers add their own tables,
+still matches them. Every writer should keep the index current with
+`index_record` after each append: an append it misses makes the next reader
+rebuild the whole index. Later layers add their own tables,
 derived from `records`, to the same database.
 """
 

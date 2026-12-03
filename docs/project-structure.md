@@ -25,8 +25,9 @@
   by the stubs in `typings/`; a newly used call needs a stub line.
 - **An experiment** is a new directory under `experiments/`; no code changes.
 - **An `sp` command** is a module in `src/stockpicker/cli/` that builds a
-  `Command` from `src/stockpicker/cli/command.py`; `src/stockpicker/cli/app.py`
-  imports it and appends it to `COMMANDS`.
+  `Command` from `src/stockpicker/cli/command.py`, its action wrapped in
+  `reporting` from `src/stockpicker/cli/common.py`; `src/stockpicker/cli/app.py`
+  lists it in `COMMANDS`.
 - **A lane** is a row in `scripts/lanes.tsv`. A new check is a module in
   `devtools/checks/` registered in `CHECKS` in `devtools/checks/__init__.py`,
   with tests mirrored under `tests/`.

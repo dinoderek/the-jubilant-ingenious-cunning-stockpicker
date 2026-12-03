@@ -13,8 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, TextIO
 
 from stockpicker.cli.command import Command
-from stockpicker.cli.errors import reporting
-from stockpicker.core.datadir import DataDir, resolve_data_dir
+from stockpicker.cli.common import data_dir, reporting
 from stockpicker.core.timeutil import format_instant
 from stockpicker.ledger.events import Event, LedgerError
 from stockpicker.ledger.store import Ledger
@@ -38,7 +37,7 @@ def _sequence(text: str) -> int:
 
 
 def _run(args: argparse.Namespace, out: TextIO) -> int:
-    ledger = Ledger(DataDir(resolve_data_dir()))
+    ledger = Ledger(data_dir())
     events = ledger.events(args.run, tick=args.tick)
     if not events:
         if not ledger.events(args.run, tick=0):

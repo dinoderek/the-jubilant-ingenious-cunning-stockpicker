@@ -14,14 +14,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from stockpicker.core.types import Money, PortfolioState, Symbol
+from stockpicker.core.types import Money, PortfolioState, Symbol, Tick
 from stockpicker.ledger.events import (
     FILL,
     RUN,
     SNAPSHOT,
+    VALUATION,
     Event,
     Fill,
     LedgerError,
+    money_data,
     read_decimal,
     read_money,
     read_symbol,
@@ -88,6 +90,24 @@ def state_at(ledger: Ledger, run: str, at: datetime | None = None) -> RunState:
             raise LedgerError(f"no run {run!r} in the ledger")
         raise LedgerError(f"run {run} had not started by then")
     return replay(events)
+
+
+def valuation_event(state: RunState, tick: Tick) -> Event:
+    """The run marked to market at a tick, from its replayed state, which holds the marks.
+
+    `positions` and `total` are null while a held symbol is unpriced; `unpriced` lists them.
+    The state must be the run's state at that tick.
+    """
+    if state.tick != tick.sequence or state.tick_at != tick.as_of:
+        raise LedgerError(f"run {state.run}'s state is at tick {state.tick}, not {tick.sequence}")
+    value = state.value
+    data = {
+        "cash": money_data(state.portfolio.cash),
+        "positions": None if value is None else money_data(value - state.portfolio.cash),
+        "total": None if value is None else money_data(value),
+        "unpriced": list(state.unpriced),
+    }
+    return Event(state.run, tick.sequence, VALUATION, VALUATION, tick.as_of, data)
 
 
 def _fill(event: Event, cash: Money, positions: dict[Symbol, Decimal]) -> Money:
