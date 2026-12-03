@@ -1,0 +1,246 @@
+"""Ledger events: what happened to a run, one JSON line each.
+
+An event is keyed by its run, its tick sequence and a step name, never by a
+calendar date. Tick 0 holds a run's own events, such as its start; ticks from 1
+are the clock's ticks. `at` is the tick's as-of instant (the run's start for
+tick 0), so every event of one tick shares it. The envelope carries no
+wall-clock time; a time the harness records on purpose (a fetch, a creation, a
+session's start and end) goes in `data`. A line is canonical JSON:
+
+    {"at":"…Z","data":{…},"kind":"fill","run":"r1","schema":1,"step":"fill/AAPL","tick":3}
+
+`schema` versions the envelope and the payloads below. A reader refuses a
+version it does not know; changing a payload's meaning means a new version and
+a reader for both.
+
+Any kind with a JSON object payload can be recorded, and `sp tick show` shows
+every kind. Replay reads only these fields, and ignores any others:
+
+    kind        step          fields replay reads
+    run         run           starting_cash (money)
+    snapshot    snapshot      prices: symbol to price
+    fill        fill/<SYM>    symbol, quantity (negative sells), price, cost (money): `Fill`
+
+The builders below write these, plus `tick` and `valuation`. The other kinds
+(`research-set`, `orders`, `session`, and any new one) carry the payload their
+writer defines.
+
+Numbers are decimal strings, and money is `{"amount": "…", "currency": "USD"}`,
+so values survive the round trip exactly.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from stockpicker.core.records import encode_json
+from stockpicker.core.timeutil import format_instant, parse_instant, require_utc
+from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, Symbol, Tick, parse_symbol
+
+SCHEMA = 1
+
+RUN = "run"
+TICK = "tick"
+SNAPSHOT = "snapshot"
+RESEARCH_SET = "research-set"
+ORDERS = "orders"
+FILL = "fill"
+VALUATION = "valuation"
+SESSION = "session"
+
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_STEP = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+_KIND = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+_ENVELOPE = frozenset({"schema", "run", "tick", "step", "kind", "at", "data"})
+
+
+class LedgerError(Exception):
+    """An event, or the ledger, that breaks the ledger's rules."""
+
+
+def parse_run_id(text: str) -> str:
+    """A run ID: up to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit."""
+    if not _RUN_ID.fullmatch(text):
+        raise LedgerError(f"not a run ID: {text!r}")
+    return text
+
+
+@dataclass(frozen=True)
+class Event:
+    """One ledger event. `data` must be a JSON object; it is copied as JSON on creation."""
+
+    run: str
+    tick: int
+    step: str
+    kind: str
+    at: datetime
+    data: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        parse_run_id(self.run)
+        if isinstance(self.tick, bool) or not isinstance(self.tick, int) or self.tick < 0:
+            raise LedgerError(f"tick must be a whole number from 0, got {self.tick!r}")
+        if not _STEP.fullmatch(self.step):
+            raise LedgerError(f"not a step name: {self.step!r}")
+        if not _KIND.fullmatch(self.kind):
+            raise LedgerError(f"not an event kind: {self.kind!r}")
+        try:
+            require_utc(self.at, "at")
+        except ValueError as error:
+            raise LedgerError(str(error)) from error
+        if not isinstance(self.data, Mapping):
+            raise LedgerError("event data must be a JSON object")
+        try:
+            text = encode_json(self.data)
+        except (TypeError, ValueError) as error:
+            raise LedgerError(f"event data is not JSON: {error}") from error
+        # A deep copy in JSON's own shapes, so an event equals itself read back.
+        object.__setattr__(self, "data", json.loads(text))
+
+    @property
+    def key(self) -> tuple[str, int, str]:
+        """What makes the event unique in the ledger: run, tick and step."""
+        return self.run, self.tick, self.step
+
+    def to_record(self) -> dict[str, Any]:
+        """The event as the JSON object a ledger line holds."""
+        return {
+            "schema": SCHEMA,
+            "run": self.run,
+            "tick": self.tick,
+            "step": self.step,
+            "kind": self.kind,
+            "at": format_instant(self.at),
+            "data": self.data,
+        }
+
+    @classmethod
+    def from_record(cls, record: Mapping[str, Any]) -> Event:
+        """Reads a ledger line's object; raises LedgerError for anything else."""
+        if record.get("schema") != SCHEMA:
+            raise LedgerError(f"unknown event schema {record.get('schema')!r}; expected {SCHEMA}")
+        if set(record) != _ENVELOPE:
+            raise LedgerError(f"event fields must be {sorted(_ENVELOPE)}, got {sorted(record)}")
+        for name in ("run", "step", "kind", "at"):
+            if not isinstance(record[name], str):
+                raise LedgerError(f"event {name} must be a string, got {record[name]!r}")
+        try:
+            at = parse_instant(record["at"])
+        except ValueError as error:
+            raise LedgerError(str(error)) from error
+        return cls(
+            record["run"], record["tick"], record["step"], record["kind"], at, record["data"]
+        )
+
+
+def money_data(money: Money) -> dict[str, str]:
+    """Money as event data."""
+    return {"amount": str(money.amount), "currency": money.currency}
+
+
+def read_money(data: Mapping[str, Any], name: str) -> Money:
+    """The money held in `data[name]`."""
+    value = data.get(name)
+    if not isinstance(value, Mapping) or set(value) != {"amount", "currency"}:
+        raise LedgerError(f"{name} must be money: {{amount, currency}}, got {value!r}")
+    try:
+        return Money(read_decimal(value, "amount"), str(value["currency"]))
+    except ValueError as error:
+        raise LedgerError(f"{name}: {error}") from error
+
+
+def read_decimal(data: Mapping[str, Any], name: str) -> Decimal:
+    """The finite decimal held as a string in `data[name]`."""
+    value = data.get(name)
+    if not isinstance(value, str):
+        raise LedgerError(f"{name} must be a decimal string, got {value!r}")
+    try:
+        number = Decimal(value)
+    except InvalidOperation as error:
+        raise LedgerError(f"{name} is not a decimal: {value!r}") from error
+    if not number.is_finite():
+        raise LedgerError(f"{name} must be finite, got {value!r}")
+    return number
+
+
+def read_symbol(data: Mapping[str, Any], name: str) -> Symbol:
+    """The ticker symbol held in `data[name]`."""
+    value = data.get(name)
+    try:
+        return parse_symbol(value if isinstance(value, str) else "")
+    except ValueError as error:
+        raise LedgerError(f"{name} must be a ticker symbol, got {value!r}") from error
+
+
+def run_event(run: str, start: datetime, starting_cash: Money, **extra: Any) -> Event:
+    """A run's start, at tick 0: the cash replay begins from, plus any other details."""
+    return Event(run, 0, RUN, RUN, start, {**extra, "starting_cash": money_data(starting_cash)})
+
+
+def tick_event(run: str, tick: Tick, skipped: bool) -> Event:
+    """That the clock reached a tick, and whether its decision window had passed."""
+    data = {"next_due": format_instant(tick.next_due), "skipped": skipped}
+    return Event(run, tick.sequence, TICK, TICK, tick.as_of, data)
+
+
+def snapshot_event(run: str, tick: Tick, snapshot: PriceSnapshot) -> Event:
+    """The tick's price snapshot: the prices the run is marked and filled at."""
+    prices = {symbol: str(price) for symbol, price in sorted(snapshot.prices.items())}
+    data = {"as_of": format_instant(snapshot.as_of), "prices": prices}
+    return Event(run, tick.sequence, SNAPSHOT, SNAPSHOT, tick.as_of, data)
+
+
+@dataclass(frozen=True)
+class Fill:
+    """A filled order: `quantity` shares (negative to sell) at `price`, paying `cost`."""
+
+    symbol: Symbol
+    quantity: Decimal
+    price: Decimal
+    cost: Money
+
+    def to_data(self) -> dict[str, Any]:
+        """The fill as event data."""
+        return {
+            "symbol": self.symbol,
+            "quantity": str(self.quantity),
+            "price": str(self.price),
+            "cost": money_data(self.cost),
+        }
+
+    @classmethod
+    def from_data(cls, data: Mapping[str, Any]) -> Fill:
+        """Reads a fill event's data; raises LedgerError if it is not a fill."""
+        price = read_decimal(data, "price")
+        if price <= 0:
+            raise LedgerError(f"fill price must be positive, got {price}")
+        return cls(
+            read_symbol(data, "symbol"),
+            read_decimal(data, "quantity"),
+            price,
+            read_money(data, "cost"),
+        )
+
+
+def fill_event(run: str, tick: Tick, fill: Fill) -> Event:
+    """A filled order, under the step `fill/<symbol>`: one fill per symbol per tick."""
+    return Event(run, tick.sequence, f"{FILL}/{fill.symbol}", FILL, tick.as_of, fill.to_data())
+
+
+def valuation_event(
+    run: str, tick: Tick, portfolio: PortfolioState, snapshot: PriceSnapshot
+) -> Event:
+    """The run marked to market at the tick's snapshot."""
+    total = portfolio.value(snapshot)
+    data = {
+        "cash": money_data(portfolio.cash),
+        "positions": money_data(total - portfolio.cash),
+        "total": money_data(total),
+    }
+    return Event(run, tick.sequence, VALUATION, VALUATION, tick.as_of, data)

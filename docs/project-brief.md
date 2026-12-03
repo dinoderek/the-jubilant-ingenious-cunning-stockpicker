@@ -19,8 +19,9 @@ picker interface and broker.
 
 The repo has its guard rails (the `./dev` script, the gate lanes, CI and the
 docs check). The core layer has the types, the clock with its exchange
-calendar, experiment config loading and the data-directory helpers. The other
-layers are empty, and `sp` only prints its usage.
+calendar, experiment config loading and the data-directory helpers. The ledger
+records events, and `sp state` and `sp tick show` query it. The other layers
+are empty.
 
 ## Scope
 
