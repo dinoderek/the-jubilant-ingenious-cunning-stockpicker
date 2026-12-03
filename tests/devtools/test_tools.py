@@ -88,7 +88,7 @@ def test_suppressions_count_socket_openers() -> None:
         "def test_b() -> None:\n    text = 'enable_socket'\n"
     )
     found = tools.suppressions("t.py", source)
-    assert [f.message.split(":")[0] for f in found] == ["line 4", "line 5", "line 9"]
+    assert [f.message.split(":")[0] for f in found] == ["line 4", "line 5", "line 9", "line 11"]
 
 
 def test_a_socket_opener_without_a_baseline_row_fails(tmp_path: Path) -> None:
@@ -113,6 +113,23 @@ def test_suppressions_count_whole_file_and_range_directives(line: str) -> None:
     assert len(tools.suppressions("a.py", line + "\nx = 1\n")) == 1
 
 
+@pytest.mark.parametrize("spelling", ["no cover" + "age", "no branch" + "es", "NO COVER"])
+def test_suppressions_count_coverage_pragmas_as_loosely_as_coverage(spelling: str) -> None:
+    assert len(tools.suppressions("a.py", f"x = 1  # pragma: {spelling}\n")) == 1
+
+
+def test_suppressions_count_a_marker_added_by_string() -> None:
+    marker = "enable" + "_socket"
+    source = f"def pytest_collection_modifyitems(items):\n    items[0].add_marker({marker!r})\n"
+    assert [f.message for f in tools.suppressions("conftest.py", source)] == [f"line 2: {marker!r}"]
+
+
+def test_suppressions_in_stubs_are_counted(tmp_path: Path) -> None:
+    write(tmp_path, {"a.pyi": "x: int  # type: " + "ignore\n"})
+    errors = tools.lint_check(tmp_path, check_args())
+    assert errors == ["a.pyi: suppression: line 1: # type: " + "ignore"]
+
+
 def test_suppressions_count_typing_opt_outs() -> None:
     source = "import typing\n\n\n@typing." + "no_type_check\ndef f(x):\n    return x\n"
     assert [f.message for f in tools.suppressions("a.py", source)] == ["line 4: no_type_check"]
@@ -126,8 +143,9 @@ def test_suppressions_count_opt_out_fixtures_named_as_strings() -> None:
         f"    request.getfixturevalue({fixture!r})\n    print({fixture!r})\n"
     )
     assert [f.message for f in tools.suppressions("t.py", source)] == [
-        f"line 4: usefixtures({fixture!r})",
-        f"line 10: getfixturevalue({fixture!r})",
+        f"line 4: {fixture!r}",
+        f"line 10: {fixture!r}",
+        f"line 11: {fixture!r}",
     ]
 
 
@@ -139,7 +157,7 @@ def test_an_opt_out_fixture_string_without_a_baseline_row_fails(tmp_path: Path) 
     )
     write(tmp_path, {"test_a.py": source})
     assert tools.lint_check(tmp_path, check_args()) == [
-        f"test_a.py: suppression: line 4: usefixtures({fixture!r})"
+        f"test_a.py: suppression: line 4: {fixture!r}"
     ]
 
 

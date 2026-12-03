@@ -33,4 +33,4 @@ def check(root: Path, args: list[str]) -> list[str]:
     parser.add_argument("--exclude", default="")
     parsed = parser.parse_args(args)
     exclude = [p for p in parsed.exclude.split(",") if p]
-    return baseline.check(findings(root, parsed.max, exclude), root / BASELINE)
+    return baseline.check(findings(root, parsed.max, exclude), root, BASELINE)

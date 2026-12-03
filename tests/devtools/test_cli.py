@@ -1,4 +1,5 @@
 import io
+import os
 import runpy
 import shutil
 import subprocess
@@ -19,7 +20,14 @@ def run(argv: list[str], root: Path = REPO) -> tuple[int, str, str]:
 
 
 def test_dev_with_no_verb_prints_only_its_usage() -> None:
-    done = subprocess.run(["./dev"], cwd=REPO, capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        ["./dev"],
+        cwd=REPO,
+        env={**os.environ, "UV_OFFLINE": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert done.returncode == 0
     assert done.stdout == cli.USAGE
     assert "worktree create" in done.stdout

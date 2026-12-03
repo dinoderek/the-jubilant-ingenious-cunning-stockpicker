@@ -238,4 +238,4 @@ def check(root: Path, args: list[str]) -> list[str]:
     except RulesError as err:
         return [str(err)]
     errors, found = analyse(root, parsed.package, rules)
-    return errors + baseline.check(found, root / BASELINE)
+    return errors + baseline.check(found, root, BASELINE)

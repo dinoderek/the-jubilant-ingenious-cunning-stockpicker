@@ -71,6 +71,7 @@ def coverage_check(root: Path, args: list[str]) -> list[str]:
         "-q",
         "--cov",
         "--cov-branch",
+        f"--cov-config={opts.config}",
         f"--cov-report=json:{report}",
         "--cov-report=term-missing:skip-covered",
         *opts.paths,

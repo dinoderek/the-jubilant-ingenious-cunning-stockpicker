@@ -171,10 +171,10 @@ def test_create_fails_when_provisioning_fails(clone: Path, monkeypatch: pytest.M
 def test_create_again_after_a_failed_provision_provisions_the_same_worktree(
     clone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(worktree, "PROVISION", ["false"])
-    with pytest.raises(worktree.WorktreeError):
-        worktree.create(clone, "retry", io.StringIO())
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:
+        patched.setattr(worktree, "PROVISION", ["false"])
+        with pytest.raises(worktree.WorktreeError):
+            worktree.create(clone, "retry", io.StringIO())
     out = io.StringIO()
     worktree.create(clone, "retry", out)
     target = worktree.worktree_path(clone, "retry")

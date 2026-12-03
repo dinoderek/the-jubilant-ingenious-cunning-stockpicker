@@ -233,4 +233,4 @@ def check(root: Path, args: list[str]) -> list[str]:
             found += findings(rel, source, limits)
         except SyntaxError as err:
             errors.append(f"{rel}: cannot parse: {err.msg} (line {err.lineno})")
-    return errors + baseline.check(found, root / BASELINE)
+    return errors + baseline.check(found, root, BASELINE)

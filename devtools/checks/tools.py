@@ -21,20 +21,27 @@ LINT_BASELINE = "scripts/baselines/lint.tsv"
 TYPES_BASELINE = "scripts/baselines/types.tsv"
 # Comments a tool honours to skip a check: ruff's and flake8's (any `ruff:`
 # directive, including disable and enable ranges), mypy's (any inline
-# `mypy:` config), coverage's (whose default pattern makes the colon
-# optional), and the formatter's fmt, yapf and isort directives.
+# `mypy:` config), coverage's (matched as loosely as coverage's own default
+# pattern: optional colon, no word end, so "no coverage" counts), and the
+# formatter's fmt, yapf and isort directives.
 SUPPRESSION = re.compile(
-    r"#\s*(noqa\b|type:\s*ignore\b|pragma[:\s]?\s*no\s*(cover|branch)\b|ruff:|flake8:\s*noqa\b"
+    r"#\s*(noqa\b|type:\s*ignore\b|pragma[:\s]?\s*no\s*(cover|branch)|ruff:|flake8:\s*noqa\b"
     r"|mypy:|fmt:\s*(off|skip)\b|yapf:\s*disable\b|isort:\s*(skip|off|skip_file)\b)",
     re.IGNORECASE,
 )
-# Names that switch a check off: typing's opt-out of type checking, and
-# pytest-socket's markers and fixture that let a test reach the network.
+# Names that switch a check off, as a name or as any string: typing's opt-out
+# of type checking, and pytest-socket's markers and fixture that let a test
+# reach the network. Built from pieces so this file does not count itself.
 OPT_OUTS = frozenset(
-    {"no_type_check", "no_type_check_decorator", "enable_socket", "socket_enabled", "allow_hosts"}
+    "_".join(parts)
+    for parts in (
+        ("no", "type", "check"),
+        ("no", "type", "check", "decorator"),
+        ("enable", "socket"),
+        ("socket", "enabled"),
+        ("allow", "hosts"),
+    )
 )
-# Calls that name a fixture in a string, so an opt-out fixture hides from the name scan.
-FIXTURE_CALLS = frozenset({"usefixtures", "getfixturevalue"})
 
 
 def options(prog: str, root: Path, args: list[str]) -> argparse.Namespace:
@@ -90,26 +97,19 @@ def suppressions(path: str, source: str) -> list[baseline.Finding]:
         if (token.type == tokenize.COMMENT and SUPPRESSION.search(token.string))
         or (token.type == tokenize.NAME and token.string in OPT_OUTS)
     ]
-    hits += fixture_opt_outs(tree)
+    hits += string_opt_outs(tree)
     return [
         baseline.Finding(path, "suppression", f"line {line}: {text}") for line, text in sorted(hits)
     ]
 
 
-def fixture_opt_outs(tree: ast.AST) -> list[tuple[int, str]]:
-    """Opt-out fixtures named as strings, as in usefixtures("socket_enabled")."""
-    found: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-        if name not in FIXTURE_CALLS:
-            continue
-        for arg in node.args:
-            if isinstance(arg, ast.Constant) and arg.value in OPT_OUTS:
-                found.append((arg.lineno, f"{name}({arg.value!r})"))
-    return found
+def string_opt_outs(tree: ast.AST) -> list[tuple[int, str]]:
+    """Opt-outs named in a string, as in usefixtures(...) or add_marker(...)."""
+    return [
+        (node.lineno, repr(node.value))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value in OPT_OUTS
+    ]
 
 
 def lint_check(root: Path, args: list[str]) -> list[str]:
@@ -140,9 +140,9 @@ def lint_check(root: Path, args: list[str]) -> list[str]:
         for item in report
     ]
     for rel in repo.files(root):
-        if rel.endswith(".py"):
+        if rel.endswith((".py", ".pyi")):
             found += suppressions(rel, repo.read_text(root / rel) or "")
-    return baseline.check(found, root / LINT_BASELINE)
+    return baseline.check(found, root, LINT_BASELINE)
 
 
 def types_check(root: Path, args: list[str]) -> list[str]:
@@ -167,4 +167,4 @@ def types_check(root: Path, args: list[str]) -> list[str]:
             )
     if done.code != 0 and not found:
         return [f"mypy failed (exit {done.code}):", *done.output.splitlines()]
-    return baseline.check(found, root / TYPES_BASELINE)
+    return baseline.check(found, root, TYPES_BASELINE)
