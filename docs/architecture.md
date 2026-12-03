@@ -19,19 +19,18 @@ Each is a package under `src/stockpicker/`.
 
 ## Layers
 
-Imports run one way, from the lowest layer (core types and the clock) up to
-the command line; which package sits in which layer is in
-`scripts/import-rules.tsv`, which the `imports` lane enforces. A lower layer
-never knows what drives it.
+Imports run one way, lowest layer first, up to the command line, by the
+layers in `scripts/import-rules.tsv` that the `imports` lane enforces. A lower
+layer never knows what drives it.
 
 ## Binding decisions
 
 - **Time is abstract.** No schema, identifier or interface is keyed by
-  calendar date; cadence and ages are durations in config. A tick whose
-  decision window has passed is skipped, never backfilled, and keeps its
-  sequence number.
+  calendar date; cadence and ages are durations in config. A tick past its
+  decision window is skipped, never backfilled, keeping its sequence number.
 - **Point in time.** Every stored bar carries its event time and fetch time;
-  a query as of T returns neither kind of time after T.
+  a query as of T returns neither kind of time after T. Prices are stored raw
+  with split and dividend records, adjusted on read.
 - **Deterministic fills.** Orders fill at the tick's one price snapshot, in
   the same tick; prices have at most 8 decimal places. Weights are
   fractions of pre-trade value, costs included; breaking targets are rejected

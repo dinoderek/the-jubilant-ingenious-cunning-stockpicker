@@ -21,3 +21,4 @@ file-length	required	*	dev check file-length --max 500 --exclude *.md,uv.lock
 imports	required	*.py,import-rules.tsv,imports.tsv	dev check imports --package src/stockpicker --package devtools
 versions	required	pyproject.toml,uv.lock,.python-version,.github/	dev check versions
 docs-check	required	*	dev check docs
+live-yahoo	extra		dev check live tests/live/live_yahoo.py

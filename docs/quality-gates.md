@@ -28,6 +28,7 @@ lane is local-only.
 | `imports` | the layer rules and no import cycles | `scripts/import-rules.tsv`, `scripts/baselines/imports.tsv` |
 | `versions` | the pins agree, and the gates run on the pinned Python | `pyproject.toml`, `uv.lock` |
 | `docs-check` | the doc rules below | `scripts/doc-budgets.tsv` |
+| `live-yahoo` | extra: against real Yahoo, bar shape, split and dividend records, and missing-symbol detection | `tests/live/live_yahoo.py` |
 
 Every threshold (coverage minimums, the per-function limits, the line limit)
 is a flag on its lane's command in `scripts/lanes.tsv`, and only there.

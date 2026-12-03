@@ -46,6 +46,17 @@ class Timing:
 
 
 @dataclass(frozen=True)
+class CaptureSettings:
+    """Market-data capture: how often a batch with missing symbols is retried, the wait
+    before the first retry (doubling each time), and how far back a symbol's first
+    capture reaches."""
+
+    retries: int
+    backoff: timedelta
+    lookback: timedelta
+
+
+@dataclass(frozen=True)
 class Portfolio:
     """Starting cash, trading costs and constraints."""
 
@@ -86,6 +97,7 @@ class ExperimentConfig:
     runs: int
     universe: Universe
     timing: Timing
+    capture: CaptureSettings
     portfolio: Portfolio
     dossier_max_age: timedelta
     picker: Agent
@@ -117,6 +129,7 @@ def load_experiment(directory: Path) -> ExperimentConfig:
         runs=top.integer("runs", 1),
         universe=_universe(top.table("universe")),
         timing=_timing(top.table("cadence")),
+        capture=_capture(top.table("capture")),
         portfolio=_portfolio(top.table("portfolio")),
         dossier_max_age=_dossier_max_age(top.table("research")),
         picker=_agent(top.table("picker")),
@@ -178,6 +191,18 @@ def _timing(table: Table) -> Timing:
         raise table.fail("decision_window", "must be positive")
     table.done()
     return Timing(cadence=cadence, decision_window=window)
+
+
+def _capture(table: Table) -> CaptureSettings:
+    backoff = table.duration("backoff")
+    lookback = table.duration("lookback")
+    if lookback <= timedelta(0):
+        raise table.fail("lookback", "must be positive")
+    capture = CaptureSettings(
+        retries=table.integer("retries", 0), backoff=backoff, lookback=lookback
+    )
+    table.done()
+    return capture
 
 
 def _portfolio(table: Table) -> Portfolio:

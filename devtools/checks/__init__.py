@@ -19,6 +19,7 @@ CHECKS: dict[str, Check] = {
     "types": tools.types_check,
     "unit": suite.unit_check,
     "coverage": suite.coverage_check,
+    "live": suite.live_check,
     "complexity": complexity.check,
     "file-length": filelength.check,
     "imports": imports.check,

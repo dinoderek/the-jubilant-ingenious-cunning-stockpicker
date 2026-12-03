@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Unit | One function or module's behaviour | Plain inputs and `tmp_path` fixtures; no subprocess unless the code under test runs one |
 | Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch git repos with a local bare remote, fake binaries on `PATH`, fixture data |
-| Live | The real Claude CLI and real Yahoo | Extra lanes, run by name only, never in CI |
+| Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, which only its extra lane runs, by name, never in CI |
 
 Both unit and integration tests run in the `unit` and `coverage` lanes.
 Put a claim in the cheapest layer that can prove it.
@@ -21,6 +21,7 @@ Put a claim in the cheapest layer that can prove it.
   as `UV_OFFLINE`.
 - **Every gate check has a failing case.** A fixture that breaks the rule
   makes the check fail, and a clean one passes.
+- **Fixture bars** and the fake source are in `tests/stockpicker/data/fakes.py`.
 - **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
   `$STOCKPICKER_DATA` at a temporary directory; never build a data directory
   anywhere else.
