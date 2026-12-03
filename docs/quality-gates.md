@@ -10,8 +10,8 @@ lane. `./dev test <lane>...` runs named lanes, `./dev test for <path>...` the
 required lanes those paths trigger. `extra` lanes run only by name, never in
 CI or the default run.
 
-CI runs `./dev test` on every pull request and every push to `main`, and
-uploads `.test-ai-results/` as the `test-ai-results` artifact. No required
+CI runs `./dev test` on every pull request and push to `main`, uploading
+`.test-ai-results/` as the `test-ai-results` artifact. No required
 lane is local-only.
 
 ## What each lane enforces
@@ -29,7 +29,7 @@ lane is local-only.
 | `versions` | the pins agree, and the gates run on the pinned Python | `pyproject.toml`, `uv.lock` |
 | `docs-check` | the doc rules below | `scripts/doc-budgets.tsv` |
 | `live-yahoo` | extra: real Yahoo's bar shape, splits, dividends and missing symbols | `tests/live/live_yahoo.py` |
-| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, and no shell, web or outside reads | `tests/live/live_claude.py` |
+| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, no shell, web or outside reads; a researcher's dossier | `tests/live/live_claude.py` |
 
 Every threshold is a flag on its lane's command in `scripts/lanes.tsv`, and
 only there.

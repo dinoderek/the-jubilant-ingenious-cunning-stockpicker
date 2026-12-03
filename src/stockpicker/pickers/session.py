@@ -8,7 +8,9 @@ the file tools to the working directory, the workspace, and ignores user,
 project and local settings. `--safe-mode` loads no `CLAUDE.md` memory (the
 user's, or any above the workspace; the kickoff has the agent read the
 workspace's own), plugins, hooks or custom agents. There are no MCP servers,
-no slash commands or skills, and no saved session.
+no slash commands or skills, and no saved session. A researcher session
+(`stockpicker.research.researcher`) uses the same launch with its own prompt
+and tools.
 
 `run_session` starts the command in the workspace, in a process group of its
 own, with stdin closed and the parent's `CLAUDE*` variables removed but for
@@ -122,14 +124,22 @@ class SessionResult:
     stderr: str = ""
 
 
-def command(model: str, effort: str, binary: str = BINARY) -> list[str]:
-    """The lean launch's command line."""
-    tools = ",".join(FILE_TOOLS)
+def command(
+    model: str,
+    effort: str,
+    binary: str = BINARY,
+    *,
+    prompt: str = KICKOFF,
+    tools: Sequence[str] = FILE_TOOLS,
+) -> list[str]:
+    """The lean launch's command line: by default the picker's, with its kickoff and file
+    tools; a researcher passes its own prompt and tools."""
+    allowed = ",".join(tools)
     return [
-        *(binary, "--print", KICKOFF),
+        *(binary, "--print", prompt),
         *("--output-format", "stream-json", "--verbose"),
         *("--model", model, "--effort", effort),
-        *("--tools", tools, "--allowedTools", tools, "--permission-prompts", "none"),
+        *("--tools", allowed, "--allowedTools", allowed, "--permission-prompts", "none"),
         "--restricted",
         "--safe-mode",
         *("--strict-mcp-config", "--mcp-config", NO_MCP_SERVERS),

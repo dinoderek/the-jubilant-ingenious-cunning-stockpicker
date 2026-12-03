@@ -18,7 +18,7 @@ In either phase a session that crashes or times out is tried again, up to the
 limit holds the run at once, with no retry. The notes of the last finished
 session are the decision's notes; a hold keeps the earlier ones.
 
-Each session's transcript is filed in `sessions/` (`stockpicker.ledger.transcripts`),
+Each session's transcript is filed in `sessions/` (`stockpicker.ledger.filed`),
 and the decision's `session` data, recorded as the tick's `session` event, is:
 
     outcome      orders, invalid (held), failed (held) or usage-limit (held)
@@ -43,9 +43,9 @@ from stockpicker.broker import execute as broker
 from stockpicker.broker.rules import Rules, rules_for
 from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, TargetWeightOrder
 from stockpicker.data.store import MarketStore
-from stockpicker.ledger.transcripts import record_transcript
+from stockpicker.ledger.filed import record_transcript
 from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, PickerError, PickerSetup
+from stockpicker.pickers.interface import Decision, PickerError, PickerSetup, Research
 from stockpicker.pickers.orders import OrdersError, parse_orders
 from stockpicker.pickers.registry import register
 from stockpicker.pickers.session import (
@@ -81,10 +81,13 @@ class ClaudePicker:
         self._store = MarketStore(setup.data)
         self._clock = clock
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         """The orders a session writes, repaired once if invalid (module docstring)."""
         log = _Log(self._setup, briefing, self._argv)
-        inputs = WorkspaceInputs(self._setup.config.prompt, briefing, prices, notes, self._store)
+        prompt = self._setup.config.prompt
+        inputs = WorkspaceInputs(prompt, briefing, prices, notes, self._store, research)
         text, notes = self._phase(log, DECIDE, inputs)
         orders, problems = validate(text, briefing, prices, self._rules)
         if not problems:

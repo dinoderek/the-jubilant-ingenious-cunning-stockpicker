@@ -16,7 +16,7 @@ from stockpicker.ledger.events import FILL, Event, LedgerError, tick_event
 from stockpicker.ledger.replay import state_at
 from stockpicker.ledger.store import Ledger
 from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, PickerError, PickerSetup
+from stockpicker.pickers.interface import Decision, PickerError, PickerSetup, Research
 from stockpicker.pickers.registry import register
 from stockpicker.runner.tick import LATE, TICK_LOCK, UNCAPTURED, RunnerError, run_due
 from tests.stockpicker.data.fakes import FakeSource, bar, history
@@ -30,10 +30,11 @@ from tests.stockpicker.runner.simulated import (
     NO_BASELINES,
     SESSION,
     Simulation,
+    untimed,
     write_experiment,
 )
 
-STEPS = ["tick", "capture", "snapshot", "valuation", "briefing", "orders"]
+STEPS = ["tick", "capture", "snapshot", "valuation", "research-set", "briefing", "orders"]
 
 
 def steps(events: list[Event]) -> list[str]:
@@ -113,7 +114,7 @@ def test_an_interrupted_tick_resumes_without_trading_twice(
         ("sim.random", 2),
     ]
     for run in sim.runs:
-        assert sim.events(run) == clean.events(run)
+        assert untimed(sim.events(run)) == untimed(clean.events(run))
 
 
 def edit_config(experiment: Path, old: str, new: str) -> None:
@@ -139,9 +140,10 @@ def crash_before(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     "case",
     [
         ("capture", ["tick", "execution"], UNCAPTURED),
+        ("research-set", [s for s in STEPS if s != "research-set"] + ["execution"], LATE),
         ("orders", [*STEPS, "execution"], LATE),
     ],
-    ids=["before-capture", "before-decision"],
+    ids=["before-capture", "before-research", "before-decision"],
 )
 def test_a_tick_resumed_after_its_window_is_not_captured_or_decided_late(
     tmp_path: Path,
@@ -331,7 +333,9 @@ class Undecided:
     def __init__(self, setup: PickerSetup):
         setup.spec.table().done()
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         CALLS.append((briefing.run, briefing.tick))
         if briefing.tick > 1:
             raise PickerError(f"no answer; my notes said {notes!r}")
@@ -437,7 +441,9 @@ class WithSessions:
     def __init__(self, setup: PickerSetup):
         setup.spec.table().done()
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         if briefing.tick > 1:
             raise PickerError("limit", session={"outcome": "usage-limit", "attempts": 1})
         orders = (TargetWeightOrder(AAPL, Decimal("0.5"), "a hunch"),)
