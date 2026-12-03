@@ -82,12 +82,14 @@ def test_the_session_environment_drops_the_parents_claude_variables() -> None:
 
 def test_unreadable_lines_are_kept_as_text() -> None:
     lines = ['{"type": "system"}', "", "not json", "[1]", '{"x": NaN}', '{"type": "res']
+    lines.append('{"text": "cut \\ud83d"}')
     assert read_events(lines) == [
         {"type": "system"},
         {"unparsed": "not json"},
         {"unparsed": "[1]"},
         {"unparsed": '{"x": NaN}'},
         {"unparsed": '{"type": "res'},
+        {"unparsed": '{"text": "cut \\ud83d"}'},
     ]
 
 

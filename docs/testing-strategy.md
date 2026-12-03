@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Unit | One function or module's behaviour | Plain inputs and `tmp_path` fixtures; no subprocess unless the code under test runs one |
 | Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch git repos with a local bare remote, fake binaries on `PATH`, fixture data |
-| Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, run only by name by its extra lane (`live-claude`, `live-yahoo`), never in CI |
+| Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, which only its extra lane runs, by name, never in CI |
 
 Both unit and integration tests run in the `unit` and `coverage` lanes.
 Put a claim in the cheapest layer that can prove it.

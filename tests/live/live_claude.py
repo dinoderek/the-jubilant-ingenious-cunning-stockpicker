@@ -1,7 +1,7 @@
 """Live: the Claude picker against the real Claude CLI. Run with `./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts four or five sessions.
+the cheapest model tier at low effort; the lane starts three or four sessions.
 """
 
 import secrets

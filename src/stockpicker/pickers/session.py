@@ -42,6 +42,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from stockpicker.core.records import encode_json
+
 BINARY = "claude"
 KICKOFF = "Read CLAUDE.md in this directory and follow it."
 FILE_TOOLS = ("Read", "Grep", "Glob", "Write", "Edit")
@@ -191,7 +193,9 @@ def _kill_group(group: int) -> None:
 
 
 def read_events(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """The JSON object on each non-blank line; any other line is kept as `{"unparsed": …}`."""
+    """The JSON object on each non-blank line; any other line, or an object the ledger
+    could not write as UTF-8 (such as one holding a lone surrogate), is kept as
+    `{"unparsed": …}`."""
     events: list[dict[str, Any]] = []
     for line in lines:
         if not line.strip():
@@ -200,8 +204,16 @@ def read_events(lines: Iterable[str]) -> list[dict[str, Any]]:
             event = json.loads(line, parse_constant=_reject)
         except ValueError:
             event = None
-        events.append(event if isinstance(event, dict) else {"unparsed": line})
+        events.append(event if isinstance(event, dict) and _writable(event) else {"unparsed": line})
     return events
+
+
+def _writable(event: dict[str, Any]) -> bool:
+    try:
+        encode_json(event).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _reject(name: str) -> object:
