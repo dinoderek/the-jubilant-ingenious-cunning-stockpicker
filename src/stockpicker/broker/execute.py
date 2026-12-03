@@ -1,25 +1,25 @@
 """Executes one tick's target weights at the tick's price snapshot.
 
 The broker is pure: the same portfolio, snapshot, targets and rules always
-give the same orders, fills and rejections. The order the targets are listed
-in changes no order or fill; rejections come back in that order. Recording
-the result is the caller's job.
+give the same fills and rejections. The order the targets are listed in
+changes no fill; rejections come back in that order. Recording the result is
+the caller's job.
 
 - A weight is a fraction of the portfolio's value at the snapshot, before
   trading. Holdings no target names are left alone.
 - Each target is screened on its own, and rejected with the first reason that
   applies; the rest still trade.
-- If the targets that pass, plus the holdings they leave alone, come to more
-  than the whole value, every target that would buy is rejected and the
-  others still trade. Nothing is scaled.
-- A trade's cost comes out of its weight's change: a buy spends, cost
-  included, at most the gap between its target and its holding, and a sell
-  frees, net of cost, at least that gap. So a buy quantity rounds down and a
-  sell quantity up, to the share step, and targets coming to the whole value
-  stay affordable. A target of zero sells the whole holding.
-- Sells fill before buys, each in symbol order, so sales fund purchases. A
-  buy the cash left cannot cover is rejected: only a sell capped at its whole
-  holding frees less than its gap.
+- Then the set: if the passed weights come to more than 1, every target that
+  would buy is rejected as over the total. If they fit but the holdings they
+  leave alone take the room, every buy is rejected as unaffordable. Sells
+  still trade. Nothing is scaled to fit.
+- A trade's cost comes out of its weight's change. Sells fill first, in
+  symbol order: a sell frees, net of cost, at least its gap to the target, so
+  its quantity rounds up to the share step, capped at the holding; a target of
+  zero sells it all. Then buys fill, in symbol order, each spending, cost
+  included, at most its gap, so its quantity rounds down. A capped sale frees
+  less than its gap by its cost; that shortfall comes off the buys in
+  proportion to their gaps, so targets coming to the whole value always fill.
 - Every fill is at exactly the snapshot price. A trade costs its notional
   value times the cost rate, paid in cash. Money is never rounded, so snapshot
   prices may have at most `MAX_PRICE_PLACES` decimal places.
@@ -112,12 +112,16 @@ class Fill:
 
 @dataclass(frozen=True)
 class Execution:
-    """One tick's result: the orders, their fills, the rejections and the portfolio after."""
+    """One tick's result: the fills, the rejections and the portfolio after."""
 
-    orders: tuple[Order, ...]
     fills: tuple[Fill, ...]
     rejections: tuple[Rejection, ...]
     portfolio: PortfolioState
+
+    @property
+    def orders(self) -> tuple[Order, ...]:
+        """The orders placed: every one fills in full, so each is its fill's order."""
+        return tuple(f.order for f in self.fills)
 
 
 def execute(
@@ -132,29 +136,33 @@ def execute(
     if unpriced:
         detail = f"no snapshot price for holdings {', '.join(unpriced)}, so no value"
         reject_all = (Rejection(t, RejectReason.UNPRICED_HOLDING, detail) for t in targets)
-        return Execution((), (), tuple(reject_all), portfolio)
+        return Execution((), tuple(reject_all), portfolio)
     rejected: dict[int, Rejection] = {}
     passed = _screen(targets, snapshot, rules, rejected)
     with localcontext(_SIZING):
-        orders = _orders(portfolio, snapshot, passed, rules, rejected)
-    with localcontext(_EXACT):
-        book = _Book(portfolio)
-        fills = [book.fill(o, snapshot, rules, rejected) for o in orders]
-        done = [f for f in fills if f is not None]
-        return Execution(
-            orders=tuple(f.order for f in done),
-            fills=tuple(done),
-            rejections=tuple(rejected[i] for i in sorted(rejected)),
-            portfolio=book.state(),
-        )
+        sells, gaps = _plan(portfolio, snapshot, passed, rules, rejected)
+    book = _Book(portfolio, snapshot, rules)
+    for order in sells:
+        book.fill(order)
+    for order in _buys(gaps, book.cash.amount, snapshot, rules):
+        book.fill(order)
+    rejections = tuple(rejected[i] for i in sorted(rejected))
+    return Execution(tuple(book.fills), rejections, book.state())
 
 
 def _check_places(snapshot: PriceSnapshot) -> None:
     for symbol, price in sorted(snapshot.prices.items()):
-        exponent = price.normalize().as_tuple().exponent
-        if isinstance(exponent, int) and exponent < -MAX_PRICE_PLACES:
+        if _places(price) > MAX_PRICE_PLACES:
             places = MAX_PRICE_PLACES
             raise ValueError(f"{symbol} price {price} has more than {places} decimal places")
+
+
+def _places(number: Decimal) -> int:
+    """Decimal places without trailing zeros, counted from the digits so nothing rounds."""
+    _, digits, exponent = number.as_tuple()
+    text = "".join(map(str, digits))
+    # Snapshot prices are finite, so the exponent is a number.
+    return max(0, -(int(exponent) + len(text) - len(text.rstrip("0"))))
 
 
 def _screen(
@@ -192,60 +200,81 @@ def _problem(
     return None
 
 
-def _orders(
+def _plan(
     portfolio: PortfolioState,
     snapshot: PriceSnapshot,
     passed: Mapping[int, TargetWeightOrder],
     rules: Rules,
     rejected: dict[int, Rejection],
-) -> list[tuple[int, Order]]:
-    """The orders the passed targets need: sells, then buys, each in symbol order."""
+) -> tuple[list[Order], list[tuple[TargetWeightOrder, Decimal]]]:
+    """The sell orders, and each buy's gap to its target, both in symbol order."""
     value = portfolio.value(snapshot).amount
-    over_total = _over_total(portfolio, snapshot, passed.values(), value)
-    orders: list[tuple[int, Order]] = []
+    blocked = _blocked(portfolio, snapshot, passed.values(), value)
+    sells: list[Order] = []
+    gaps: list[tuple[TargetWeightOrder, Decimal]] = []
     for index, target in passed.items():
         held = portfolio.positions.get(target.symbol, Decimal(0))
-        order = _order(target, held, snapshot, value, rules)
-        if order is None:
-            continue
-        if over_total is not None and order.side is Side.BUY:
-            rejected[index] = Rejection(target, RejectReason.WEIGHTS_OVER_TOTAL, over_total)
-            continue
-        orders.append((index, order))
-    return sorted(orders, key=lambda item: (item[1].side is Side.BUY, item[1].symbol))
+        gap = target.weight * value - held * snapshot.prices[target.symbol]
+        if gap > 0 and blocked is not None:
+            rejected[index] = Rejection(target, *blocked)
+        elif gap > 0:
+            gaps.append((target, gap))
+        elif gap < 0:
+            sells.extend(_sell(target, held, -gap, snapshot, rules))
+    return sorted(sells, key=lambda o: o.symbol), sorted(gaps, key=lambda g: g[0].symbol)
 
 
-def _over_total(
+def _blocked(
     portfolio: PortfolioState,
     snapshot: PriceSnapshot,
     targets: Iterable[TargetWeightOrder],
     value: Decimal,
-) -> str | None:
-    """Why the targets plus the holdings they leave alone exceed the value, or None if not."""
+) -> tuple[RejectReason, str] | None:
+    """Why the set's buys cannot all be met, or None if they can."""
     weights = {t.symbol: t.weight for t in targets}
-    planned = sum(weights.values(), Decimal(0)) * value
+    total = sum(weights.values(), Decimal(0))
+    if total > 1:
+        return RejectReason.WEIGHTS_OVER_TOTAL, f"the weights come to {total}, over 1"
     left_alone = sum(
         (q * snapshot.prices[s] for s, q in portfolio.positions.items() if s not in weights),
         Decimal(0),
     )
-    if planned + left_alone <= value:
+    if total * value + left_alone <= value:
         return None
-    return f"targets {planned} plus holdings left alone {left_alone} exceed the value {value}"
+    return RejectReason.INSUFFICIENT_CASH, (
+        f"targets {_tidy(total * value)} plus holdings left alone {left_alone} exceed the value"
+        f" {value}, so cash and sales cannot fund the buys"
+    )
 
 
-def _order(
-    target: TargetWeightOrder, held: Decimal, snapshot: PriceSnapshot, value: Decimal, rules: Rules
-) -> Order | None:
-    price = snapshot.prices[target.symbol]
-    if target.weight == 0:
-        return Order(target, Side.SELL, held) if held > 0 else None
-    gap = target.weight * value - held * price
-    step, rate = rules.quantity_step, rules.cost_rate
-    if gap > 0:
-        quantity, side = _shares(gap, price * (1 + rate), step, ROUND_DOWN), Side.BUY
-    else:
-        quantity, side = min(held, _shares(-gap, price * (1 - rate), step, ROUND_UP)), Side.SELL
-    return None if quantity == 0 else Order(target, side, quantity)
+def _sell(
+    target: TargetWeightOrder, held: Decimal, gap: Decimal, snapshot: PriceSnapshot, rules: Rules
+) -> list[Order]:
+    """The sell freeing at least `gap` net of cost, capped at the holding; empty if none."""
+    unit = snapshot.prices[target.symbol] * (1 - rules.cost_rate)
+    wanted = _shares(gap, unit, rules.quantity_step, ROUND_UP)
+    quantity = held if target.weight == 0 else min(held, wanted)
+    return [Order(target, Side.SELL, quantity)] if quantity > 0 else []
+
+
+def _buys(
+    gaps: Sequence[tuple[TargetWeightOrder, Decimal]],
+    cash: Decimal,
+    snapshot: PriceSnapshot,
+    rules: Rules,
+) -> list[Order]:
+    """Buy orders spending at most each gap, cut pro rata when the cash falls short."""
+    if not gaps:
+        return []
+    with localcontext(Context(prec=60, rounding=ROUND_DOWN)):
+        share = min(Decimal(1), max(Decimal(0), cash) / sum(g for _, g in gaps))
+        orders: list[Order] = []
+        for target, gap in gaps:
+            unit = snapshot.prices[target.symbol] * (1 + rules.cost_rate)
+            quantity = _shares(gap * share, unit, rules.quantity_step, ROUND_DOWN)
+            if quantity > 0:
+                orders.append(Order(target, Side.BUY, quantity))
+        return orders
 
 
 def _shares(amount: Decimal, unit: Decimal, step: Decimal, rounding: str) -> Decimal:
@@ -260,37 +289,28 @@ def _tidy(number: Decimal) -> Decimal:
 
 
 class _Book:
-    """The cash and positions as fills land."""
+    """The cash, positions and fills as orders fill."""
 
-    def __init__(self, portfolio: PortfolioState) -> None:
+    def __init__(self, portfolio: PortfolioState, snapshot: PriceSnapshot, rules: Rules) -> None:
         self.cash = portfolio.cash
         self.positions = dict(portfolio.positions)
+        self.fills: list[Fill] = []
+        self._snapshot = snapshot
+        self._rules = rules
 
-    def fill(
-        self,
-        item: tuple[int, Order],
-        snapshot: PriceSnapshot,
-        rules: Rules,
-        rejected: dict[int, Rejection],
-    ) -> Fill | None:
-        index, order = item
-        price = snapshot.prices[order.symbol]
-        notional = Money(_tidy(order.quantity * price), self.cash.currency)
-        cost = Money(_tidy(notional.amount * rules.cost_rate), self.cash.currency)
-        fill = Fill(order, price, notional, cost)
-        after = self.cash + fill.cash_change
-        if order.side is Side.BUY and after.amount < 0:
-            needed = fill.notional + fill.cost
-            detail = f"needs {needed.amount} with its cost; {self.cash.amount} is left"
-            rejected[index] = Rejection(order.target, RejectReason.INSUFFICIENT_CASH, detail)
-            return None
-        self.cash = after
-        sign = 1 if order.side is Side.BUY else -1
-        self.positions[order.symbol] = (
-            self.positions.get(order.symbol, Decimal(0)) + sign * order.quantity
-        )
-        return fill
+    def fill(self, order: Order) -> None:
+        with localcontext(_EXACT):
+            price = self._snapshot.prices[order.symbol]
+            notional = Money(_tidy(order.quantity * price), self.cash.currency)
+            cost = Money(_tidy(notional.amount * self._rules.cost_rate), self.cash.currency)
+            fill = Fill(order, price, notional, cost)
+            self.cash = self.cash + fill.cash_change
+            sign = 1 if order.side is Side.BUY else -1
+            held = self.positions.get(order.symbol, Decimal(0))
+            self.positions[order.symbol] = held + sign * order.quantity
+            self.fills.append(fill)
 
     def state(self) -> PortfolioState:
-        held = {s: q for s, q in sorted(self.positions.items()) if q != 0}
-        return PortfolioState(Money(_tidy(self.cash.amount), self.cash.currency), held)
+        with localcontext(_EXACT):
+            held = {s: q for s, q in sorted(self.positions.items()) if q != 0}
+            return PortfolioState(Money(_tidy(self.cash.amount), self.cash.currency), held)

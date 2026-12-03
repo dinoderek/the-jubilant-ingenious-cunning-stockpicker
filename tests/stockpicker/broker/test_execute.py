@@ -14,10 +14,10 @@ from stockpicker.core.types import (
     parse_symbol,
 )
 
-AAPL, IBM, JNJ, KO, MSFT, XOM = (
-    parse_symbol(s) for s in ("AAPL", "IBM", "JNJ", "KO", "MSFT", "XOM")
+AAPL, IBM, JNJ, KO, MSFT, PG, XOM = (
+    parse_symbol(s) for s in ("AAPL", "IBM", "JNJ", "KO", "MSFT", "PG", "XOM")
 )
-UNIVERSE = frozenset({AAPL, IBM, JNJ, KO, MSFT})
+UNIVERSE = frozenset({AAPL, IBM, JNJ, KO, MSFT, PG})
 AS_OF = datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
 RULES = Rules(UNIVERSE, Decimal(5), Decimal("0.2"), fractional_shares=True)
 OPEN_RULES = Rules(UNIVERSE, Decimal(5), Decimal(1), fractional_shares=True)
@@ -134,6 +134,22 @@ def test_a_rebalance_to_the_whole_value_all_fills() -> None:
     assert d(0) <= result.portfolio.cash.amount < d("0.01")
 
 
+def test_a_fully_invested_swap_fills_the_cost_of_the_sale_coming_off_the_buy() -> None:
+    held = ("AAPL", "IBM", "JNJ", "KO", "MSFT")
+    result = execute(
+        state(0, **dict.fromkeys(held, 100)),
+        snapshot(**dict.fromkeys((*held, "PG"), 100)),
+        [target(AAPL, "0")] + [target(s, "0.2") for s in (IBM, JNJ, KO, MSFT, PG)],
+        RULES,
+    )
+    assert result.rejections == ()
+    assert traded(result) == [
+        ("AAPL", Side.SELL, d(100), d(10_000), d(5)),
+        ("PG", Side.BUY, d("99.900049"), d("9990.0049"), d("4.99500245")),
+    ]
+    assert result.portfolio.cash == Money(d("0.00009755"))
+
+
 def test_a_target_already_met_or_too_small_to_trade_places_no_order() -> None:
     result = execute(
         state(9_000, AAPL=10),
@@ -198,6 +214,7 @@ def test_weights_over_the_whole_value_reject_every_buy() -> None:
         ("AAPL", RejectReason.WEIGHTS_OVER_TOTAL),
         ("MSFT", RejectReason.WEIGHTS_OVER_TOTAL),
     ]
+    assert result.rejections[0].detail == "the weights come to 1.2, over 1"
     assert result.fills == ()
     assert result.portfolio == state(10_000)
 
@@ -211,26 +228,31 @@ def test_holdings_left_alone_count_towards_the_total_and_sells_still_fill() -> N
         RULES,
     )
     assert reasons(result) == [
-        ("AAPL", RejectReason.WEIGHTS_OVER_TOTAL),
-        ("IBM", RejectReason.WEIGHTS_OVER_TOTAL),
+        ("AAPL", RejectReason.INSUFFICIENT_CASH),
+        ("IBM", RejectReason.INSUFFICIENT_CASH),
     ]
-    assert "exceed the value 100000" in result.rejections[0].detail
+    assert result.rejections[0].detail == (
+        "targets 60000 plus holdings left alone 50000 exceed the value 100000,"
+        " so cash and sales cannot fund the buys"
+    )
     assert sides(result) == [("MSFT", Side.SELL)]
     assert result.portfolio.positions[KO] == 500
 
 
-def test_a_buy_the_remaining_cash_cannot_cover_is_rejected() -> None:
-    # Selling all of AAPL frees 999.5, less than its 999.9 gap, so KO's buy is short.
+def test_a_capped_sale_frees_less_than_its_gap_and_the_buys_absorb_it() -> None:
+    # Selling all of AAPL frees 999.5, less than its 999.9 gap; KO spends the 999.5.
     result = execute(
         state(0, AAPL=10),
         snapshot(AAPL=100, KO=100),
         [target(KO, "0.9999"), target(AAPL, "0.0001")],
         OPEN_RULES,
     )
-    assert traded(result) == [("AAPL", Side.SELL, d(10), d(1_000), d("0.5"))]
-    assert reasons(result) == [("KO", RejectReason.INSUFFICIENT_CASH)]
-    assert result.rejections[0].detail == "needs 999.8999001 with its cost; 999.5 is left"
-    assert result.portfolio == state("999.5")
+    assert traded(result) == [
+        ("AAPL", Side.SELL, d(10), d(1_000), d("0.5")),
+        ("KO", Side.BUY, d("9.990004"), d("999.0004"), d("0.4995002")),
+    ]
+    assert result.rejections == ()
+    assert result.portfolio == state("0.0000998", KO="9.990004")
 
 
 @pytest.mark.parametrize("quantity", ["5", "0"])
@@ -269,6 +291,8 @@ def test_a_snapshot_price_with_too_many_places_is_refused() -> None:
     assert eight.portfolio == state(1_000)
     with pytest.raises(ValueError, match=r"AAPL price 1\.123456789 has more than 8 decimal"):
         execute(state(1_000), snapshot(AAPL="1.123456789"), [], RULES)
+    with pytest.raises(ValueError, match="more than 8 decimal places"):
+        execute(state(1_000), snapshot(AAPL="1." + "0" * 29 + "1"), [], RULES)
 
 
 def test_a_fill_that_would_round_money_fails_instead() -> None:
