@@ -129,6 +129,11 @@ def test_the_fingerprint_changes_with_the_config_or_the_prompt(tmp_path: Path) -
         ('after_close = "15m"', "after_close = 15", "cadence.after_close: expected a duration"),
         ('after_close = "15m"', 'after_close = "1d"', "cadence.after_close: after_close must"),
         ('after_close = "15m"', 'after_close = "15m"\nevery = "5m"', "cadence.every: unknown key"),
+        (
+            'kind = "session"\nafter_close = "15m"',
+            'kind = "interval"\nevery = "1d"',
+            "cadence.every: every must be positive and under one day",
+        ),
         ('kind = "session"', 'kind = "weekly"', "cadence.kind: expected one of session, interval"),
         ('decision_window = "4h"', 'decision_window = "0s"', "decision_window: must be positive"),
         ("starting_cash = 100000", "starting_cash = 0", "starting_cash: must be positive"),

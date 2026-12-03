@@ -195,9 +195,10 @@ def test_session_cadence_bounds_its_delay(after_close: timedelta) -> None:
         SessionCadence(after_close)
 
 
-def test_interval_cadence_must_be_positive() -> None:
-    with pytest.raises(ValueError, match="every"):
-        IntervalCadence(timedelta(0))
+@pytest.mark.parametrize("every", [timedelta(0), timedelta(days=1)])
+def test_interval_cadence_must_be_positive_and_under_a_day(every: timedelta) -> None:
+    with pytest.raises(ValueError, match="every must be positive and under one day"):
+        IntervalCadence(every)
 
 
 def test_an_interval_longer_than_a_session_ticks_at_most_once_a_session() -> None:

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -81,3 +82,12 @@ def test_utc_now_is_aware_utc() -> None:
 def test_an_enormous_duration_is_out_of_range() -> None:
     with pytest.raises(ValueError, match="out of range"):
         parse_duration("99999999999d")
+
+
+def test_a_zone_at_offset_zero_only_in_winter_is_not_utc() -> None:
+    london = ZoneInfo("Europe/London")
+    for month in (1, 7):
+        with pytest.raises(ValueError, match="UTC"):
+            require_utc(datetime(2026, month, 1, tzinfo=london))
+    assert require_utc(datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC")))
+    assert require_utc(datetime(2026, 1, 1, tzinfo=timezone(timedelta(0))))

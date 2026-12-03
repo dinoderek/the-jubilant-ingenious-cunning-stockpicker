@@ -18,6 +18,11 @@ def test_known_calendars_include_the_nyse() -> None:
     assert "XNYS" in calendar_names()
 
 
+def test_bounds_the_library_cannot_hold_are_a_value_error() -> None:
+    with pytest.raises(ValueError, match="cannot cover"):
+        TradingCalendar("XNYS", end=utc(2300, 1, 1))
+
+
 def test_an_unknown_calendar_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown exchange calendar"):
         TradingCalendar("NOPE")

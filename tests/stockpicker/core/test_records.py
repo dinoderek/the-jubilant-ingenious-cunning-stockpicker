@@ -45,6 +45,16 @@ def test_appending_after_a_torn_last_line_is_refused(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == '{"n":1}\n{"n":'
 
 
+def test_a_torn_csv_is_refused_for_reading_and_appending(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    path.write_text("symbol,close\nAAPL,10\nMSFT,1", encoding="utf-8")
+    with pytest.raises(RecordError, match="incomplete; repair it before reading"):
+        list(read_csv(path))
+    with pytest.raises(RecordError, match="incomplete; repair it before appending"):
+        append_csv(path, ["symbol", "close"], {"symbol": "NVDA", "close": "3"})
+    assert path.read_text(encoding="utf-8") == "symbol,close\nAAPL,10\nMSFT,1"
+
+
 def test_appending_to_an_empty_file_is_fine(tmp_path: Path) -> None:
     path = tmp_path / "0.jsonl"
     path.write_bytes(b"")

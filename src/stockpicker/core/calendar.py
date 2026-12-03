@@ -54,7 +54,10 @@ class TradingCalendar:
         if end is not None:
             bounds["end"] = require_utc(end, "end").date().isoformat()
         self.name = name
-        self._calendar: ExchangeCalendar = xcals.get_calendar(name, **bounds)
+        try:
+            self._calendar: ExchangeCalendar = xcals.get_calendar(name, **bounds)
+        except ValueError as error:
+            raise ValueError(f"calendar {name!r} cannot cover {bounds}: {error}") from error
         self.covers_from: datetime = start if start is not None else self.first_open
         """Every session closing after this instant is known; earlier ones may not be."""
 

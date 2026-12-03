@@ -27,8 +27,13 @@ def utc_now() -> datetime:
 
 
 def require_utc(instant: datetime, what: str = "timestamp") -> datetime:
-    """Returns the instant if it is timezone-aware UTC; raises ValueError otherwise."""
-    if instant.tzinfo is None or instant.utcoffset() != timedelta(0):
+    """Returns the instant if it is timezone-aware UTC; raises ValueError otherwise.
+
+    A zone that is only at offset zero for part of the year, such as Europe/London,
+    is not UTC and is refused all year.
+    """
+    zone = instant.tzinfo
+    if zone is None or instant.utcoffset() != timedelta(0) or zone.tzname(instant) != "UTC":
         raise ValueError(f"{what} must be a timezone-aware UTC datetime, got {instant!r}")
     return instant
 

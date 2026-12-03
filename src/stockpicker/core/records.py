@@ -76,6 +76,8 @@ def append_csv(path: Path, columns: Sequence[str], row: Mapping[str, str]) -> No
     if set(row) != set(columns):
         raise ValueError(f"row keys {sorted(row)} do not match columns {sorted(columns)}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if _torn(path):
+        raise RecordError(f"{path}: the last line is incomplete; repair it before appending")
     fresh = not path.exists() or path.stat().st_size == 0
     if not fresh and _header(path) != list(columns):
         raise RecordError(f"{path}: header does not match the columns {list(columns)}")
@@ -89,7 +91,13 @@ def append_csv(path: Path, columns: Sequence[str], row: Mapping[str, str]) -> No
 
 
 def read_csv(path: Path) -> Iterator[dict[str, str]]:
-    """Yields each CSV row as a dict keyed by its header; a ragged row raises RecordError."""
+    """Yields each CSV row as a dict keyed by its header.
+
+    A ragged row, or a last line with no newline (a torn write, whose values may be cut
+    short), raises RecordError.
+    """
+    if _torn(path):
+        raise RecordError(f"{path}: the last line is incomplete; repair it before reading")
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         for row in reader:

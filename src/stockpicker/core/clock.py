@@ -46,8 +46,8 @@ class IntervalCadence:
     every: timedelta
 
     def __post_init__(self) -> None:
-        if self.every <= timedelta(0):
-            raise ValueError("every must be positive")
+        if not timedelta(0) < self.every < timedelta(days=1):
+            raise ValueError("every must be positive and under one day")
 
     def instants(self, session: Session) -> Iterator[datetime]:
         """The session's tick instants."""
