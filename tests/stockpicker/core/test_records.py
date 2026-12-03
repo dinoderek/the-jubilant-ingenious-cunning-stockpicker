@@ -6,6 +6,7 @@ import pytest
 from stockpicker.core.records import (
     RecordError,
     append_csv,
+    append_csv_rows,
     append_jsonl,
     encode_json,
     read_csv,
@@ -153,3 +154,23 @@ def test_non_finite_json_constants_are_rejected_on_read(tmp_path: Path, constant
     path.write_text(f'{{"x":1}}\n{{"x":{constant}}}\n', encoding="utf-8")
     with pytest.raises(RecordError, match=rf"0\.jsonl:2: {constant} is not valid JSON"):
         list(read_jsonl(path))
+
+
+def test_csv_rows_append_in_one_write_with_one_header(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    append_csv_rows(path, ["a", "b"], [{"a": "1", "b": "2"}, {"b": "4", "a": "3"}])
+    append_csv_rows(path, ["a", "b"], [{"a": "5", "b": "6"}])
+    assert path.read_text(encoding="utf-8") == "a,b\n1,2\n3,4\n5,6\n"
+
+
+def test_no_csv_rows_write_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "x" / "0.csv"
+    append_csv_rows(path, ["a"], [])
+    assert not path.exists()
+
+
+def test_csv_rows_are_all_checked_before_any_is_written(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    with pytest.raises(ValueError, match="do not match columns"):
+        append_csv_rows(path, ["a"], [{"a": "1"}, {"b": "2"}])
+    assert not path.exists()

@@ -2,19 +2,21 @@
 
 The files are the source of truth, so the index is disposable: `rebuild_index`
 reads every partition file in a fixed order and writes a fresh database, so
-rebuilding twice gives the same rows. Two tables:
+rebuilding twice gives the same rows. One table holds every record:
 
     records(kind, partition, line, body)   primary key (kind, partition, line)
-    sources(kind, partition, size)         primary key (kind, partition)
 
 `body` is the record as canonical JSON (a CSV row becomes an object keyed by its
-header); `line` is its 1-based position among the file's records. `sources`
-holds each file's size in bytes when it was read: the files are append-only, so
-`index_is_current` compares those sizes with the files to tell whether the index
-still matches them. Every writer should keep the index current with
-`index_record` after each append: an append it misses makes the next reader
-rebuild the whole index. Later layers add their own tables,
-derived from `records`, to the same database.
+header). Later layers build their own tables from it: per connection, or kept in
+the index file and rebuilt when a rebuild has dropped them. Either way a rebuild
+never leaves them stale.
+
+    sources(kind, partition, size)         primary key (kind, partition)
+
+records each file's size as read. Files only grow, so `current_index` can tell a
+stale index from the file sizes alone and rebuild it. A writer that adds each
+record it appends with `index_record` keeps the index current, so the next
+reader need not rebuild it.
 """
 
 from __future__ import annotations
@@ -30,25 +32,21 @@ from typing import Any
 from stockpicker.core.datadir import KINDS, PARTITION_DIGITS, DataDir
 from stockpicker.core.records import RecordError, encode_json, read_csv, read_jsonl
 
-_SCHEMA = (
-    """
+_SCHEMA = """
 CREATE TABLE records (
     kind TEXT NOT NULL,
     partition INTEGER NOT NULL,
     line INTEGER NOT NULL,
     body TEXT NOT NULL,
     PRIMARY KEY (kind, partition, line)
-) WITHOUT ROWID
-""",
-    """
+) WITHOUT ROWID;
 CREATE TABLE sources (
     kind TEXT NOT NULL,
     partition INTEGER NOT NULL,
     size INTEGER NOT NULL,
     PRIMARY KEY (kind, partition)
-) WITHOUT ROWID
-""",
-)
+) WITHOUT ROWID;
+"""
 _PARTITION_FILE = re.compile(rf"(\d{{{PARTITION_DIGITS}}})\.(jsonl|csv)")
 
 
@@ -56,8 +54,7 @@ def rebuild_index(data: DataDir) -> Path:
     """Replaces `index.sqlite` with one built from the partition files; returns its path.
 
     The new index is built in a uniquely named scratch file and moved into place, so a
-    failed or concurrent rebuild never leaves a partial index. Each file's size is taken
-    before it is read: a record appended meanwhile makes the index look stale, never current.
+    failed or concurrent rebuild never leaves a partial index.
     """
     data.root.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(prefix=".index-", suffix=".sqlite", dir=data.root)
@@ -65,18 +62,10 @@ def rebuild_index(data: DataDir) -> Path:
     scratch = Path(name)
     connection = sqlite3.connect(scratch)
     try:
-        for statement in _SCHEMA:
-            connection.execute(statement)
-        for kind, partition, path in _all_files(data):
-            size = path.stat().st_size
-            connection.execute("INSERT INTO sources VALUES (?, ?, ?)", (kind, partition, size))
-            connection.executemany(
-                "INSERT INTO records VALUES (?, ?, ?, ?)",
-                (
-                    (kind, partition, line, encode_json(record))
-                    for line, record in enumerate(_read(path, KINDS[kind]), start=1)
-                ),
-            )
+        connection.executescript(_SCHEMA)
+        sources: list[tuple[str, int, int]] = []
+        connection.executemany("INSERT INTO records VALUES (?, ?, ?, ?)", _rows(data, sources))
+        connection.executemany("INSERT INTO sources VALUES (?, ?, ?)", sources)
         connection.commit()
     except BaseException:
         connection.close()
@@ -87,18 +76,11 @@ def rebuild_index(data: DataDir) -> Path:
     return data.index_path
 
 
-def index_is_current(connection: sqlite3.Connection, data: DataDir) -> bool:
-    """True if the index on `connection` was built from the files as they are now.
-
-    An index with no `sources` table, from before it existed, or a file that is not an
-    SQLite database at all, is not current.
-    """
-    try:
-        recorded = connection.execute("SELECT kind, partition, size FROM sources").fetchall()
-    except sqlite3.DatabaseError:
-        return False
-    actual = {(kind, partition): path.stat().st_size for kind, partition, path in _all_files(data)}
-    return {(kind, partition): size for kind, partition, size in recorded} == actual
+def current_index(data: DataDir) -> Path:
+    """The index, rebuilt first if it is missing or any partition file changed size."""
+    if not _is_current(data):
+        rebuild_index(data)
+    return data.index_path
 
 
 def index_record(
@@ -130,10 +112,38 @@ def index_record(
     return line
 
 
-def _all_files(data: DataDir) -> Iterator[tuple[str, int, Path]]:
+def _is_current(data: DataDir) -> bool:
+    if not data.index_path.is_file():
+        return False
+    connection = sqlite3.connect(f"{data.index_path.absolute().as_uri()}?mode=ro", uri=True)
+    try:
+        indexed = set(connection.execute("SELECT kind, partition, size FROM sources"))
+    except sqlite3.DatabaseError:
+        return False
+    finally:
+        connection.close()
+    return indexed == set(_sizes(data))
+
+
+def _sizes(data: DataDir) -> Iterator[tuple[str, int, int]]:
     for kind in KINDS:
         for partition, path in _partition_files(data.root / kind, KINDS[kind]):
-            yield kind, partition, path
+            yield kind, partition, path.stat().st_size
+
+
+def _rows(
+    data: DataDir, sources: list[tuple[str, int, int]]
+) -> Iterator[tuple[str, int, int, str]]:
+    """Every record; appends each file's size, taken before it is read, to `sources`.
+
+    A file that grows while it is read is recorded at its smaller size, so the next
+    `current_index` sees the growth and rebuilds.
+    """
+    for kind in KINDS:
+        for partition, path in _partition_files(data.root / kind, KINDS[kind]):
+            sources.append((kind, partition, path.stat().st_size))
+            for line, record in enumerate(_read(path, KINDS[kind]), start=1):
+                yield kind, partition, line, encode_json(record)
 
 
 def _partition_files(directory: Path, suffix: str) -> list[tuple[int, Path]]:

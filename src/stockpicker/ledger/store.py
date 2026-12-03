@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import index_is_current, index_record, rebuild_index
+from stockpicker.core.index import current_index, index_record, rebuild_index
 from stockpicker.core.records import append_jsonl, encode_json
 from stockpicker.core.timeutil import format_instant, require_utc
 from stockpicker.ledger.events import FILL, RUN, Event, LedgerError, check_payload, read_money
@@ -152,13 +152,7 @@ class Ledger:
     def _index(self) -> Iterator[sqlite3.Connection]:
         """A connection to an index that matches the files, holding the ledger lock."""
         with _locked(self._data.root):
-            path = self._data.index_path
-            connection = _connect(path) if path.exists() else None
-            if connection is None or not index_is_current(connection, self._data):
-                if connection is not None:
-                    connection.close()
-                rebuild_index(self._data)
-                connection = _connect(path)
+            connection = _connect(current_index(self._data))
             try:
                 _ensure_table(connection)
                 yield connection

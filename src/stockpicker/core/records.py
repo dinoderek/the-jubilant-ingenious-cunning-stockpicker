@@ -78,21 +78,31 @@ def append_csv(path: Path, columns: Sequence[str], row: Mapping[str, str]) -> No
 
     An existing file's header must equal `columns`, and the row must have exactly those keys.
     """
+    append_csv_rows(path, columns, [row])
+
+
+def append_csv_rows(path: Path, columns: Sequence[str], rows: Sequence[Mapping[str, str]]) -> None:
+    """Appends rows in one write, as `append_csv` does each; no rows writes nothing."""
     if len(set(columns)) != len(columns):
         raise ValueError(f"columns must be distinct, got {list(columns)}")
-    if set(row) != set(columns):
-        raise ValueError(f"row keys {sorted(row)} do not match columns {sorted(columns)}")
+    for row in rows:
+        if set(row) != set(columns):
+            raise ValueError(f"row keys {sorted(row)} do not match columns {sorted(columns)}")
+    if not rows:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     if _torn(path):
         raise RecordError(f"{path}: the last line is incomplete; repair it before appending")
     fresh = not path.exists() or path.stat().st_size == 0
     if not fresh and _header(path) != list(columns):
         raise RecordError(f"{path}: header does not match the columns {list(columns)}")
-    with path.open("a", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(columns), lineterminator="\n")
-        if fresh:
-            writer.writeheader()
-        writer.writerow(row)
+    text = io.StringIO(newline="")
+    writer = csv.DictWriter(text, fieldnames=list(columns), lineterminator="\n")
+    if fresh:
+        writer.writeheader()
+    writer.writerows(rows)
+    with path.open("ab") as handle:
+        handle.write(text.getvalue().encode("utf-8"))
         handle.flush()
         os.fsync(handle.fileno())
 

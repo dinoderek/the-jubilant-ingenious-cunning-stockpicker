@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import index_is_current, index_record, rebuild_index
+from stockpicker.core.index import current_index, index_record, rebuild_index
 from stockpicker.core.records import RecordError, append_csv, append_jsonl
 
 EARLY = datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
@@ -139,50 +139,71 @@ def test_a_failed_rebuild_keeps_the_previous_index(tmp_path: Path) -> None:
     assert sorted(p.name for p in data.root.iterdir() if p.is_file()) == ["index.sqlite"]
 
 
-def test_a_fresh_index_is_current_until_a_file_changes(tmp_path: Path) -> None:
+def test_the_current_index_is_built_when_missing(tmp_path: Path) -> None:
+    data = DataDir(tmp_path).ensure()
+    populate(data)
+    assert len(dump(current_index(data))) == 7
+
+
+def test_the_current_index_is_reused_while_no_file_changes(tmp_path: Path) -> None:
+    data = DataDir(tmp_path).ensure()
+    populate(data)
+    rebuild_index(data)
+    connection = sqlite3.connect(data.index_path)
+    connection.execute("INSERT INTO records VALUES ('events', 0, 1, 'marker')")
+    connection.commit()
+    connection.close()
+    assert len(dump(current_index(data))) == 8  # not rebuilt: the marker is still there
+
+
+@pytest.mark.parametrize("change", ["grow", "add", "remove"])
+def test_the_current_index_is_rebuilt_when_a_file_changes(tmp_path: Path, change: str) -> None:
+    data = DataDir(tmp_path).ensure()
+    populate(data)
+    rebuild_index(data)
+    if change == "grow":
+        append_jsonl(data.partition_path("events", LATE), {"n": 3})
+    elif change == "add":
+        append_jsonl(data.partition_path("captures", LATE), {"n": 3})
+    else:
+        data.partition_path("sessions", EARLY).unlink()
+    expected = {"grow": 8, "add": 8, "remove": 6}[change]
+    assert len(dump(current_index(data))) == expected
+
+
+def test_an_index_without_a_sources_table_is_rebuilt(tmp_path: Path) -> None:
+    data = DataDir(tmp_path).ensure()
+    populate(data)
+    connection = sqlite3.connect(data.index_path)
+    connection.execute("CREATE TABLE records (kind, partition, line, body)")
+    connection.close()
+    assert len(dump(current_index(data))) == 7
+
+
+def test_the_index_records_each_file_size(tmp_path: Path) -> None:
     data = DataDir(tmp_path).ensure()
     populate(data)
     connection = sqlite3.connect(rebuild_index(data))
     try:
-        assert index_is_current(connection, data)
-        append_jsonl(data.partition_path("sessions", LATE), {"tokens": 1})  # a new file
-        assert not index_is_current(connection, data)
+        sizes = {
+            (kind, partition): size
+            for kind, partition, size in connection.execute("SELECT * FROM sources")
+        }
     finally:
         connection.close()
-    connection = sqlite3.connect(rebuild_index(data))
-    try:
-        assert index_is_current(connection, data)
-        append_jsonl(data.partition_path("events", EARLY), {"n": 9})  # a longer file
-        assert not index_is_current(connection, data)
-    finally:
-        connection.close()
+    path = data.partition_path("bars", EARLY)
+    assert sizes[("bars", partition_index(EARLY))] == path.stat().st_size
+    assert len(sizes) == 5
 
 
-def test_a_deleted_file_makes_the_index_stale(tmp_path: Path) -> None:
-    data = DataDir(tmp_path).ensure()
+def test_the_current_index_works_for_a_relative_data_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = DataDir(Path("relative")).ensure()
     populate(data)
-    connection = sqlite3.connect(rebuild_index(data))
-    try:
-        data.partition_path("dossiers", LATE).unlink()
-        assert not index_is_current(connection, data)
-    finally:
-        connection.close()
-
-
-def test_an_index_without_sources_or_not_sqlite_is_not_current(tmp_path: Path) -> None:
-    data = DataDir(tmp_path).ensure()
-    old = sqlite3.connect(tmp_path / "old.sqlite")
-    try:
-        old.execute("CREATE TABLE records (kind TEXT)")
-        assert not index_is_current(old, data)
-    finally:
-        old.close()
-    (tmp_path / "junk.sqlite").write_text("not a database at all, " * 100)
-    junk = sqlite3.connect(tmp_path / "junk.sqlite")
-    try:
-        assert not index_is_current(junk, data)
-    finally:
-        junk.close()
+    rebuild_index(data)
+    assert len(dump(current_index(data))) == 7
 
 
 def test_indexing_an_appended_record_matches_a_rebuild(tmp_path: Path) -> None:
@@ -196,11 +217,13 @@ def test_indexing_an_appended_record_matches_a_rebuild(tmp_path: Path) -> None:
             line = index_record(connection, data, "events", partition_index(instant), record)
             assert line == (2 if instant == LATE else 1)
         connection.commit()
-        assert index_is_current(connection, data)
         incremental = connection.execute("SELECT * FROM records ORDER BY 1, 2, 3").fetchall()
         sources = connection.execute("SELECT * FROM sources ORDER BY 1, 2").fetchall()
     finally:
         connection.close()
+    before = data.index_path.stat().st_ino
+    assert current_index(data) == data.index_path
+    assert data.index_path.stat().st_ino == before  # still current: not rebuilt
     rebuilt = sqlite3.connect(rebuild_index(data))
     try:
         assert rebuilt.execute("SELECT * FROM records ORDER BY 1, 2, 3").fetchall() == incremental

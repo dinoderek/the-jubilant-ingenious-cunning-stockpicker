@@ -40,3 +40,10 @@ effort = "medium"
 timeout = "15m"
 retries = 1
 concurrency = 4
+
+# Market data: a batch missing symbols is retried after 30s, then 60s; a symbol
+# with no stored bars is first fetched from 30 days back.
+[capture]
+retries = 2
+backoff = "30s"
+lookback = "30d"
