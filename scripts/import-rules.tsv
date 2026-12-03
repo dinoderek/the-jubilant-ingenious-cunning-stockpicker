@@ -1,0 +1,23 @@
+# Import rules, enforced by the `imports` lane on every import in the packages
+# its lane command names (tests are not checked). Why the layers are what they
+# are: docs/architecture.md.
+#
+# Rows (tab-separated):
+#   layer   <name>      <members>   members are comma-separated packages; a
+#                                   module belongs to its longest matching
+#                                   member. Rows run from the lowest layer up:
+#                                   a module may import its own layer and the
+#                                   layers above it in this file, never below.
+#   forbid  <importer>  <targets>   the importer, and modules inside it, never
+#                                   import the targets or modules inside them.
+# Every module of a layered top-level package needs a layer; the top-level
+# package module itself imports nothing first-party. Within a layer, packages
+# may import each other, but neither modules nor layer members form a cycle.
+# A name that matches no module fails the lane.
+layer	core	stockpicker.core
+layer	domain	stockpicker.data,stockpicker.ledger,stockpicker.broker
+layer	agents	stockpicker.pickers,stockpicker.research
+layer	runner	stockpicker.runner
+layer	cli	stockpicker.cli,stockpicker.__main__
+forbid	stockpicker	devtools
+forbid	devtools	stockpicker

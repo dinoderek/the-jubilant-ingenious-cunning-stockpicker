@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The baseline lanes compare with the merge base on the default branch.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # uv picks the Python that pyproject.toml pins and syncs uv.lock.
+      - run: ./dev test
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-ai-results
+          path: .test-ai-results/
+          include-hidden-files: true

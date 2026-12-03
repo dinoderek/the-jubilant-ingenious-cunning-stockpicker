@@ -1,0 +1,27 @@
+# Docs registry: the single source for doc word budgets and for which Markdown
+# the doc rules cover. Read by the docs-check lane (devtools/checks/docs.py).
+# The rules: docs/quality-gates.md. Words are whitespace-separated tokens.
+# Raising a budget, or adding or widening an exempt, ephemeral or set row,
+# loosens a gate: it is a hard stop. AGENTS.md and README.md are the
+# entrypoints and need no index row.
+#
+# Rows (tab-separated):
+#   budget     <doc|*>  <words>             a doc's limit; `*` is the default
+#   set        <name>   <words>  <members>  combined limit of docs loaded together;
+#                                           members are comma-separated docs or `dir/` prefixes
+#   exempt     <prefix>                     Markdown there is not a doc (no budget, header or
+#                                           index row); tracker references are still banned
+#   ephemeral  <prefix>                     exempt from every rule, and nothing outside it
+#                                           cites a file in it
+budget	*	1200
+budget	AGENTS.md	1000
+budget	README.md	300
+budget	docs/project-brief.md	320
+budget	docs/architecture.md	400
+budget	docs/project-structure.md	340
+budget	docs/testing-strategy.md	350
+budget	docs/quality-gates.md	850
+# Read at the start of every session: AGENTS.md plus its "Always load" list.
+set	always-load	3200	AGENTS.md,docs/project-brief.md,docs/architecture.md,docs/project-structure.md,docs/testing-strategy.md,docs/quality-gates.md
+ephemeral	design/
+exempt	.github/
