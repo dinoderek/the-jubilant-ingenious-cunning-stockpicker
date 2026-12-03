@@ -118,11 +118,9 @@ def test_a_researcher_session_writes_a_dossier_from_the_web() -> None:
     assert sorted(started["tools"]) == sorted(TOOLS)
     assert started["mcp_servers"] == []
     assert MODEL in started["model"]
-    usage = next(e for e in result.events if e.get("type") == "result")["usage"]
-    web = usage["server_tool_use"]
     calls = tool_calls(result.events)
-    fetched = sum(name == "WebFetch" for name, _ in calls.values())
-    assert web["web_search_requests"] + web["web_fetch_requests"] + fetched > 0, calls
+    web = [name for name, failed in calls.values() if name in TOOLS[:2] and not failed]
+    assert web, calls
     assert result.tokens.output > 0
 
 
