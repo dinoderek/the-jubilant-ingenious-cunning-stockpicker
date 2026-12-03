@@ -6,12 +6,16 @@ import os
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from tests.stockpicker.pickers.fake_claude import install
+
 REPO = Path(__file__).resolve().parent.parent
 CONFIG = REPO / "pyproject.toml"
+LIVE = REPO / "tests" / "live"
 
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Test",
@@ -70,8 +74,30 @@ def scratch_project(root: Path, dependencies: str = "") -> Path:
 
 
 @pytest.fixture(autouse=True)
-def data_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Points `$STOCKPICKER_DATA` at a temporary directory, so no test touches the default."""
+def fake_claude_cli(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
+    """Puts the fake `claude` first on `PATH` in every test but the live ones, so none
+    reaches the real CLI: picker sessions play `ok`, researcher sessions `dossier`.
+
+    It patches on its own, so a test's `monkeypatch.undo()` keeps it in place."""
+    if LIVE in request.path.parents:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        install(tmp_path_factory.mktemp("fake-claude"), patch, "ok")
+        yield
+
+
+@pytest.fixture(autouse=True)
+def data_dir(
+    fake_claude_cli: None,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """Points `$STOCKPICKER_DATA` at a temporary directory, so no test touches the default.
+
+    It is set up after `fake_claude_cli`, so a test's own patches undo to the fake."""
     path = tmp_path_factory.mktemp("stockpicker-data")
     monkeypatch.setenv("STOCKPICKER_DATA", str(path))
     return path

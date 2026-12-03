@@ -18,7 +18,7 @@ from decimal import Decimal
 
 from stockpicker.core.types import PriceSnapshot, Symbol
 from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, PickerSetup
+from stockpicker.pickers.interface import Decision, PickerSetup, Research
 from stockpicker.pickers.registry import register
 from stockpicker.pickers.weights import capped_weights, target_orders
 
@@ -36,7 +36,9 @@ class BuyAndHoldIndex:
     def __init__(self, setup: PickerSetup):
         setup.spec.table().done()
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         """Price weights if the run has never traded; otherwise no orders."""
         if briefing.positions or briefing.last_fills is not None:
             return Decision((), notes)
@@ -53,7 +55,9 @@ class EqualWeight:
     def __init__(self, setup: PickerSetup):
         setup.spec.table().done()
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         """An equal weight for every priced universe symbol."""
         priced = _priced(briefing, prices)
         weights = capped_weights(
@@ -72,7 +76,9 @@ class RandomWeights:
         self.seed = table.integer("seed", 0)
         table.done()
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         """Weights in proportion to draws seeded by the seed and the tick."""
         draws = random.Random(f"{self.seed}/{briefing.tick}")
         scores = {s: Decimal(draws.randrange(1, _DRAWS)) for s in _priced(briefing, prices)}

@@ -4,7 +4,7 @@
     briefing.json   the briefing (`stockpicker.pickers.briefing`)
     notes.md        the notes the run left at its last decision
     prices/         the tick's prices (`stockpicker.pickers.pricefiles`)
-    research/       the research served this tick; empty until research is pushed
+    research/       the research served this tick: `index.md` and the dossiers
     orders.json     the output, which the harness reads back with `notes.md`
 
 Everything is written fresh, never linked, so nothing the agent writes reaches
@@ -22,6 +22,7 @@ from pathlib import Path
 from stockpicker.core.types import PriceSnapshot
 from stockpicker.data.store import MarketStore
 from stockpicker.pickers.briefing import Briefing
+from stockpicker.pickers.interface import Research
 from stockpicker.pickers.pricefiles import write_prices
 
 INSTRUCTIONS = "CLAUDE.md"
@@ -52,7 +53,9 @@ then stop. Nothing else you write is read.
   mean close of the last n bars, `high_60` and `low_60` the range of the last
   60 bars. A blank means too few bars.
 - `prices/<SYMBOL>.csv`: each bar up to now, oldest first, split-adjusted.
-- `research/`: the research prepared for this tick, if any.
+- `research/index.md`: the research fixed for this tick: a market overview
+  and a dossier per symbol, each with when it was written and its age. The
+  files it names are beside it.
 
 ## What to write
 
@@ -115,6 +118,7 @@ class WorkspaceInputs:
     prices: PriceSnapshot
     notes: str
     store: MarketStore
+    research: Research
     repair: Repair | None = None
 
 
@@ -127,7 +131,7 @@ def build_workspace(directory: Path, inputs: WorkspaceInputs) -> None:
     _write(directory / BRIEFING, json.dumps(briefing.to_data(), indent=2) + "\n")
     _write(directory / NOTES, inputs.notes)
     write_prices(directory / PRICES, inputs.store, briefing.constraints.universe, inputs.prices)
-    (directory / RESEARCH).mkdir()
+    _write_research(directory / RESEARCH, inputs.research)
     if inputs.repair is not None and inputs.repair.orders is not None:
         _write(directory / ORDERS, inputs.repair.orders)
 
@@ -144,6 +148,14 @@ def read_output(directory: Path) -> tuple[str | None, str]:
     """`orders.json`'s text (None if it is missing or not UTF-8) and `notes.md`'s
     (empty if missing)."""
     return _read(directory / ORDERS), _read(directory / NOTES) or ""
+
+
+def _write_research(directory: Path, research: Research) -> None:
+    directory.mkdir()
+    for name, text in sorted(research.files.items()):
+        if Path(name).name != name or name.startswith("."):
+            raise ValueError(f"not a research file name: {name!r}")
+        _write(directory / name, text)
 
 
 def _bullets(lines: Sequence[str]) -> str:

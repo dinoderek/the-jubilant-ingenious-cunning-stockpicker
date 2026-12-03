@@ -13,9 +13,24 @@ next behaviour of its plan, and the last one again once the plan runs out:
     usage-limit  reports the usage limit as the CLI does, and exits 1
 
 Each call appends to `calls.jsonl` in its state directory what it saw: its
-argv, its working directory's files, `notes.md` and `CLAUDE.md`. Every
-behaviour first emits the CLI's `system` init event, listing the tools named by
-`--tools`. A new behaviour is a function in `BEHAVIOURS`.
+argv, its working directory's files, `notes.md`, `CLAUDE.md` and the files of
+`research/`. Every behaviour first emits the CLI's `system` init event, listing
+the tools named by `--tools`. A new behaviour is a function in `BEHAVIOURS`.
+
+A call whose tools include `WebSearch` is a researcher session instead. It
+plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
+subject read from the template's title, `market` for the overview), and
+`dossier` for a subject with none, then appends to `research.jsonl`:
+
+    dossier      writes dossier.md filling the prompt's template
+    bad          writes a dossier.md missing the template's headings
+    binary       writes a dossier.md that is not UTF-8
+    linked       writes a good dossier, but dossier.md is a symlink to it
+    crash, hang, usage-limit   as above
+
+With `gather` set, each researcher first waits, up to `GATHER_WAIT` seconds,
+until that many researchers have started, and records the most it saw
+running at once.
 """
 
 from __future__ import annotations
@@ -42,8 +57,14 @@ USAGE = {
     "cache_creation_input_tokens": 400,
     "cache_read_input_tokens": 900,
 }
+RESEARCH = "FAKE_CLAUDE_RESEARCH"
+GATHER = "FAKE_CLAUDE_GATHER"
+GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
 CALLS = "calls.jsonl"
+RESEARCH_CALLS = "research.jsonl"
+RUNNING = "running"
+STARTED = "started"
 
 
 def emit(event: dict[str, Any]) -> None:
@@ -117,6 +138,54 @@ def usage_limit() -> int:
     return 1
 
 
+def template(argv: list[str]) -> list[str]:
+    """The researcher prompt's template lines: from its title to the end."""
+    lines = argv[argv.index("--print") + 1].splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("# "))
+    return lines[start:]
+
+
+def subject(argv: list[str]) -> str:
+    title = template(argv)[0].removeprefix("# ")
+    return "market" if title == "Market overview" else title
+
+
+def dossier(argv: list[str]) -> int:
+    filled = [
+        line + ("\n\n- fake: a fact" if line.startswith("## ") else "") for line in template(argv)
+    ]
+    Path("dossier.md").write_text("\n".join(filled) + "\n", encoding="utf-8")
+    return finish("wrote the dossier")
+
+
+def bad(argv: list[str]) -> int:
+    Path("dossier.md").write_text(template(argv)[0] + "\n\nNo sections.\n", encoding="utf-8")
+    return finish("wrote a bad dossier")
+
+
+def binary(_: list[str]) -> int:
+    Path("dossier.md").write_bytes(b"\xff\xfe")
+    return finish("wrote a dossier that is not UTF-8")
+
+
+def linked(argv: list[str]) -> int:
+    dossier(argv)
+    Path("dossier.md").rename("elsewhere.md")
+    Path("dossier.md").symlink_to(Path("elsewhere.md").resolve())
+    return 0
+
+
+RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
+    "dossier": dossier,
+    "bad": bad,
+    "binary": binary,
+    "linked": linked,
+    "crash": lambda _: crash(),
+    "hang": lambda _: hang(),
+    "usage-limit": lambda _: usage_limit(),
+}
+
+
 BEHAVIOURS: dict[str, Callable[[], int]] = {
     "ok": ok,
     "invalid": invalid,
@@ -136,16 +205,58 @@ def _seen(argv: list[str]) -> dict[str, Any]:
     here = Path.cwd()
     files = sorted(str(p.relative_to(here)) + ("/" if p.is_dir() else "") for p in here.rglob("*"))
     texts = {name: (here / name).read_text(encoding="utf-8") for name in ("notes.md", "CLAUDE.md")}
-    return {"argv": argv, "cwd": str(here), "files": files, **texts}
+    research = {p.name: p.read_text(encoding="utf-8") for p in (here / "research").glob("*")}
+    return {"argv": argv, "cwd": str(here), "files": files, "research": research, **texts}
+
+
+def _next(counter: Path, plan: list[str]) -> str:
+    """The plan's next behaviour, counted in `counter`; the last once it runs out."""
+    count = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
+    counter.write_text(str(count + 1), encoding="utf-8")
+    return plan[min(count, len(plan) - 1)]
+
+
+def research_plan(text: str, name: str) -> list[str]:
+    plans = dict(entry.split("=", 1) for entry in text.split(";") if entry)
+    return plans.get(name, "dossier").split(",")
+
+
+def _gather(state: Path, wanted: int) -> int:
+    """Waits until `wanted` researchers have started, or `GATHER_WAIT` passes; the most
+    seen running at once meanwhile."""
+    started, running = state / STARTED, state / RUNNING
+    most = len(list(running.iterdir()))
+    deadline = time.monotonic() + GATHER_WAIT
+    while len(list(started.iterdir())) < wanted and time.monotonic() < deadline:
+        time.sleep(0.01)
+        most = max(most, len(list(running.iterdir())))
+    return max(most, len(list(running.iterdir())))
+
+
+def research(state: Path, argv: list[str]) -> int:
+    name = subject(argv)
+    behaviour = _next(state / f"research-{name}.count", research_plan(os.environ[RESEARCH], name))
+    marker = state / RUNNING / str(os.getpid())
+    for directory in (state / RUNNING, state / STARTED):
+        directory.mkdir(exist_ok=True)
+        (directory / marker.name).touch()
+    try:
+        wanted = int(os.environ[GATHER])
+        most = _gather(state, wanted) if wanted else 0
+        call = {"subject": name, "behaviour": behaviour, "running": most, "argv": argv}
+        with (state / RESEARCH_CALLS).open("a", encoding="utf-8") as calls:
+            calls.write(json.dumps(call) + "\n")
+        emit({"type": "system", "subtype": "init", "tools": _tools(argv), "mcp_servers": []})
+        return RESEARCH_BEHAVIOURS[behaviour](argv)
+    finally:
+        marker.unlink()
 
 
 def main(argv: list[str]) -> int:
     state = Path(os.environ[STATE])
-    counter = state / "count"
-    count = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
-    counter.write_text(str(count + 1), encoding="utf-8")
-    plan = os.environ[PLAN].split(",")
-    behaviour = plan[min(count, len(plan) - 1)]
+    if "WebSearch" in _tools(argv):
+        return research(state, argv)
+    behaviour = _next(state / "count", os.environ[PLAN].split(","))
     with (state / CALLS).open("a", encoding="utf-8") as calls:
         calls.write(json.dumps({"behaviour": behaviour, **_seen(argv)}) + "\n")
     emit({"type": "system", "subtype": "init", "tools": _tools(argv), "mcp_servers": []})
@@ -167,14 +278,30 @@ class FakeClaude:
     def behaviours(self) -> list[str]:
         return [call["behaviour"] for call in self.calls()]
 
+    def research_calls(self) -> list[dict[str, Any]]:
+        path = self.state / RESEARCH_CALLS
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def researched(self) -> list[tuple[str, str]]:
+        """Each researcher call's subject and behaviour, sorted (they run in parallel)."""
+        return sorted((call["subject"], call["behaviour"]) for call in self.research_calls())
+
     def grandchild(self) -> int:
         return int((self.state / GRANDCHILD).read_text(encoding="utf-8"))
 
 
-def install(root: Path, monkeypatch: pytest.MonkeyPatch, plan: str) -> FakeClaude:
-    """Puts a fake `claude` first on `PATH`, playing `plan` (comma-separated behaviours)."""
+def install(
+    root: Path, monkeypatch: pytest.MonkeyPatch, plan: str, research: str = "", gather: int = 0
+) -> FakeClaude:
+    """Puts a fake `claude` first on `PATH`, playing `plan` (comma-separated behaviours)
+    for picker sessions and `research` for researcher sessions."""
     for behaviour in plan.split(","):
         assert behaviour in BEHAVIOURS, behaviour
+    for entry in filter(None, research.split(";")):
+        for behaviour in entry.split("=", 1)[1].split(","):
+            assert behaviour in RESEARCH_BEHAVIOURS, behaviour
     bin_dir, state = root / "fake-bin", root / "fake-state"
     bin_dir.mkdir()
     state.mkdir()
@@ -183,6 +310,8 @@ def install(root: Path, monkeypatch: pytest.MonkeyPatch, plan: str) -> FakeClaud
     script.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(PLAN, plan)
+    monkeypatch.setenv(RESEARCH, research)
+    monkeypatch.setenv(GATHER, str(gather))
     monkeypatch.setenv(STATE, str(state))
     return FakeClaude(state)
 

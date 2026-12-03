@@ -118,6 +118,11 @@ def test_the_session_runs_in_a_fresh_workspace_outside_the_repo_and_data(
         "prices/MSFT.csv",
         "prices/summary.csv",
         "research/",
+        "research/AAPL.md",
+        "research/KO.md",
+        "research/MSFT.md",
+        "research/index.md",
+        "research/market.md",
     ]
     assert first["CLAUDE.md"].endswith("Pick well.\n")
     assert first["cwd"] != second["cwd"]

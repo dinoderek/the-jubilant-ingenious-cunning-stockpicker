@@ -11,7 +11,7 @@ from stockpicker.core.tomltable import ConfigError
 from stockpicker.core.types import PriceSnapshot, TargetWeightOrder
 from stockpicker.ledger.replay import state_at
 from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, PickerSetup
+from stockpicker.pickers.interface import Decision, PickerSetup, Research
 from stockpicker.pickers.registry import build_picker, picker_kinds, register
 from tests.stockpicker.runner.simulated import KO, NO_BASELINES, Simulation, write_experiment
 
@@ -25,7 +25,9 @@ class AllInKo:
         self.weight = table.number("weight")
         table.done()
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         return Decision((TargetWeightOrder(KO, self.weight, "a test"),), "all in")
 
 

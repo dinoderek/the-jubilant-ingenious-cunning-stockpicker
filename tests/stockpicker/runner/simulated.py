@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.clock import Clock
@@ -119,6 +120,20 @@ lookback = "30d"
         encoding="utf-8",
     )
     return directory
+
+
+def _untimed(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: 0 if k == "duration_ms" else _untimed(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_untimed(item) for item in value]
+    return value
+
+
+def untimed(events: list[Event]) -> list[Event]:
+    """The events with every session's `duration_ms` zeroed: the one value two
+    simulations' fake sessions never share."""
+    return [replace(e, data=_untimed(dict(e.data))) for e in events]
 
 
 class Simulation:

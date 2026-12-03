@@ -48,5 +48,5 @@ def test_a_pointer_to_nothing_is_an_error(tmp_path: Path, pointer: str) -> None:
     data = DataDir(tmp_path)
     record_transcript(data, AT, {"session": 1})
     assert partition_index(AT) == 2969
-    with pytest.raises(TranscriptError, match="no transcript at"):
+    with pytest.raises(TranscriptError, match="no sessions record at"):
         read_transcript(data, pointer)

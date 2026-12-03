@@ -20,7 +20,7 @@ from stockpicker.pickers.briefing import (
     Performance,
     Position,
 )
-from stockpicker.pickers.interface import Picker, PickerSetup
+from stockpicker.pickers.interface import Picker, PickerSetup, Research
 from stockpicker.pickers.registry import build_picker
 
 REPO = Path(__file__).resolve().parents[3]
@@ -56,7 +56,7 @@ def picker(kind: str, tmp_path: Path, **settings: Any) -> Picker:
 
 
 def weights(picked: Picker, given: Briefing, prices: PriceSnapshot = PRICES) -> dict[str, str]:
-    decision = picked.decide(given, prices, "")
+    decision = picked.decide(given, prices, "", Research())
     return {o.symbol: str(o.weight) for o in decision.orders}
 
 
@@ -68,7 +68,7 @@ def test_equal_weight_rebalances_the_priced_universe_every_tick(tmp_path: Path) 
     assert weights(equal, briefing(), unpriced_ko) == dict.fromkeys(
         ("AAPL", "GS", "MSFT"), "0.333333"
     )
-    decision = equal.decide(briefing(), PRICES, "old notes")
+    decision = equal.decide(briefing(), PRICES, "old notes", Research())
     assert decision.notes == "Equal weights across 4 symbols."
     assert {o.reason for o in decision.orders} == {"equal weight"}
 
@@ -97,7 +97,9 @@ def test_buy_and_hold_index_trades_only_at_its_first_tick(tmp_path: Path) -> Non
     assert weights(index, briefing(1))
     held = Position(AAPL, Decimal(1), Decimal(200), Decimal(200), Decimal("0.01"))
     filled = LastFills(1, (PastFill(AAPL, Decimal(1), Decimal(200), Decimal("0.1")),))
-    later = index.decide(briefing(2, positions=(held,), last_fills=filled), PRICES, "kept")
+    later = index.decide(
+        briefing(2, positions=(held,), last_fills=filled), PRICES, "kept", Research()
+    )
     assert later.orders == ()
     assert later.notes == "kept"
     # Even after selling out by some other means, it does not buy again.
@@ -114,7 +116,7 @@ def test_the_random_picker_repeats_for_one_seed_and_differs_for_another(tmp_path
     total = sum(Decimal(w) for w in first.values())
     assert Decimal("0.99999") < total <= 1
     assert all(Decimal(w) <= Decimal("0.5") for w in first.values())
-    assert {o.reason for o in one.decide(briefing(), PRICES, "").orders} == {
+    assert {o.reason for o in one.decide(briefing(), PRICES, "", Research()).orders} == {
         "random weight, seed 7"
     }
 

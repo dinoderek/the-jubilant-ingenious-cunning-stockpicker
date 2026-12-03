@@ -23,8 +23,8 @@ Put a claim in the cheapest layer that can prove it.
   makes the check fail, and a clean one passes.
 - **Fakes.** Fixture bars and the fake source are in
   `tests/stockpicker/data/fakes.py`; a simulated experiment on a fake clock in
-  `tests/stockpicker/runner/simulated.py`; the fake `claude`, which
-  `install` puts on `PATH`, in `tests/stockpicker/pickers/fake_claude.py`.
+  `tests/stockpicker/runner/simulated.py`; the fake `claude` in
+  `tests/stockpicker/pickers/fake_claude.py`, on `PATH` in every non-live test.
 - **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
   `$STOCKPICKER_DATA` at a temporary directory; never build a data directory
   anywhere else.

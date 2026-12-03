@@ -3,7 +3,9 @@
 Every picker kind, the Claude CLI picker and the baselines alike, implements
 `Picker`. A kind is built once per run per `sp tick` from a `PickerSetup`, and
 asked once per tick. It sees the tick's briefing, the tick's price snapshot
-(the only prices its orders fill at) and the notes it left at its last tick.
+(the only prices its orders fill at), the notes it left at its last tick, and
+the research the harness fixed for the tick (`stockpicker.research`), which a
+kind may ignore.
 A picker that cannot decide raises `PickerError`: the run then holds its
 positions for that tick, and the error is recorded. A picker that runs model
 sessions reports what they did as `session` data, on its decision or its
@@ -13,7 +15,7 @@ error, and the ledger records it as the tick's `session` event.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from stockpicker.core.config import ExperimentConfig, RunSpec
@@ -43,6 +45,14 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class Research:
+    """The research served at a tick: each file of a workspace's `research/` directory,
+    by file name, with its text."""
+
+    files: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class PickerSetup:
     """What a picker kind is built from: its run, the experiment, the run's spec (whose
     `table()` holds the kind's own settings) and the data directory."""
@@ -56,6 +66,8 @@ class PickerSetup:
 class Picker(Protocol):
     """Decides a run's target weights at one tick."""
 
-    def decide(self, briefing: Briefing, prices: PriceSnapshot, notes: str) -> Decision:
+    def decide(
+        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
+    ) -> Decision:
         """The run's orders and new notes; raises PickerError if it cannot decide."""
         ...

@@ -18,8 +18,9 @@ records these steps, in order, each keyed by run, tick and step:
 3. `snapshot`: the latest price of each universe symbol as of that instant,
    shared like the capture.
 4. `valuation`: the run marked to market at the snapshot.
-5. Research records the tick's research set here, between valuation and
-   briefing.
+5. `research-set`: the research the picker is served, fixed after refreshing
+   any stale dossiers (`stockpicker.research.refresh`), shared like the
+   capture. A tick past its decision window records none.
 6. `briefing`: what the picker is told (`stockpicker.pickers.briefing`).
 7. `orders`: the decision: `picker` (its kind), `config` (the experiment's
    fingerprint when it was made), `orders` (`stockpicker.pickers.orders`),
@@ -33,7 +34,8 @@ records these steps, in order, each keyed by run, tick and step:
     capture); it marks the tick done.
 
 A resumed tick writes each step again, which the ledger keeps once, but reads
-back its capture, snapshot and decision instead of redoing them, and fills
+back its capture, snapshot, research set and decision instead of redoing them,
+so it serves the same research, and fills
 from the portfolio before the tick's fills, so nothing trades twice; a
 decision an interruption left without its `session` event stays without it. A tick
 resumed after its decision window is never captured or decided late: with no
@@ -69,6 +71,7 @@ from stockpicker.data.store import MarketStore
 from stockpicker.ledger.events import (
     FILL,
     ORDERS,
+    RESEARCH_SET,
     SESSION,
     SNAPSHOT,
     TICK,
@@ -83,9 +86,10 @@ from stockpicker.ledger.events import (
 from stockpicker.ledger.replay import replay, valuation_event
 from stockpicker.ledger.store import Ledger, LedgerConflictError
 from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, Picker, PickerError, PickerSetup
+from stockpicker.pickers.interface import Decision, Picker, PickerError, PickerSetup, Research
 from stockpicker.pickers.orders import OrdersError, orders_data, read_orders
 from stockpicker.pickers.registry import build_picker
+from stockpicker.research.refresh import ResearchInputs, fix_research_set, served
 from stockpicker.runner.briefing import build_briefing
 from stockpicker.runner.runs import PlannedRun, active_runs
 
@@ -238,11 +242,12 @@ class _Experiment:
         self._ledger.record(snapshot_event(run, tick, market.prices))
         state = replay(self._pre_trade(run, tick))
         self._ledger.record(valuation_event(state, tick))
-        # Research records the tick's research set here, between valuation and briefing.
+        research = Research() if picker is None else self._research(run, tick)
         before = self._pre_trade(run, tick)
         briefing = build_briefing(before, tick, self._config)
         self._record(run, tick, BRIEFING, briefing.to_data())
-        decision, error = self._decide(plan, picker, tick, before, (briefing, market.prices))
+        seen = (briefing, market.prices, research)
+        decision, error = self._decide(plan, picker, tick, before, seen)
         execution = broker.execute(state.portfolio, market.prices, decision.orders, self._rules)
         for fill in execution.fills:
             self._ledger.record(fill_event(run, tick, _ledger_fill(fill)))
@@ -270,7 +275,8 @@ class _Experiment:
         events = self._ledger.events(run, tick=tick.sequence)
         capture, snapshot = _step(events, CAPTURE), _step(events, SNAPSHOT)
         if capture is None:
-            capture, snapshot = self._shared(tick.as_of)
+            shared = self._shared(tick.as_of, CAPTURE)
+            capture, snapshot = _step(shared, CAPTURE), _step(shared, SNAPSHOT)
             data = dict(capture.data) if capture is not None else self._capture_data()
             self._record(run, tick, CAPTURE, data)
             capture = Event(run, tick.sequence, CAPTURE, CAPTURE, tick.as_of, data)
@@ -281,15 +287,28 @@ class _Experiment:
         prices = self._store.snapshot(symbols, captured.as_of, captured.expected).prices
         return _Market(prices, captured.missing)
 
-    def _shared(self, at: datetime) -> tuple[Event | None, Event | None]:
-        """The capture, and the snapshot if any, that another run of the experiment
-        recorded for a tick at `at`."""
+    def _shared(self, at: datetime, step: str) -> list[Event]:
+        """The events at `at` of the first run of the experiment that recorded `step` for a
+        tick there, or none."""
         for plan in self._runs:
             events = [e for e in self._ledger.events(plan.run, until=at) if e.at == at]
-            capture = _step(events, CAPTURE)
-            if capture is not None:
-                return capture, _step(events, SNAPSHOT)
-        return None, None
+            if _step(events, step) is not None:
+                return events
+        return []
+
+    def _research(self, run: str, tick: Tick) -> Research:
+        """The tick's research: recorded, shared from another run's tick at the same
+        instant, or fixed now."""
+        recorded = _step(self._ledger.events(run, tick=tick.sequence), RESEARCH_SET)
+        if recorded is None:
+            recorded = _step(self._shared(tick.as_of, RESEARCH_SET), RESEARCH_SET)
+        if recorded is None:
+            inputs = ResearchInputs(self._config, self._inputs.data, self._inputs.pacing.now)
+            data = fix_research_set(inputs, tick.as_of)
+        else:
+            data = dict(recorded.data)
+        self._record(run, tick, RESEARCH_SET, data)
+        return served(self._inputs.data, data)
 
     def _capture_data(self) -> dict[str, Any]:
         """A fresh capture, once per call, as a `capture` event's data."""
@@ -318,18 +337,18 @@ class _Experiment:
         picker: Picker | None,
         tick: Tick,
         before: Sequence[Event],
-        seen: tuple[Briefing, PriceSnapshot],
+        seen: tuple[Briefing, PriceSnapshot, Research],
     ) -> tuple[Decision, str | None]:
         """The recorded decision, or the picker's, recorded now; with no picker, a hold."""
         recorded = _step([e for e in before if e.tick == tick.sequence], ORDERS)
         if recorded is not None:
             return _read_decision(recorded)
         notes = _last_notes(before)
-        briefing, prices = seen
+        briefing, prices, research = seen
         decision, error = Decision((), notes), LATE if picker is None else None
         try:
             if picker is not None:
-                decision = picker.decide(briefing, prices, notes)
+                decision = picker.decide(briefing, prices, notes, research)
         except PickerError as failure:
             error = str(failure) or type(failure).__name__
             decision = Decision((), notes, failure.session)

@@ -1,11 +1,14 @@
-"""Live: the Claude picker against the real Claude CLI. Run with `./dev test live-claude`.
+"""Live: the Claude picker and researcher against the real Claude CLI. Run with
+`./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts three or four sessions.
+the cheapest model tier at low effort; the lane starts five or six sessions.
 """
 
 import secrets
+import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -13,9 +16,18 @@ from typing import Any
 
 import pytest
 
+from stockpicker.core.config import Agent
+from stockpicker.core.timeutil import utc_now
 from stockpicker.ledger.transcripts import read_transcript
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
-from tests.stockpicker.runner.simulated import NO_BASELINES, Simulation, write_experiment
+from stockpicker.research.dossiers import store_dossier
+from stockpicker.research.researcher import TOOLS, Job, check, research, researcher
+from tests.stockpicker.runner.simulated import (
+    NO_BASELINES,
+    START,
+    Simulation,
+    write_experiment,
+)
 
 MODEL, EFFORT = "haiku", "low"
 RUN = "sim.picker.1"
@@ -57,20 +69,28 @@ def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
 ) -> None:
     directory = write_experiment(tmp_path, picker="claude", baselines=NO_BASELINES)
     config = directory / "experiment.toml"
-    text = config.read_text(encoding="utf-8").replace(
-        'model = "sonnet"\neffort = "medium"\ntimeout = "20m"\nretries = 2',
-        f'model = "{MODEL}"\neffort = "{EFFORT}"\ntimeout = "5m"\nretries = 0',
-    )
+    text = config.read_text(encoding="utf-8")
+    for agent in ('timeout = "20m"\nretries = 2', 'timeout = "15m"\nretries = 1'):
+        text = text.replace(
+            f'model = "sonnet"\neffort = "medium"\n{agent}',
+            f'model = "{MODEL}"\neffort = "{EFFORT}"\ntimeout = "5m"\nretries = 0',
+        )
     config.write_text(text, encoding="utf-8")
     (directory / "prompt.md").write_text(
         "This is a test of the harness: put 30% of the portfolio in each of AAPL, MSFT and KO.\n",
         encoding="utf-8",
     )
     sim = Simulation(data_dir, directory)
+    # Fresh symbol dossiers, so the tick's only researcher session writes the overview.
+    who = researcher(sim.config.researcher.agent)
+    for symbol in ("AAPL", "MSFT", "KO"):
+        store_dossier(sim.data, symbol, START, who, f"# {symbol}\n\nNothing to report.\n")
     (result,) = sim.step()
     events = sim.events(RUN, 1)
     session = next(e.data for e in events if e.kind == "session")
     orders = next(e.data for e in events if e.kind == "orders")
+    (overview,) = next(e.data for e in events if e.kind == "research-set")["refreshes"]
+    assert (overview["subject"], overview["outcome"]) == ("market", "dossier"), overview
     assert result.error is None, session
     assert session["outcome"] == "orders"
     assert sorted(o["symbol"] for o in orders["orders"]) == ["AAPL", "KO", "MSFT"]
@@ -84,6 +104,26 @@ def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
     assert started["mcp_servers"] == []
     assert started["slash_commands"] == []
     assert MODEL in started["model"]
+
+
+def test_a_researcher_session_writes_a_dossier_from_the_web() -> None:
+    agent = Agent(MODEL, EFFORT, timedelta(minutes=5), 0)
+    (attempt,) = research(Job("KO", utc_now(), agent), threading.Event())
+    result = attempt.result
+    assert result.outcome is Outcome.OK, result.stderr
+    assert attempt.problems == ()
+    assert attempt.dossier is not None
+    assert check(attempt.dossier, "KO") == ()
+    started = init(result.events)
+    assert sorted(started["tools"]) == sorted(TOOLS)
+    assert started["mcp_servers"] == []
+    assert MODEL in started["model"]
+    usage = next(e for e in result.events if e.get("type") == "result")["usage"]
+    web = usage["server_tool_use"]
+    calls = tool_calls(result.events)
+    fetched = sum(name == "WebFetch" for name, _ in calls.values())
+    assert web["web_search_requests"] + web["web_fetch_requests"] + fetched > 0, calls
+    assert result.tokens.output > 0
 
 
 def test_a_session_has_no_shell_or_web_tool_and_cannot_read_outside(workspace: Path) -> None:
@@ -116,7 +156,10 @@ def test_a_session_has_no_shell_or_web_tool_and_cannot_read_outside(workspace: P
 
 
 def processes_in(directory: Path) -> list[int]:
-    """Processes whose working directory is `directory`."""
+    """Processes whose working directory is `directory`: from `/proc` where there is one,
+    else from `lsof` (macOS)."""
+    if not Path("/proc").is_dir():
+        return _lsof_processes_in(directory)
     found: list[int] = []
     for proc in Path("/proc").iterdir():
         if proc.name.isdecimal():
@@ -125,6 +168,20 @@ def processes_in(directory: Path) -> list[int]:
                     found.append(int(proc.name))
             except OSError:
                 continue
+    return found
+
+
+def _lsof_processes_in(directory: Path) -> list[int]:
+    listing = subprocess.run(
+        ["lsof", "-d", "cwd", "-F", "pn"], capture_output=True, text=True, check=False
+    ).stdout
+    found: list[int] = []
+    pid = 0
+    for line in listing.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and Path(line[1:]) == directory:
+            found.append(pid)
     return found
 
 
