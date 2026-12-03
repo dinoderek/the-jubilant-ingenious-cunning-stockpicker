@@ -49,6 +49,7 @@ def test_the_launch_has_file_tools_only_and_the_designed_flags() -> None:
     for switch in (
         "--verbose",
         "--restricted",
+        "--safe-mode",
         "--strict-mcp-config",
         "--disable-slash-commands",
         "--no-session-persistence",

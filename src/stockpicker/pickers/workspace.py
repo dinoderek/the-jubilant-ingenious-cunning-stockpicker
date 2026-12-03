@@ -72,8 +72,10 @@ then stop. Nothing else you write is read.
   Trades cost `trade_cost_bps` basis points, so leave room for costs.
 - `reason` is a short, non-empty reason for that symbol.
 
-Orders fill at once, at the `price` in `prices/summary.csv`. An invalid
-file gets one chance to be fixed; after that the run holds this tick.
+Orders fill at once, at the `price` in `prices/summary.csv`. A file of the
+wrong shape, or an order that breaks these rules, gets one chance to be
+fixed. After that, a file of the wrong shape holds the run this tick, and an
+order that breaks a rule is refused while the rest fill.
 
 `notes.md`: your notes for your next tick, replacing these. Keep what you
 need to remember; you will see nothing else from this tick.

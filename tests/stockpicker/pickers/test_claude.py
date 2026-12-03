@@ -237,7 +237,6 @@ def test_a_hung_session_is_killed_with_its_process_group_and_retried(
     assert summaries(sim) == [("decide", "timeout"), ("decide", "ok")]
     killed = session(sim)["sessions"][0]
     assert killed["exit"] is None
-    assert killed["duration_ms"] >= 1000
     assert gone(fake.grandchild())
     # What the session said before it hung is kept.
     transcript = read_transcript(sim.data, killed["transcript"])

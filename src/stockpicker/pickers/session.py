@@ -5,8 +5,10 @@ JSON events, and only the file tools (`FILE_TOOLS`), pre-approved so nothing
 prompts. There is no shell and no web tool, so the session cannot reach the
 network: the tool list enforces it, not the prompt. `--restricted` confines
 the file tools to the working directory, the workspace, and ignores user,
-project and local settings; there are no MCP servers, no slash commands or
-skills, and no saved session.
+project and local settings. `--safe-mode` loads no `CLAUDE.md` memory (the
+user's, or any above the workspace; the kickoff has the agent read the
+workspace's own), plugins, hooks or custom agents. There are no MCP servers,
+no slash commands or skills, and no saved session.
 
 `run_session` starts the command in the workspace, in a process group of its
 own, with stdin closed and the parent's `CLAUDE*` variables removed but for
@@ -129,6 +131,7 @@ def command(model: str, effort: str, binary: str = BINARY) -> list[str]:
         *("--model", model, "--effort", effort),
         *("--tools", tools, "--allowedTools", tools, "--permission-prompts", "none"),
         "--restricted",
+        "--safe-mode",
         *("--strict-mcp-config", "--mcp-config", NO_MCP_SERVERS),
         *("--setting-sources", ""),
         "--disable-slash-commands",
