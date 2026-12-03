@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TextIO
 
-from stockpicker.core.datadir import DataDir, resolve_data_dir
+from stockpicker.core.datadir import ENV_VAR, DataDir, resolve_data_dir
 from stockpicker.core.records import RecordError
 from stockpicker.core.timeutil import parse_instant
 from stockpicker.ledger.events import LedgerError
@@ -45,9 +45,16 @@ def instant(text: str) -> datetime:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def data_dir() -> DataDir:
-    """The data directory `$STOCKPICKER_DATA` names; a bad value is a CommandError."""
+def data_dir(*, existing: bool = False) -> DataDir:
+    """The data directory `$STOCKPICKER_DATA` names; a bad value is a CommandError.
+
+    With `existing`, a directory that is not there is a CommandError too, so a command
+    that only reads never creates one at a mistyped path.
+    """
     try:
-        return DataDir(resolve_data_dir())
+        data = DataDir(resolve_data_dir())
     except ValueError as error:
         raise CommandError(str(error)) from error
+    if existing and not data.root.is_dir():
+        raise CommandError(f"no data directory at {data.root}; set ${ENV_VAR}")
+    return data

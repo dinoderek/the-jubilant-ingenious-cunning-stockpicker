@@ -4,15 +4,17 @@ The state at T is what the run's events with `at` at or before T add up to, so
 between ticks it is the state after the last tick at or before T. Cash starts
 at the `run` event's starting cash; each fill moves its quantity into the
 position and its price times quantity, plus its cost, out of cash. Each
-symbol is marked at its price in the latest snapshot that held it.
+symbol is marked at its price in the latest snapshot that held it. Sums are
+exact to 60 digits, as the broker's are; more is a LedgerError.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Context, Decimal, Inexact, localcontext
 
 from stockpicker.core.types import Money, PortfolioState, Symbol, Tick
 from stockpicker.ledger.events import (
@@ -28,6 +30,9 @@ from stockpicker.ledger.events import (
     read_prices,
 )
 from stockpicker.ledger.store import Ledger
+
+# The broker fills exactly at this precision; replay adds its fills up the same way.
+_EXACT = Context(prec=60, traps=[Inexact])
 
 
 @dataclass(frozen=True)
@@ -53,10 +58,11 @@ class RunState:
         """Cash plus every position at its mark; None while a held symbol is unpriced."""
         if self.unpriced:
             return None
-        total = self.portfolio.cash
-        for symbol, quantity in self.portfolio.positions.items():
-            total = total + Money(quantity * self.marks[symbol], total.currency)
-        return total
+        with _exact():
+            total = self.portfolio.cash
+            for symbol, quantity in self.portfolio.positions.items():
+                total = total + Money(quantity * self.marks[symbol], total.currency)
+            return total
 
 
 def replay(events: Sequence[Event]) -> RunState:
@@ -67,15 +73,16 @@ def replay(events: Sequence[Event]) -> RunState:
     cash = read_money(start.data, "starting_cash")
     positions: dict[Symbol, Decimal] = {}
     marks: dict[Symbol, Decimal] = {}
-    for event in events[1:]:
-        if event.run != start.run:
-            raise LedgerError(f"cannot replay run {event.run} into run {start.run}")
-        if event.kind == RUN:
-            raise LedgerError(f"run {start.run} has a second run event")
-        if event.kind == FILL:
-            cash = _fill(event, cash, positions)
-        elif event.kind == SNAPSHOT:
-            marks.update(_prices(event))
+    with _exact():
+        for event in events[1:]:
+            if event.run != start.run:
+                raise LedgerError(f"cannot replay run {event.run} into run {start.run}")
+            if event.kind == RUN:
+                raise LedgerError(f"run {start.run} has a second run event")
+            if event.kind == FILL:
+                cash = _fill(event, cash, positions)
+            elif event.kind == SNAPSHOT:
+                marks.update(_prices(event))
     last = events[-1]
     held = {symbol: quantity for symbol, quantity in positions.items() if quantity != 0}
     return RunState(start.run, last.tick, last.at, PortfolioState(cash, held), marks)
@@ -91,6 +98,16 @@ def state_at(ledger: Ledger, run: str, at: datetime | None = None) -> RunState:
     return replay(events)
 
 
+@contextmanager
+def _exact() -> Iterator[None]:
+    """Decimal arithmetic that is exact, as the broker's fills are, or a LedgerError."""
+    try:
+        with localcontext(_EXACT):
+            yield
+    except Inexact as error:
+        raise LedgerError(f"more than {_EXACT.prec} digits to add up exactly") from error
+
+
 def valuation_event(state: RunState, tick: Tick) -> Event:
     """The run marked to market at a tick, from its replayed state, which holds the marks.
 
@@ -100,9 +117,11 @@ def valuation_event(state: RunState, tick: Tick) -> Event:
     if state.tick != tick.sequence or state.tick_at != tick.as_of:
         raise LedgerError(f"run {state.run}'s state is at tick {state.tick}, not {tick.sequence}")
     value = state.value
+    with _exact():
+        positions = None if value is None else value - state.portfolio.cash
     data = {
         "cash": money_data(state.portfolio.cash),
-        "positions": None if value is None else money_data(value - state.portfolio.cash),
+        "positions": None if positions is None else money_data(positions),
         "total": None if value is None else money_data(value),
         "unpriced": list(state.unpriced),
     }

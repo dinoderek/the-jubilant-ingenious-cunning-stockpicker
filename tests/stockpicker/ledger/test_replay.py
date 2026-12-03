@@ -1,5 +1,5 @@
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Context, Decimal, Inexact, localcontext
 from pathlib import Path
 
 import pytest
@@ -220,3 +220,31 @@ def test_a_valuation_needs_the_state_at_its_tick() -> None:
     state = replay([run_event("r1", START, usd("100"))])
     with pytest.raises(LedgerError, match="state is at tick 0, not 1"):
         valuation_event(state, tick(1))
+
+
+def test_replay_adds_up_long_fills_exactly() -> None:
+    quantity, price = Decimal("40500.00001234567890123"), Decimal("123.45678912")
+    cost = Decimal("1.66666123456789")
+    events = [
+        run_event("r1", START, usd("10000000")),
+        fill_event("r1", tick(1), Fill(AAPL, quantity, price, usd(str(cost)))),
+        snapshot_event("r1", tick(1), snapshot(1, AAPL="130.00000001")),
+    ]
+    state = replay(events)
+    with localcontext(Context(prec=60, traps=[Inexact])):
+        cash = Decimal(10000000) - quantity * price - cost
+        expected = cash + quantity * Decimal("130.00000001")
+    assert len(cash.as_tuple().digits) > 28  # beyond Python's default precision
+    assert state.portfolio.cash.amount == cash
+    assert state.value == usd(str(expected))
+    assert valuation_event(state, tick(1)).data["total"]["amount"] == str(expected)
+
+
+def test_replay_refuses_sums_it_cannot_make_exact() -> None:
+    long = Decimal("1." + "1" * 40)
+    events = [
+        run_event("r1", START, usd("1")),
+        fill_event("r1", tick(1), Fill(AAPL, long, long, usd("0"))),
+    ]
+    with pytest.raises(LedgerError, match="more than 60 digits"):
+        replay(events)

@@ -37,7 +37,7 @@ def _sequence(text: str) -> int:
 
 
 def _run(args: argparse.Namespace, out: TextIO) -> int:
-    ledger = Ledger(data_dir())
+    ledger = Ledger(data_dir(existing=True))
     events = ledger.events(args.run, tick=args.tick)
     if not events:
         if not ledger.events(args.run, tick=0):

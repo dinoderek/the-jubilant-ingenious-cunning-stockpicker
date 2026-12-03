@@ -60,3 +60,18 @@ def test_a_relative_data_dir_is_a_command_error(
         common.data_dir()
     assert main(["state", "r1"], out=io.StringIO()) == 1
     assert "sp state: $STOCKPICKER_DATA must be an absolute path" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["state", "r1"], ["tick", "show", "r1", "1"]])
+def test_reading_commands_refuse_a_missing_data_dir(
+    argv: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing = tmp_path / "typo"
+    monkeypatch.setenv("STOCKPICKER_DATA", str(missing))
+    assert main(argv, out=io.StringIO()) == 1
+    assert f"no data directory at {missing}" in capsys.readouterr().err
+    assert not missing.exists()
+    assert common.data_dir().root == missing  # creating is the caller's business

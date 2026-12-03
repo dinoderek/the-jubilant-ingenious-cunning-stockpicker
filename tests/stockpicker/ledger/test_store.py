@@ -1,4 +1,5 @@
 import fcntl
+import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -8,7 +9,7 @@ from typing import TextIO
 import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import rebuild_index
+from stockpicker.core.index import current_index, rebuild_index
 from stockpicker.core.records import append_jsonl
 from stockpicker.core.types import Money
 from stockpicker.ledger import store
@@ -313,3 +314,49 @@ def test_good_payloads_are_recorded(data: DataDir) -> None:
     data_eur = {**FILL_DATA, "cost": money_data(EUR)}
     assert ledger.record(Event("r1", 1, "fill/AAPL", "fill", AT[1], data_eur))
     assert ledger.record(Event("r1", 1, "snapshot", "snapshot", AT[1], {"prices": {"AAPL": "1"}}))
+
+
+def swap_in_stale_index(
+    data: DataDir, monkeypatch: pytest.MonkeyPatch, times: int
+) -> tuple[Ledger, Event]:
+    """Records a run start and event A, then makes the next `times` index lookups return a
+    copy of the index from before A, as an unlocked rebuild by another reader could."""
+    ledger = Ledger(data)
+    ledger.record(run_event("r1", START, usd("1000")))
+    stale = data.root / "stale.sqlite"
+    shutil.copy(data.index_path, stale)
+    first = Event("r1", 1, "orders", "orders", AT[1], {"n": 1})
+    ledger.record(first)
+    left = [times]
+
+    def swapped(target: DataDir) -> Path:
+        path = current_index(target)
+        if left[0] > 0:
+            left[0] -= 1
+            shutil.copy(stale, path)
+        return path
+
+    monkeypatch.setattr(store, "current_index", swapped)
+    return ledger, first
+
+
+def test_a_stale_index_swapped_in_by_another_reader_is_rebuilt(
+    data: DataDir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger, first = swap_in_stale_index(data, monkeypatch, times=1)
+    second = Event("r1", 1, "note", "note", AT[1], {"n": 2})
+    assert ledger.record(second)
+    assert ledger.record(first) is False  # still seen: not appended twice
+    assert ledger.events("r1", tick=1) == [first, second]
+    ledger.rebuild()
+    assert ledger.events("r1", tick=1) == [first, second]
+
+
+def test_an_index_that_keeps_going_stale_stops_the_write(
+    data: DataDir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger, _ = swap_in_stale_index(data, monkeypatch, times=1000)
+    before = files(data.root)
+    with pytest.raises(LedgerError, match="kept changing"):
+        ledger.record(Event("r1", 1, "note", "note", AT[1], {"n": 2}))
+    assert files(data.root) == before

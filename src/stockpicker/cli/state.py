@@ -27,7 +27,7 @@ def _arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(args: argparse.Namespace, out: TextIO) -> int:
-    ledger = Ledger(data_dir())
+    ledger = Ledger(data_dir(existing=True))
     state = state_at(ledger, args.run, args.at)
     asked = f" at {format_instant(args.at)}" if args.at else ""
     out.write(

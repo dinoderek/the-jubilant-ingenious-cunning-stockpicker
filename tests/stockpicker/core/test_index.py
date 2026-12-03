@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import current_index, index_record, rebuild_index
+from stockpicker.core.index import current_index, holds_current, index_record, rebuild_index
 from stockpicker.core.records import RecordError, append_csv, append_jsonl
 
 EARLY = datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
@@ -230,3 +230,25 @@ def test_indexing_an_appended_record_matches_a_rebuild(tmp_path: Path) -> None:
         assert rebuilt.execute("SELECT * FROM sources ORDER BY 1, 2").fetchall() == sources
     finally:
         rebuilt.close()
+
+
+def test_a_connection_holds_a_kind_current_while_its_files_are_unchanged(tmp_path: Path) -> None:
+    data = DataDir(tmp_path).ensure()
+    populate(data)
+    connection = sqlite3.connect(rebuild_index(data))
+    try:
+        assert holds_current(connection, data, "events")
+        append_csv(
+            data.partition_path("bars", LATE), ["symbol", "close"], {"symbol": "B", "close": "1"}
+        )
+        assert holds_current(connection, data, "events")  # another kind changed
+        assert not holds_current(connection, data, "bars")
+        append_jsonl(data.partition_path("events", EARLY), {"n": 9})
+        assert not holds_current(connection, data, "events")
+    finally:
+        connection.close()
+    junk = sqlite3.connect(tmp_path / "junk.sqlite")
+    try:
+        assert not holds_current(junk, data, "events")
+    finally:
+        junk.close()

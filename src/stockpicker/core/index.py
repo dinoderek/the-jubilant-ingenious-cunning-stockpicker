@@ -112,6 +112,22 @@ def index_record(
     return line
 
 
+def holds_current(connection: sqlite3.Connection, data: DataDir, kind: str) -> bool:
+    """True if the index on `connection` holds every file of `kind` at its present size.
+
+    `current_index` checks the file at a path, which a rebuild by another process can
+    replace before the caller connects. A writer that keeps its own kind's files still (by
+    a lock) calls this on its connection to be sure that what it reads is what it holds.
+    """
+    try:
+        indexed = set(
+            connection.execute("SELECT kind, partition, size FROM sources WHERE kind = ?", (kind,))
+        )
+    except sqlite3.DatabaseError:
+        return False
+    return indexed == {row for row in _sizes(data) if row[0] == kind}
+
+
 def _is_current(data: DataDir) -> bool:
     if not data.index_path.is_file():
         return False
