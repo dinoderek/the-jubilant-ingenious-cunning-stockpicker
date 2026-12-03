@@ -15,7 +15,7 @@
 # may import each other, but neither modules nor layer members form a cycle.
 # A name that matches no module fails the lane.
 layer	core	stockpicker.core
-layer	domain	stockpicker.data,stockpicker.ledger,stockpicker.broker
+layer	domain	stockpicker.data,stockpicker.ledger,stockpicker.broker,stockpicker.report
 layer	agents	stockpicker.pickers,stockpicker.research
 layer	runner	stockpicker.runner
 layer	cli	stockpicker.cli,stockpicker.__main__

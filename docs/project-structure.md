@@ -25,15 +25,14 @@
   `typings/`: `src/stockpicker/core/calendar.py` for `exchange_calendars`,
   `src/stockpicker/data/yahoo.py` for `yfinance`. A newly used call needs a stub line.
 - **An experiment** is a new directory under `experiments/`; no code changes.
-- **A picker kind** is a module in `src/stockpicker/pickers/` that registers
-  with `register` in `src/stockpicker/pickers/registry.py`.
+- **A picker kind** or **report metric** is a module in `src/stockpicker/pickers/`
+  or `src/stockpicker/report/` that registers with `register` in its package's `registry.py`.
 - **An `sp` command** is a module in `src/stockpicker/cli/` that builds a
   `Command` from `src/stockpicker/cli/command.py`; `src/stockpicker/cli/app.py`
   lists it in `COMMANDS`.
 - **A lane** is a row in `scripts/lanes.tsv`. A new check is a module in
   `devtools/checks/` registered in `CHECKS` in `devtools/checks/__init__.py`.
-- **A runtime dependency** is a hard stop; a dev tool goes in the `dev`
-  dependency group of `pyproject.toml`, pinned with `==`, then `uv lock`.
+- **A dev tool** goes in the `dev` dependency group of `pyproject.toml`, pinned with `==`, then `uv lock`.
 - **A doc** gets a budget row in `scripts/doc-budgets.tsv` if it needs more
   than the default, and a row in `AGENTS.md`.
 

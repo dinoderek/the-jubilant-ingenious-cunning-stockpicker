@@ -64,6 +64,7 @@ Read these at each session start:
 | If your task… | Load |
 | --- | --- |
 | changes the PR template or CI | `.github/pull_request_template.md`, `.github/workflows/ci.yml` |
+| changes or runs an `sp` command | `docs/runbook.md` |
 | decides something not yet settled | the drafts in the design directory; never cite them |
 
 ## Docs
