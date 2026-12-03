@@ -44,14 +44,11 @@ def default_start(
     store: MarketStore, symbols: Sequence[Symbol], now: datetime, lookback: timedelta
 ) -> datetime:
     """Where a capture with no start begins: the oldest of the symbols' newest stored
-    bars, so it fills any gap and refetches revised bars, but no earlier than `lookback`
-    before now. A symbol with no bars yet starts the capture at the lookback."""
-    floor = now - lookback
-    latest = list(store.latest_event_times(symbols).values())
-    known = [when for when in latest if when is not None]
-    if not known or len(known) < len(latest):
-        return floor
-    return max(floor, min(known))
+    bars, however old, so it fills every gap, with any split in it, and refetches
+    revised bars. A symbol with no bars yet counts as `lookback` before now."""
+    fresh = now - lookback
+    latest = store.latest_event_times(symbols).values()
+    return min((fresh if when is None else when for when in latest), default=fresh)
 
 
 @dataclass(frozen=True)

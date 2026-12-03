@@ -48,7 +48,8 @@ class Timing:
 @dataclass(frozen=True)
 class CaptureSettings:
     """Market-data capture: how often a batch with missing symbols is retried, the wait
-    before the first retry (doubling each time), and how far back a first capture reaches."""
+    before the first retry (doubling each time), and how far back a symbol's first
+    capture reaches."""
 
     retries: int
     backoff: timedelta

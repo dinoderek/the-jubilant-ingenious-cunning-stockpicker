@@ -20,8 +20,9 @@ Each is a package under `src/stockpicker/`.
 ## Layers
 
 Imports run one way, from the lowest layer up to the command line, by the
-layers in `scripts/import-rules.tsv` that the `imports` lane enforces. Nothing
-forms a cycle, and dev tooling and harness never import each other.
+layers in `scripts/import-rules.tsv` that the `imports` lane enforces. A lower
+layer never knows what drives it, nothing forms a cycle, and dev tooling and
+harness never import each other.
 
 ## Binding decisions
 
@@ -30,15 +31,15 @@ forms a cycle, and dev tooling and harness never import each other.
   decision window is skipped, never backfilled, keeping its sequence number.
 - **Point in time.** Every stored bar carries its event time and fetch time;
   a query as of T returns neither kind of time after T. Prices are stored raw,
-  with split and dividend records, and adjusted on read. A snapshot prices
-  each symbol at its latest bar as of T, flagging one older than the latest
-  session close as stale.
+  with split and dividend records, and adjusted on read.
 - **Deterministic fills.** Orders fill at the tick's one price snapshot, in
   the same tick; none is pending.
 - **The ledger is the record.** State at any tick is replayed from events.
-- **Research is pushed.** Pickers cannot request research.
+- **Research is pushed.** The harness fixes each tick's research set; a
+  picker cannot request research.
 - **Experiments are directories.** `experiments/<name>/` holds one TOML config
-  and its prompt; the config's fingerprint says which version a run used.
+  and its prompt; a new directory needs no code, and the config's fingerprint
+  says which version a run used.
 - **Data stays out of the repo.** It lives in `$STOCKPICKER_DATA` (default
   `~/stockpicker-data`) as append-only JSON Lines and CSV files, partitioned by
   fixed spans since the epoch, never by date; the SQLite index is rebuilt from

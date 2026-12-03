@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.records import read_csv
+from stockpicker.core.records import append_csv_rows, read_csv
+from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Bar
 from stockpicker.data.adjust import Adjustment
 from stockpicker.data.store import ACTION_COLUMNS, BAR_COLUMNS, MarketStore, Quote, Written
@@ -57,12 +58,32 @@ def test_bars_are_stored_raw_with_their_fetch_time(store: MarketStore) -> None:
     assert (only.event_time, only.fetch_time, only.close) == (CLOSE_30, fetched, Decimal("10.5"))
 
 
-def test_an_as_of_query_excludes_bars_whose_event_time_is_after_t(store: MarketStore) -> None:
-    store.write({AAPL: history(bar(CLOSE_30, "10"), bar(CLOSE_01, "11"))}, CLOSE_01 + HOUR, "f")
-    as_of = CLOSE_01 + 2 * HOUR
-    assert closes(store.bars(AAPL, as_of)) == [(CLOSE_30, 10), (CLOSE_01, 11)]
-    # Knowing the 1 December bar since an hour after its close does not leak it earlier.
-    assert closes(store.bars(AAPL, CLOSE_01 - HOUR)) == []
+def test_an_as_of_query_excludes_records_whose_event_time_is_after_t(store: MarketStore) -> None:
+    # Records fetched before T whose event time is after T, as a future-dated row from
+    # another writer would arrive: written straight to the partition files.
+    fetched = format_instant(CLOSE_30 + HOUR)
+    row = {"symbol": "AAPL", "fetch_time": fetched, "source": "f"}
+    prices = {"open": "11", "high": "11", "low": "11", "close": "11", "volume": "1"}
+    append_csv_rows(
+        store.data.partition_path("bars", CLOSE_30),
+        BAR_COLUMNS,
+        [
+            {**row, **prices, "event_time": format_instant(CLOSE_30), "close": "10", "low": "10"},
+            {**row, **prices, "event_time": format_instant(CLOSE_01)},
+        ],
+    )
+    append_csv_rows(
+        store.data.partition_path("actions", CLOSE_30),
+        ACTION_COLUMNS,
+        [{**row, "kind": "split", "event_time": format_instant(CLOSE_02), "value": "2"}],
+    )
+    as_of = CLOSE_01 - HOUR
+    assert closes(store.bars(AAPL, as_of)) == [(CLOSE_30, 10)]
+    assert store.actions(AAPL, as_of) == []
+    view = store.snapshot([AAPL], as_of, current=None)
+    assert view.prices.prices == {AAPL: Decimal(10)}  # neither the later bar nor the split
+    # A split announced ahead is known from its ex-time on.
+    assert store.actions(AAPL, CLOSE_02) == [split(CLOSE_02, "2")]
 
 
 def test_an_as_of_query_excludes_bars_whose_fetch_time_is_after_t(store: MarketStore) -> None:

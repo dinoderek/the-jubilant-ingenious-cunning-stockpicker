@@ -181,7 +181,7 @@ def test_the_default_start_resumes_from_the_oldest_latest_bar(store: MarketStore
     store.write({AAPL: history(bar(CLOSE_02, "1")), MSFT: history(bar(CLOSE_30, "1"))}, NOW, "f")
     assert default_start(store, [AAPL, MSFT], NOW, week) == CLOSE_30
     assert default_start(store, [AAPL], NOW, week) == CLOSE_02
-    # A symbol with no bars yet, or a gap longer than the lookback, starts at the lookback.
+    # A symbol with no bars yet counts as the lookback; a longer gap is filled whole.
     assert default_start(store, [AAPL, KO], NOW, week) == NOW - week
-    assert default_start(store, [MSFT], NOW, timedelta(days=1)) == NOW - timedelta(days=1)
+    assert default_start(store, [MSFT, KO], NOW, timedelta(days=1)) == CLOSE_30
     assert default_start(store, [], NOW, week) == NOW - week
