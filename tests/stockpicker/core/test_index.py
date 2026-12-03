@@ -1,11 +1,19 @@
+import fcntl
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import current_index, holds_current, index_record, rebuild_index
+from stockpicker.core.index import (
+    INDEX_LOCK,
+    current_index,
+    index_lock,
+    index_record,
+    rebuild_index,
+)
 from stockpicker.core.records import RecordError, append_csv, append_jsonl
 
 EARLY = datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
@@ -136,7 +144,8 @@ def test_a_failed_rebuild_keeps_the_previous_index(tmp_path: Path) -> None:
     with pytest.raises(RecordError, match="not valid JSON"):
         rebuild_index(data)
     assert dump(data.index_path) == good
-    assert sorted(p.name for p in data.root.iterdir() if p.is_file()) == ["index.sqlite"]
+    files = sorted(p.name for p in data.root.iterdir() if p.is_file())
+    assert files == [INDEX_LOCK, "index.sqlite"]  # no scratch file left behind
 
 
 def test_the_current_index_is_built_when_missing(tmp_path: Path) -> None:
@@ -232,23 +241,41 @@ def test_indexing_an_appended_record_matches_a_rebuild(tmp_path: Path) -> None:
         rebuilt.close()
 
 
-def test_a_connection_holds_a_kind_current_while_its_files_are_unchanged(tmp_path: Path) -> None:
+def lock_is_held(data: DataDir) -> bool:
+    """True if another open file cannot take the index lock now."""
+    with (data.root / INDEX_LOCK).open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return False
+
+
+@pytest.mark.parametrize("build", [rebuild_index, current_index])
+def test_the_index_is_replaced_only_under_the_index_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: Callable[[DataDir], Path]
+) -> None:
     data = DataDir(tmp_path).ensure()
     populate(data)
-    connection = sqlite3.connect(rebuild_index(data))
-    try:
-        assert holds_current(connection, data, "events")
-        append_csv(
-            data.partition_path("bars", LATE), ["symbol", "close"], {"symbol": "B", "close": "1"}
-        )
-        assert holds_current(connection, data, "events")  # another kind changed
-        assert not holds_current(connection, data, "bars")
-        append_jsonl(data.partition_path("events", EARLY), {"n": 9})
-        assert not holds_current(connection, data, "events")
-    finally:
-        connection.close()
-    junk = sqlite3.connect(tmp_path / "junk.sqlite")
-    try:
-        assert not holds_current(junk, data, "events")
-    finally:
-        junk.close()
+    replaced: list[bool] = []
+    real_replace = Path.replace
+
+    def replace(self: Path, target: Path) -> Path:
+        replaced.append(lock_is_held(data))
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    build(data)
+    assert replaced == [True]
+    assert not lock_is_held(data)
+
+
+def test_a_caller_holding_the_lock_rebuilds_without_taking_it_again(tmp_path: Path) -> None:
+    data = DataDir(tmp_path).ensure()
+    populate(data)
+    with index_lock(data):
+        assert lock_is_held(data)
+        assert current_index(data, held=True) == data.index_path  # would block if re-locked
+        rebuild_index(data, held=True)
+    assert not lock_is_held(data)

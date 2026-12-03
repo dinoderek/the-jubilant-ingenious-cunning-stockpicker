@@ -24,15 +24,13 @@ Rules every write and rebuild enforces:
 A write also refuses a run, snapshot or fill payload that replay could not add
 up (`check_payload`); a rebuild checks only the rules above.
 
-Every call holds an exclusive lock on `.ledger.lock` in the data directory, so
-concurrent processes write one at a time. Readers of other kinds may rebuild the
-index without that lock, so each call also checks, on its own connection, that
-the index holds the events files as they are, and rebuilds it if not.
+Every call holds the data directory's index lock (`stockpicker.core.index.index_lock`)
+throughout, so concurrent processes write one at a time, and no rebuild replaces the
+index while the ledger reads or writes it.
 """
 
 from __future__ import annotations
 
-import fcntl
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -42,13 +40,11 @@ from pathlib import Path
 from typing import Any
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import current_index, holds_current, index_record, rebuild_index
+from stockpicker.core.index import current_index, index_lock, index_record, rebuild_index
 from stockpicker.core.records import append_jsonl, encode_json
 from stockpicker.core.timeutil import format_instant, require_utc
 from stockpicker.ledger.events import FILL, RUN, Event, LedgerError, check_payload, read_money
 
-LOCK_FILE = ".ledger.lock"
-_ATTEMPTS = 5
 EVENTS = "events"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _TABLE = """
@@ -143,9 +139,8 @@ class Ledger:
 
     def rebuild(self) -> None:
         """Rebuilds the index from the files, whether or not it was current."""
-        with _locked(self._data.root):
-            rebuild_index(self._data)
-            connection = _connect(self._data.index_path)
+        with index_lock(self._data):
+            connection = _connect(rebuild_index(self._data, held=True))
             try:
                 _ensure_table(connection)
             finally:
@@ -153,40 +148,14 @@ class Ledger:
 
     @contextmanager
     def _index(self) -> Iterator[sqlite3.Connection]:
-        """A connection to an index that holds the events files as they are, under the lock."""
-        with _locked(self._data.root):
-            connection = self._connect_current()
+        """A connection to an index that matches the files, under the index lock."""
+        with index_lock(self._data):
+            connection = _connect(current_index(self._data, held=True))
             try:
                 _ensure_table(connection)
                 yield connection
             finally:
                 connection.close()
-
-    def _connect_current(self) -> sqlite3.Connection:
-        """Connects, then checks the events this connection sees against the files.
-
-        The lock keeps the events files still, but another kind's reader may rebuild
-        and replace the index without it, so a check by path is not enough: an index it
-        swaps in may predate a recorded event. Such a connection is rebuilt and retried.
-        """
-        for _ in range(_ATTEMPTS):
-            connection = _connect(current_index(self._data))
-            if holds_current(connection, self._data, EVENTS):
-                return connection
-            connection.close()
-            rebuild_index(self._data)
-        raise LedgerError(f"the index kept changing under the ledger in {_ATTEMPTS} attempts")
-
-
-@contextmanager
-def _locked(root: Path) -> Iterator[None]:
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / LOCK_FILE).open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _connect(path: Path) -> sqlite3.Connection:

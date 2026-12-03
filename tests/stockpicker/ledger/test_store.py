@@ -1,20 +1,18 @@
 import fcntl
-import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TextIO
 
 import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
-from stockpicker.core.index import current_index, rebuild_index
+from stockpicker.core.index import INDEX_LOCK, rebuild_index
 from stockpicker.core.records import append_jsonl
 from stockpicker.core.types import Money
 from stockpicker.ledger import store
 from stockpicker.ledger.events import Event, Fill, LedgerError, money_data, run_event
-from stockpicker.ledger.store import LOCK_FILE, Ledger, LedgerConflictError
+from stockpicker.ledger.store import Ledger, LedgerConflictError
 from tests.stockpicker.ledger.scripted import AAPL, AT, START, record_script, script, usd
 
 
@@ -227,46 +225,56 @@ def test_a_rebuild_refuses_a_broken_ledger(
 
 def test_calls_hold_a_lock_file_outside_the_partitions(data: DataDir) -> None:
     record_script(Ledger(data))
-    assert (data.root / LOCK_FILE).exists()
+    assert (data.root / INDEX_LOCK).exists()
     assert sorted(p.name for p in data.root.iterdir() if p.is_dir()) == ["events"]
 
 
-def test_every_call_holds_the_lock_while_it_works(
+def lock_is_held(data: DataDir) -> bool:
+    """True if another open file cannot take the index lock now."""
+    with (data.root / INDEX_LOCK).open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return False
+
+
+def test_every_call_holds_the_index_lock_while_it_works(
     data: DataDir, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ledger = Ledger(data)
-    taken: list[tuple[str, int]] = []
-    real_flock = fcntl.flock
+    seen: list[str] = []
+    real_ensure, real_rebuild = store._ensure_table, rebuild_index
 
-    def flock(handle: TextIO, operation: int) -> None:
-        taken.append((Path(handle.name).name, operation))
-        real_flock(handle, operation)
-
-    def held() -> bool:
-        return bool(taken) and taken[-1] == (LOCK_FILE, fcntl.LOCK_EX)
-
-    def rebuild(data: DataDir) -> Path:
-        assert held()
-        return rebuild_index(data)
+    def ensure(connection: sqlite3.Connection) -> None:
+        seen.append(f"ensure:{lock_is_held(data)}")
+        real_ensure(connection)
 
     def append(path: Path, record: dict[str, object]) -> None:
-        assert held()
+        seen.append(f"append:{lock_is_held(data)}")
         append_jsonl(path, record)
 
-    monkeypatch.setattr(fcntl, "flock", flock)
-    monkeypatch.setattr(store, "rebuild_index", rebuild)
+    def rebuild(target: DataDir, *, held: bool = False) -> Path:
+        seen.append(f"rebuild:{lock_is_held(data)}")
+        return real_rebuild(target, held=held)
+
+    monkeypatch.setattr(store, "_ensure_table", ensure)
     monkeypatch.setattr(store, "append_jsonl", append)
-    calls = [
-        lambda: ledger.record(run_event("r1", START, usd("1"))),
-        lambda: ledger.events("r1"),
-        ledger.runs,
-        ledger.rebuild,
+    monkeypatch.setattr(store, "rebuild_index", rebuild)
+    ledger.record(run_event("r1", START, usd("1")))
+    ledger.events("r1")
+    ledger.runs()
+    ledger.rebuild()
+    assert seen == [
+        "ensure:True",
+        "append:True",
+        "ensure:True",
+        "ensure:True",
+        "rebuild:True",
+        "ensure:True",
     ]
-    for call in calls:
-        taken.clear()
-        call()
-        assert taken[0] == (LOCK_FILE, fcntl.LOCK_EX)
-        assert taken[-1] == (LOCK_FILE, fcntl.LOCK_UN)
+    assert not lock_is_held(data)
 
 
 EUR = Money(Decimal("0.01"), "EUR")
@@ -314,49 +322,3 @@ def test_good_payloads_are_recorded(data: DataDir) -> None:
     data_eur = {**FILL_DATA, "cost": money_data(EUR)}
     assert ledger.record(Event("r1", 1, "fill/AAPL", "fill", AT[1], data_eur))
     assert ledger.record(Event("r1", 1, "snapshot", "snapshot", AT[1], {"prices": {"AAPL": "1"}}))
-
-
-def swap_in_stale_index(
-    data: DataDir, monkeypatch: pytest.MonkeyPatch, times: int
-) -> tuple[Ledger, Event]:
-    """Records a run start and event A, then makes the next `times` index lookups return a
-    copy of the index from before A, as an unlocked rebuild by another reader could."""
-    ledger = Ledger(data)
-    ledger.record(run_event("r1", START, usd("1000")))
-    stale = data.root / "stale.sqlite"
-    shutil.copy(data.index_path, stale)
-    first = Event("r1", 1, "orders", "orders", AT[1], {"n": 1})
-    ledger.record(first)
-    left = [times]
-
-    def swapped(target: DataDir) -> Path:
-        path = current_index(target)
-        if left[0] > 0:
-            left[0] -= 1
-            shutil.copy(stale, path)
-        return path
-
-    monkeypatch.setattr(store, "current_index", swapped)
-    return ledger, first
-
-
-def test_a_stale_index_swapped_in_by_another_reader_is_rebuilt(
-    data: DataDir, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ledger, first = swap_in_stale_index(data, monkeypatch, times=1)
-    second = Event("r1", 1, "note", "note", AT[1], {"n": 2})
-    assert ledger.record(second)
-    assert ledger.record(first) is False  # still seen: not appended twice
-    assert ledger.events("r1", tick=1) == [first, second]
-    ledger.rebuild()
-    assert ledger.events("r1", tick=1) == [first, second]
-
-
-def test_an_index_that_keeps_going_stale_stops_the_write(
-    data: DataDir, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ledger, _ = swap_in_stale_index(data, monkeypatch, times=1000)
-    before = files(data.root)
-    with pytest.raises(LedgerError, match="kept changing"):
-        ledger.record(Event("r1", 1, "note", "note", AT[1], {"n": 2}))
-    assert files(data.root) == before
