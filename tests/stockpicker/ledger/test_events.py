@@ -41,6 +41,7 @@ def test_bad_run_ids_are_refused(run: str) -> None:
     [
         ({"run": "a b"}, "not a run ID"),
         ({"tick": -1}, "tick must be"),
+        ({"tick": 2**63}, "tick must be"),
         ({"tick": True}, "tick must be"),
         ({"tick": 1.0}, "tick must be"),
         ({"step": ""}, "not a step name"),

@@ -15,7 +15,7 @@ from typing import Any, TextIO
 from stockpicker.cli.command import Command
 from stockpicker.cli.common import data_dir, reporting
 from stockpicker.core.timeutil import format_instant
-from stockpicker.ledger.events import Event, LedgerError
+from stockpicker.ledger.events import MAX_TICK, Event, LedgerError
 from stockpicker.ledger.store import Ledger
 
 _INDENT = "  "
@@ -31,7 +31,7 @@ def _arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _sequence(text: str) -> int:
-    if not text.isdecimal():
+    if not text.isdecimal() or int(text) >= MAX_TICK:
         raise argparse.ArgumentTypeError(f"not a tick sequence number: {text!r}")
     return int(text)
 

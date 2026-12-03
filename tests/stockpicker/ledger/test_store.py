@@ -1,7 +1,9 @@
+import fcntl
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import TextIO
 
 import pytest
 
@@ -9,6 +11,7 @@ from stockpicker.core.datadir import DataDir, partition_index
 from stockpicker.core.index import rebuild_index
 from stockpicker.core.records import append_jsonl
 from stockpicker.core.types import Money
+from stockpicker.ledger import store
 from stockpicker.ledger.events import Event, Fill, LedgerError, money_data, run_event
 from stockpicker.ledger.store import LOCK_FILE, Ledger, LedgerConflictError
 from tests.stockpicker.ledger.scripted import AAPL, AT, START, record_script, script, usd
@@ -225,6 +228,44 @@ def test_calls_hold_a_lock_file_outside_the_partitions(data: DataDir) -> None:
     record_script(Ledger(data))
     assert (data.root / LOCK_FILE).exists()
     assert sorted(p.name for p in data.root.iterdir() if p.is_dir()) == ["events"]
+
+
+def test_every_call_holds_the_lock_while_it_works(
+    data: DataDir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = Ledger(data)
+    taken: list[tuple[str, int]] = []
+    real_flock = fcntl.flock
+
+    def flock(handle: TextIO, operation: int) -> None:
+        taken.append((Path(handle.name).name, operation))
+        real_flock(handle, operation)
+
+    def held() -> bool:
+        return bool(taken) and taken[-1] == (LOCK_FILE, fcntl.LOCK_EX)
+
+    def rebuild(data: DataDir) -> Path:
+        assert held()
+        return rebuild_index(data)
+
+    def append(path: Path, record: dict[str, object]) -> None:
+        assert held()
+        append_jsonl(path, record)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    monkeypatch.setattr(store, "rebuild_index", rebuild)
+    monkeypatch.setattr(store, "append_jsonl", append)
+    calls = [
+        lambda: ledger.record(run_event("r1", START, usd("1"))),
+        lambda: ledger.events("r1"),
+        ledger.runs,
+        ledger.rebuild,
+    ]
+    for call in calls:
+        taken.clear()
+        call()
+        assert taken[0] == (LOCK_FILE, fcntl.LOCK_EX)
+        assert taken[-1] == (LOCK_FILE, fcntl.LOCK_UN)
 
 
 EUR = Money(Decimal("0.01"), "EUR")

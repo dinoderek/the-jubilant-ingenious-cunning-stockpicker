@@ -9,22 +9,23 @@ session's start and end) goes in `data`. A line is canonical JSON:
 
     {"at":"…Z","data":{…},"kind":"fill","run":"r1","schema":1,"step":"fill/AAPL","tick":3}
 
-`schema` versions the envelope and the payloads below. A reader refuses a
-version it does not know; changing a payload's meaning means a new version and
-a reader for both.
+`schema` versions the envelope and the five fixed payloads below. A reader
+refuses a version it does not know; changing a fixed payload's fields or their
+meaning means a new version and a reader for both.
 
-Any kind with a JSON object payload can be recorded, and `sp tick show` shows
-every kind. Replay reads only these fields, and ignores any others:
-
-    kind        step          fields replay reads
-    run         run           starting_cash (money)
-    snapshot    snapshot      prices: symbol to price
+    kind        step          payload (schema 1)
+    run         run           starting_cash (money), plus any details its writer adds
+    tick        tick          next_due (instant), skipped (bool)
+    snapshot    snapshot      as_of (instant), prices: symbol to price
     fill        fill/<SYM>    symbol, quantity (negative sells), price, cost (money): `Fill`
+    valuation   valuation     cash, positions, total (money; positions and total null
+                              while a holding is unpriced), unpriced (symbols)
 
-The builders below write these and `tick`; `valuation_event` in
-`stockpicker.ledger.replay` writes `valuation`. The other kinds
-(`research-set`, `orders`, `session`, and any new one) carry the payload their
-writer defines.
+Replay reads `starting_cash`, `prices` and the fill fields, and ignores any
+others. The builders below write the first four; `valuation_event` in
+`stockpicker.ledger.replay` writes `valuation`. Any other kind (`research-set`,
+`orders`, `session`, or a new one) carries the JSON object its writer defines,
+and `sp tick show` shows every kind.
 
 Numbers are decimal strings, and money is `{"amount": "…", "currency": "USD"}`,
 so values survive the round trip exactly.
@@ -45,6 +46,7 @@ from stockpicker.core.timeutil import format_instant, parse_instant, require_utc
 from stockpicker.core.types import Money, PriceSnapshot, Symbol, Tick, parse_symbol
 
 SCHEMA = 1
+MAX_TICK = 2**63  # SQLite's integers are signed 64-bit
 
 RUN = "run"
 TICK = "tick"
@@ -85,8 +87,14 @@ class Event:
 
     def __post_init__(self) -> None:
         parse_run_id(self.run)
-        if isinstance(self.tick, bool) or not isinstance(self.tick, int) or self.tick < 0:
-            raise LedgerError(f"tick must be a whole number from 0, got {self.tick!r}")
+        if (
+            isinstance(self.tick, bool)
+            or not isinstance(self.tick, int)
+            or not 0 <= self.tick < MAX_TICK
+        ):
+            raise LedgerError(
+                f"tick must be a whole number from 0 to {MAX_TICK - 1}, got {self.tick!r}"
+            )
         if not _STEP.fullmatch(self.step):
             raise LedgerError(f"not a step name: {self.step!r}")
         if not _KIND.fullmatch(self.kind):
