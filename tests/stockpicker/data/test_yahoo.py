@@ -164,3 +164,18 @@ def test_a_failed_request_gives_no_rows(monkeypatch: pytest.MonkeyPatch, error: 
     monkeypatch.setattr("yfinance.Ticker", FakeTicker)
     FakeTicker.asked, FakeTicker.raises = [], error
     assert yahoo.yahoo_history(Symbol("AAPL"), START) == []
+
+
+def test_a_dividend_refetched_after_a_split_rebuilds_its_stored_amount(
+    calendar: TradingCalendar,
+) -> None:
+    # Yahoo serves a 0.82 dividend as 0.82 / 3 after a three-for-one split; rounding only
+    # after multiplying back gives 0.82 again, not 0.819999.
+    rows: list[Row] = [
+        (label(27), row(100.0, dividend=0.82 / 3)),
+        (label(30), row(101.0, ratio=3.0)),
+    ]
+    fetched = source(calendar, rows).fetch([AAPL], START)[AAPL]
+    assert fetched.actions[1] == CorporateAction(
+        ActionKind.DIVIDEND, datetime(2026, 11, 27, 14, 30, tzinfo=UTC), Decimal("0.82")
+    )

@@ -100,7 +100,7 @@ class YahooSource:
             CorporateAction(
                 ActionKind.DIVIDEND,
                 s.open,
-                (_amount(row["Dividends"]) * unsplit.factor(s.open)).quantize(AMOUNT),
+                _amount(row["Dividends"], unsplit.factor(s.open)),
             )
             for s, row in sessions
             if _positive(row.get("Dividends"))
@@ -143,8 +143,10 @@ def _positive(value: float | None) -> bool:
     return value is not None and not math.isnan(value) and value > 0
 
 
-def _amount(value: float) -> Decimal:
-    return Decimal(repr(value)).quantize(AMOUNT)
+def _amount(value: float, factor: Decimal = Decimal(1)) -> Decimal:
+    """Yahoo's value times a factor, rounded once, after multiplying, so a refetch
+    across a split rebuilds exactly the amount stored before it."""
+    return (Decimal(repr(value)) * factor).quantize(AMOUNT)
 
 
 def _no_prices(row: Mapping[str, float]) -> bool:

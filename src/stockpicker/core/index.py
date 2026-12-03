@@ -83,7 +83,7 @@ def current_index(data: DataDir) -> Path:
 def _is_current(data: DataDir) -> bool:
     if not data.index_path.is_file():
         return False
-    connection = sqlite3.connect(f"{data.index_path.as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{data.index_path.absolute().as_uri()}?mode=ro", uri=True)
     try:
         indexed = set(connection.execute("SELECT kind, partition, size FROM sources"))
     except sqlite3.DatabaseError:

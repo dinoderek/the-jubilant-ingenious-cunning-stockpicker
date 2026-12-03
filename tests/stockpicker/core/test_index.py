@@ -194,3 +194,13 @@ def test_the_index_records_each_file_size(tmp_path: Path) -> None:
     path = data.partition_path("bars", EARLY)
     assert sizes[("bars", partition_index(EARLY))] == path.stat().st_size
     assert len(sizes) == 5
+
+
+def test_the_current_index_works_for_a_relative_data_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = DataDir(Path("relative")).ensure()
+    populate(data)
+    rebuild_index(data)
+    assert len(dump(current_index(data))) == 7
