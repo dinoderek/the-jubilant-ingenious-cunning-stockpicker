@@ -17,12 +17,12 @@ picker interface and broker.
 
 ## State
 
-The repo has its guard rails (the `./dev` script, the gate lanes, CI and the
-docs check). The core layer has the types, the clock with its exchange
-calendar, experiment config loading and the data-directory helpers. The
-broker fills target weights; the data layer captures daily bars from Yahoo into
-a point-in-time store (`sp capture`); the ledger backs `sp state` and
-`sp tick show`. Other layers are empty.
+The repo has its guard rails (`./dev`, the gate lanes, CI and the docs
+check). `sp capture` stores daily Yahoo bars point in time. `sp run create`
+and `sp tick` run baseline pickers end to end: each tick is captured, valued,
+decided, filled and recorded; the ledger backs `sp state` and
+`sp tick show`. The MVP experiment awaits the Claude picker;
+research and the report come next.
 
 ## Scope
 

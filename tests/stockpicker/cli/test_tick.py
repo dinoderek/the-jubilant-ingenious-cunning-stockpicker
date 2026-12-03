@@ -1,16 +1,23 @@
-"""`sp tick show` against a scripted ledger in the temporary data directory."""
+"""`sp tick show` against a scripted ledger, and `sp tick` against a simulated experiment,
+both in the temporary data directory."""
 
+import fcntl
 import io
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from stockpicker.cli import main
-from stockpicker.cli.tick import render_tick
+from stockpicker.cli.tick import render_results, render_tick
 from stockpicker.core.datadir import DataDir
+from stockpicker.core.types import Tick
 from stockpicker.ledger.events import Event
 from stockpicker.ledger.store import Ledger
+from stockpicker.runner.tick import TICK_LOCK, Report, RunFailure, TickResult
+from tests.stockpicker.cli.simulated_sp import SimulatedSp
 from tests.stockpicker.ledger.scripted import AT, record_script
+from tests.stockpicker.runner.simulated import CLOSES, KO
 
 
 @pytest.fixture
@@ -79,7 +86,7 @@ def test_tick_show_errors_are_reported(capsys: pytest.CaptureFixture[str]) -> No
 @pytest.mark.parametrize(
     "argv",
     [
-        ["tick"],
+        ["tick", "show"],
         ["tick", "show", "r1", "-1"],
         ["tick", "show", "r1", str(2**63)],
         ["tick", "show", "r1", "x"],
@@ -110,3 +117,74 @@ def test_render_tick_shows_any_json_shape() -> None:
         "[bare] x",
         "  (no data)",
     ]
+
+
+@pytest.fixture
+def simulated(tmp_path: Path) -> SimulatedSp:
+    return SimulatedSp(tmp_path)
+
+
+def test_tick_runs_what_is_due_and_then_nothing(simulated: SimulatedSp) -> None:
+    assert simulated("tick") == (0, "no tick is due\n")
+    simulated("run", "create")
+    simulated.clock.current = CLOSES[3] + timedelta(minutes=16)
+    status, text = simulated("tick")
+    assert status == 0
+    assert text == (
+        "sim.picker.1 tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected\n"
+        "sim.index tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected\n"
+        "sim.random tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected\n"
+    )
+    assert simulated("tick") == (0, "no tick is due\n")
+    status, text = simulated("tick", "show", "sim.index", "1")
+    assert status == 0
+    assert "[briefing] briefing" in text
+
+
+def test_tick_reports_a_busy_data_directory(
+    simulated: SimulatedSp, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (data_dir / TICK_LOCK).open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert simulated("tick") == (1, "")
+    assert capsys.readouterr().err == f"sp tick: another sp tick is running on {data_dir}\n"
+
+
+def test_tick_reports_a_bad_experiments_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert SimulatedSp(tmp_path / "nowhere", experiment=False)("tick") == (1, "")
+    assert "not a directory" in capsys.readouterr().err
+
+
+def test_results_say_what_each_tick_did() -> None:
+    tick = Tick(4, CLOSES[3] + timedelta(minutes=15), CLOSES[4] + timedelta(minutes=15))
+    ticks = [
+        TickResult("a", tick, skipped=True),
+        TickResult("b", tick, fills=1, rejections=2, error="timed out", missing=(KO,)),
+    ]
+    assert render_results(Report(ticks, [RunFailure("c", "bad kind")])) == [
+        "a tick 4 at 2026-11-30T21:15:00Z: skipped, its decision window had passed",
+        "b tick 4 at 2026-11-30T21:15:00Z: 1 fill, 2 rejected",
+        "  held: timed out",
+        "  missing from the capture: KO",
+        "c: not ticked: bad kind",
+    ]
+    assert render_results(Report([], [])) == ["no tick is due"]
+    assert render_results(Report([], [RunFailure("c", "bad kind")])) == ["c: not ticked: bad kind"]
+
+
+def test_a_run_whose_kind_is_unknown_fails_alone(simulated: SimulatedSp) -> None:
+    assert simulated("run", "create")[0] == 0
+    config = simulated.experiments / "sim" / "experiment.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace("equal-weight", "no-such-kind"))
+    simulated.clock.current = CLOSES[3] + timedelta(minutes=16)
+    status, text = simulated("tick")
+    assert status == 1
+    lines = text.splitlines()
+    assert lines[:2] == [
+        "sim.index tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected",
+        "sim.random tick 1 at 2026-11-30T21:15:00Z: 3 fills, 0 rejected",
+    ]
+    assert lines[2].startswith("sim.picker.1: not ticked: ")
+    assert "unknown picker kind 'no-such-kind'" in lines[2]

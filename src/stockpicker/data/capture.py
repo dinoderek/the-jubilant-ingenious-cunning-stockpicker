@@ -17,15 +17,18 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from stockpicker.core.calendar import TradingCalendar
-from stockpicker.core.config import CaptureSettings
+from stockpicker.core.config import CaptureSettings, ExperimentConfig
 from stockpicker.core.records import append_jsonl
 from stockpicker.core.timeutil import format_instant, require_utc, utc_now
 from stockpicker.core.types import Symbol
 from stockpicker.data.source import Source, SourceError, SymbolHistory
 from stockpicker.data.store import MarketStore, Written
 
+SourceFactory = Callable[[TradingCalendar], Source]
 # Longer than any exchange closure, so the latest session is always in reach.
 _SESSION_REACH = timedelta(days=14)
+# The calendar reaches a week before the start: a bar's label can precede its close.
+_CALENDAR_MARGIN = timedelta(days=7)
 
 
 def latest_close(calendar: TradingCalendar, instant: datetime) -> datetime | None:
@@ -163,3 +166,18 @@ def _covers(history: SymbolHistory | None, expected: datetime | None, fetched: d
         return True
     bars = history.bars if history else ()
     return any(expected <= bar.event_time <= fetched for bar in bars)
+
+
+def capture_universe(
+    config: ExperimentConfig,
+    store: MarketStore,
+    source: SourceFactory,
+    pacing: Pacing,
+    start: datetime | None = None,
+) -> CaptureReport:
+    """Captures an experiment's universe from `start`, or by default from `default_start`."""
+    symbols = config.universe.symbols
+    begin = start or default_start(store, symbols, pacing.now(), config.capture.lookback)
+    calendar = TradingCalendar(config.universe.calendar, start=begin - _CALENDAR_MARGIN)
+    capture = Capture(source(calendar), store, calendar, config.capture, pacing)
+    return capture.run(symbols, begin)

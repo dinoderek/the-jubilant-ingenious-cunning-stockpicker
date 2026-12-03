@@ -2,6 +2,7 @@
 # trading session. A five-minute cadence needs only the [cadence] table changed.
 schema_version = 1
 prompt = "prompt.md"
+# How many runs of the [picker] kind to create; each baseline below is one run.
 runs = 1
 
 [universe]
@@ -29,10 +30,23 @@ fractional_shares = true
 dossier_max_age = "7d"
 
 [picker]
+kind = "claude"
 model = "sonnet"
 effort = "medium"
 timeout = "20m"
 retries = 2
+
+# Baselines: one run each, named by its table. `kind` is a picker kind; any other
+# key is that kind's own setting.
+[baselines.index]
+kind = "buy-and-hold-index"
+
+[baselines.equal-weight]
+kind = "equal-weight"
+
+[baselines.random]
+kind = "random"
+seed = 1
 
 [researcher]
 model = "sonnet"
