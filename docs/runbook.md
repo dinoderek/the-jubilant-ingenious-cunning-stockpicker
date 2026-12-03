@@ -4,14 +4,16 @@
 
 ## Before you start
 
-Run every command from the repo root, through `uv run sp`; each reads the
-experiments under `experiments/` unless `--experiments <dir>` says otherwise.
+Run every command from the repo root, through `uv run sp`. `sp capture`,
+`sp run create` and `sp tick` read the experiments under `experiments/`
+unless `--experiments <dir>` says otherwise; the others read the ledger only.
 Set `$STOCKPICKER_DATA` to the data directory's absolute path, or accept
 `~/stockpicker-data`. Use the same value everywhere, cron included: a command
 pointed at another directory sees another ledger.
 
-The Claude picker and the researchers need the `claude` CLI on `PATH`, signed
-in. The baselines need nothing.
+`sp tick` needs the `claude` CLI on `PATH`, signed in: the Claude picker runs
+sessions, and every run's tick, a baseline's included, refreshes stale
+research through researcher sessions.
 
 ## Capture market data
 
@@ -121,8 +123,8 @@ lists its picker runs and baselines, then one table per report metric:
   and read from the prompt cache. Research is shared by every run of an
   experiment, so it is counted once, not per run.
 
-An experiment with no model sessions, such as baselines alone, has no tokens
-table.
+An experiment that recorded neither a picker session nor a dossier refresh
+has no tokens table.
 
 ## When something looks wrong
 

@@ -2,8 +2,8 @@
 
 One row per tick and user: each picker run with a `session` event at that tick,
 then `research` when a dossier was refreshed. Then one total row per user.
-Baselines run no model sessions, so they have no rows; an experiment with no
-sessions at all has no table.
+Baselines run no picker sessions, so they have no rows of their own; an
+experiment with neither picker sessions nor refreshes has no table.
 """
 
 from __future__ import annotations
