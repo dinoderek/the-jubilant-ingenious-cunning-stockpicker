@@ -13,8 +13,8 @@ from devtools.checks import versions
 def doctor(root: Path, out: TextIO) -> int:
     """Reports what stops the verbs and lanes running here; never prompts.
 
-    `./dev` has already synced the environment from uv.lock before this runs,
-    so what is left to check is the host's tools and the interpreter.
+    `./dev` starts it on the pinned Python without syncing the environment
+    first, so a failing sync is reported here rather than stopping it.
     """
     gaps: list[str] = []
     for tool, why in (("git", "every verb"), ("uv", "every verb")):
@@ -23,6 +23,10 @@ def doctor(root: Path, out: TextIO) -> int:
     if shutil.which("gh") is None:
         out.write("note  gh is not on PATH; worktree release keeps squash-merged branches\n")
     gaps += versions.interpreter_errors(root)
+    if not gaps:
+        synced = repo.run(["uv", "sync", "--frozen", "--quiet"], cwd=root)
+        if synced.code != 0:
+            gaps.append(f"uv sync --frozen failed: {synced.output.strip()}")
     for gap in gaps:
         out.write(f"gap   {gap}\n")
     if gaps:

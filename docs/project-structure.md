@@ -19,7 +19,8 @@
 - **Harness code** goes in the package of its layer. A new package needs a
   `layer` row in `scripts/import-rules.tsv`, or the `imports` lane fails.
 - **An `sp` command** is a module in `src/stockpicker/cli/` that builds a
-  `Command`, appended to `COMMANDS` in `src/stockpicker/cli/app.py`.
+  `Command` from `src/stockpicker/cli/command.py`; `src/stockpicker/cli/app.py`
+  imports it and appends it to `COMMANDS`.
 - **A lane** is a row in `scripts/lanes.tsv`. A new check is a module in
   `devtools/checks/` registered in `CHECKS` in `devtools/checks/__init__.py`,
   with tests in `tests/devtools/`.

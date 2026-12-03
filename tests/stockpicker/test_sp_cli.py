@@ -7,6 +7,7 @@ from typing import TextIO
 import pytest
 
 from stockpicker.cli import app, main
+from stockpicker.cli.command import Command
 
 
 def echo_arguments(parser: argparse.ArgumentParser) -> None:
@@ -18,7 +19,8 @@ def echo(args: argparse.Namespace, out: TextIO) -> int:
     return 0
 
 
-ECHO = app.Command("echo", "say a word", echo_arguments, echo)
+# Built the documented way: a module that imports Command, not app.
+ECHO = Command("echo", "say a word", echo_arguments, echo)
 
 
 def test_sp_with_no_command_prints_its_usage() -> None:

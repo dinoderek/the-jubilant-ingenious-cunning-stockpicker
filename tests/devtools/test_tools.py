@@ -68,6 +68,35 @@ def test_suppressions_count_every_form_but_only_in_comments() -> None:
     assert [f.message.split(":")[0] for f in found] == ["line 1", "line 2", "line 3"]
 
 
+def test_suppressions_count_every_tool_directive() -> None:
+    source = (
+        "a = 1  # pragma " + "no cover\n"
+        "# yapf: " + "disable\n"
+        "# isort: " + "skip_file\n"
+        "# isort: " + "off\n"
+    )
+    assert len(tools.suppressions("a.py", source)) == 4
+
+
+def test_suppressions_count_socket_openers() -> None:
+    source = (
+        "import pytest\n\n\n@pytest.mark." + "enable_socket\n"
+        "def test_a(socket_" + "enabled: None) -> None:\n"
+        "    pass\n\n\n@pytest.mark." + "allow_hosts(['x'])\n"
+        "def test_b() -> None:\n    text = 'enable_socket'\n"
+    )
+    found = tools.suppressions("t.py", source)
+    assert [f.message.split(":")[0] for f in found] == ["line 4", "line 5", "line 9"]
+
+
+def test_a_socket_opener_without_a_baseline_row_fails(tmp_path: Path) -> None:
+    marker = "enable" + "_socket"
+    source = f"import pytest\n\n\n@pytest.mark.{marker}\ndef test_a() -> None:\n    pass\n"
+    write(tmp_path, {"test_a.py": source})
+    errors = tools.lint_check(tmp_path, check_args())
+    assert errors == [f"test_a.py: suppression: line 4: {marker}"]
+
+
 def test_suppressions_skip_files_that_do_not_tokenize() -> None:
     assert tools.suppressions("a.py", "x = (\n") == []
 

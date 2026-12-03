@@ -18,11 +18,17 @@ from devtools import baseline, repo
 
 LINT_BASELINE = "scripts/baselines/lint.tsv"
 TYPES_BASELINE = "scripts/baselines/types.tsv"
+# Comments a tool honours to skip a check: ruff, mypy, coverage (whose
+# default pattern makes the colon optional), and the formatter's fmt, yapf
+# and isort directives.
 SUPPRESSION = re.compile(
-    r"#\s*(noqa\b|type:\s*ignore\b|pragma:\s*no\s*(cover|branch)\b|ruff:\s*noqa\b"
-    r"|mypy:\s*ignore-errors\b|fmt:\s*(off|skip)\b)",
+    r"#\s*(noqa\b|type:\s*ignore\b|pragma[:\s]?\s*no\s*(cover|branch)\b|ruff:\s*noqa\b"
+    r"|mypy:\s*ignore-errors\b|fmt:\s*(off|skip)\b|yapf:\s*disable\b"
+    r"|isort:\s*(skip|off|skip_file)\b)",
     re.IGNORECASE,
 )
+# pytest-socket names that let a test reach the network despite the unit lane.
+SOCKET_OPENERS = frozenset({"enable_socket", "socket_enabled", "allow_hosts"})
 
 
 def options(prog: str, root: Path, args: list[str]) -> argparse.Namespace:
@@ -66,19 +72,17 @@ def format_check(root: Path, args: list[str]) -> list[str]:
 
 
 def suppressions(path: str, source: str) -> list[baseline.Finding]:
-    """Inline suppression comments: each needs a baseline row."""
+    """Inline suppressions, and uses of a socket opener: each needs a baseline row."""
     found: list[baseline.Finding] = []
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
     except tokenize.TokenError, SyntaxError:
         return found
     for token in tokens:
-        if token.type == tokenize.COMMENT and SUPPRESSION.search(token.string):
-            found.append(
-                baseline.Finding(
-                    path, "suppression", f"line {token.start[0]}: {token.string.strip()}"
-                )
-            )
+        comment = token.type == tokenize.COMMENT and SUPPRESSION.search(token.string)
+        if comment or (token.type == tokenize.NAME and token.string in SOCKET_OPENERS):
+            text = token.string.strip()
+            found.append(baseline.Finding(path, "suppression", f"line {token.start[0]}: {text}"))
     return found
 
 

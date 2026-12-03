@@ -1,27 +1,17 @@
 """`sp`: the harness command line.
 
-A command is a `Command` in `COMMANDS`. To add one, write a module in this
-package that builds its `Command`, and append it to `COMMANDS`.
+A command is a `Command` (from `stockpicker.cli.command`) listed in
+`COMMANDS`. To add one, write a module in this package that builds its
+`Command`, import it here, and append it to `COMMANDS`.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
 from typing import TextIO
 
-
-@dataclass(frozen=True)
-class Command:
-    """One `sp` subcommand: its name, help line, arguments and action."""
-
-    name: str
-    help: str
-    arguments: Callable[[argparse.ArgumentParser], None]
-    run: Callable[[argparse.Namespace, TextIO], int]
-
+from stockpicker.cli.command import Command
 
 COMMANDS: tuple[Command, ...] = ()
 

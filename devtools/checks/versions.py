@@ -2,7 +2,9 @@
 
 `pyproject.toml` and `uv.lock` are the only version sources. `requires-python`
 pins one minor version (`==X.Y.*`); every direct dependency is pinned with
-`==` to the version uv.lock holds; nothing else names a Python version.
+`==` to the version uv.lock holds; nothing else names a Python version, not
+even a tool's target (ruff infers it from requires-python, mypy uses the
+running interpreter).
 """
 
 from __future__ import annotations
@@ -90,6 +92,15 @@ def errors(root: Path, running: tuple[int, int] | None = None) -> list[str]:
             f" pyproject.toml's {wanted!r}; run uv lock"
         )
     found += pin_errors(project, lock)
+    tools = project.get("tool", {})
+    for key, value in (
+        ("tool.ruff target-version", tools.get("ruff", {}).get("target-version")),
+        ("tool.mypy python_version", tools.get("mypy", {}).get("python_version")),
+    ):
+        if value is not None:
+            found.append(
+                f"pyproject.toml: {key} pins a Python; remove it, requires-python is the pin"
+            )
     if (root / ".python-version").exists():
         found.append(".python-version: remove it; pyproject.toml's requires-python is the only pin")
     workflows = root / ".github" / "workflows"

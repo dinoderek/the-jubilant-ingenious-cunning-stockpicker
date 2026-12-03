@@ -49,14 +49,18 @@ def create(root: Path, branch: str, out: TextIO) -> None:
     """Branches from origin's default branch into a provisioned worktree.
 
     A local branch that already exists, such as a resumed task's, is checked
-    out as it is.
+    out as it is. A worktree an earlier create left in place, say after a
+    failed provision, is provisioned again.
     """
     main = main_checkout(root)
     base = default_branch(main)
     git(main, "fetch", "--quiet", "origin", base)
     target = worktree_path(main, branch)
     exists = repo.run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=main)
-    if exists.code == 0:
+    held = checked_out(main, branch)
+    if held is not None and held.resolve() == target.resolve():
+        out.write(f"worktree {target} already has branch {branch}\n")
+    elif exists.code == 0:
         git(main, "worktree", "add", "--quiet", str(target), branch)
         out.write(f"worktree {target} on existing branch {branch}\n")
     else:

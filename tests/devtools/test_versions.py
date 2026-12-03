@@ -98,6 +98,16 @@ def test_another_python_version_source_fails(tmp_path: Path) -> None:
     ]
 
 
+def test_a_tool_python_target_fails(tmp_path: Path) -> None:
+    targets = '\n[tool.ruff]\ntarget-version = "py314"\n\n[tool.mypy]\npython_version = "3.14"\n'
+    root = fixture(tmp_path, {"pyproject.toml": PYPROJECT + targets})
+    rest = "pins a Python; remove it, requires-python is the pin"
+    assert versions.errors(root, RUNNING) == [
+        f"pyproject.toml: tool.ruff target-version {rest}",
+        f"pyproject.toml: tool.mypy python_version {rest}",
+    ]
+
+
 def test_a_missing_lock_fails(tmp_path: Path) -> None:
     root = fixture(tmp_path)
     (root / "uv.lock").unlink()

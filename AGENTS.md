@@ -16,7 +16,7 @@
 3. **Quality targets are gates, not advice.** The lanes in `scripts/lanes.tsv`
    enforce them; their thresholds live in that file, and
    `docs/quality-gates.md` says what each means. Existing violations live in
-   the shrink-only baselines under `scripts/baselines/`, all empty; an inline
+   the shrink-only baselines under `scripts/baselines/`; an inline
    suppression (`noqa`, `type: ignore`, `pragma: no cover`, `fmt: off`) needs a
    row.
 4. **Hard stops.** Stop and ask the operator for:

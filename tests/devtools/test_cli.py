@@ -78,7 +78,8 @@ def test_worktree_reports_a_git_failure(tmp_path: Path) -> None:
     assert err.startswith("dev: git rev-parse")
 
 
-def test_doctor_passes_here() -> None:
+def test_doctor_passes_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UV_OFFLINE", "1")
     code, out, _ = run(["doctor"])
     assert code == 0
     assert out.endswith("the environment matches uv.lock\n")
@@ -92,6 +93,18 @@ def test_doctor_reports_each_gap(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "gap   git is not on PATH" in out
     assert "gap   wrong Python" in out
     assert "note  gh is not on PATH" in out
+
+
+def test_doctor_reports_a_failing_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repo, "run", lambda args, cwd, env=None: repo.Result(2, "no network\n"))
+    code, out, _ = run(["doctor"])
+    assert code == 1
+    assert "gap   uv sync --frozen failed: no network" in out
+
+
+def test_dev_doctor_runs_without_syncing_first() -> None:
+    script = (REPO / "dev").read_text(encoding="utf-8")
+    assert '[ "$1" = doctor ]' in script
 
 
 def test_deps_reports_what_uv_says(monkeypatch: pytest.MonkeyPatch) -> None:

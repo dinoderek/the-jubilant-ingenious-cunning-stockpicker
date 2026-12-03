@@ -168,6 +168,20 @@ def test_create_fails_when_provisioning_fails(clone: Path, monkeypatch: pytest.M
         worktree.create(clone, "unprovisioned", io.StringIO())
 
 
+def test_create_again_after_a_failed_provision_provisions_the_same_worktree(
+    clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worktree, "PROVISION", ["false"])
+    with pytest.raises(worktree.WorktreeError):
+        worktree.create(clone, "retry", io.StringIO())
+    monkeypatch.undo()
+    out = io.StringIO()
+    worktree.create(clone, "retry", out)
+    target = worktree.worktree_path(clone, "retry")
+    assert f"worktree {target} already has branch retry" in out.getvalue()
+    assert (target / ".venv").is_dir()
+
+
 def test_create_needs_a_remote_default_branch(tmp_path: Path, env: dict[str, str]) -> None:
     del env
     lonely = tmp_path / "lonely"

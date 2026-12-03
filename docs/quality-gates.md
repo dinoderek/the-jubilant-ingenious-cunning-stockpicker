@@ -24,15 +24,13 @@ lane is local-only.
 | `unit` | the whole suite passes with no network | `pyproject.toml` |
 | `coverage` | the suite's line and branch coverage, each against its own minimum | `scripts/lanes.tsv` |
 | `complexity` | per function: cognitive complexity, lines, control nesting, parameters | `scripts/lanes.tsv`, `scripts/baselines/complexity.tsv` |
-| `file-length` | lines per code or config file; Markdown and `uv.lock` are excepted | `scripts/lanes.tsv`, `scripts/baselines/file-length.tsv` |
+| `file-length` | lines per code or config file, minus the lane's exclusions | `scripts/lanes.tsv`, `scripts/baselines/file-length.tsv` |
 | `imports` | the layer rules and no import cycles | `scripts/import-rules.tsv`, `scripts/baselines/imports.tsv` |
 | `versions` | the pins agree, and the gates run on the pinned Python | `pyproject.toml`, `uv.lock` |
 | `docs-check` | the doc rules below | `scripts/doc-budgets.tsv` |
 
-The targets: coverage of at least 80% of lines and of branches; per function,
-cognitive complexity at most 25, at most 200 lines, nesting at most 4, at most
-5 parameters; at most 500 lines per file. The thresholds live only in the lane
-commands.
+Every threshold (coverage minimums, the per-function limits, the line limit)
+is a flag on its lane's command in `scripts/lanes.tsv`, and only there.
 
 `complexity` measures what `devtools/checks/complexity.py` defines: SonarSource
 cognitive complexity; nesting counts `if`, loops, `try` and `match`, not
@@ -44,15 +42,17 @@ those under `TYPE_CHECKING` and inside functions; tests are not checked.
 
 `versions` requires `requires-python` to pin one minor version, every direct
 dependency to be pinned with `==` to the version `uv.lock` holds, and no
-other Python version source (`.python-version`, a workflow `python-version`).
+other Python version source: no `.python-version`, workflow `python-version`,
+or ruff or mypy target.
 
 ## Baselines only shrink
 
 Each row of a baseline in `scripts/baselines/` tolerates up to its count of
 one rule's findings in one file. Above the count the lane fails; below it the
-lane also fails until the row is lowered or deleted. Every baseline is empty.
+lane also fails until the row is lowered or deleted.
 An inline suppression is a `lint` finding of rule `suppression`, so it needs a
-row.
+row: any comment ruff, mypy, coverage or the formatter honours to skip a check,
+and any use of pytest-socket's markers or fixture that re-enable the network.
 
 Adding a row, raising a count, lowering a threshold, switching off a linter
 rule or loosening a doc row is a hard stop: it needs the operator's agreement,

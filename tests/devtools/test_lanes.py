@@ -143,6 +143,18 @@ def test_run_all_with_no_lanes_says_so(tmp_path: Path) -> None:
     assert "no lane matches" in out.getvalue()
 
 
+def test_a_command_that_cannot_run_fails_its_lane_without_stopping_the_rest(
+    tmp_path: Path,
+) -> None:
+    write(tmp_path, {"plain.txt": "not executable\n"})
+    blocked = lanes.Lane("blocked", "required", ("*",), "./plain.txt")
+    fine = lanes.Lane("fine", "required", ("*",), "python -c pass")
+    assert lanes.run_all([blocked, fine], tmp_path, io.StringIO()) == 1
+    summary = (tmp_path / lanes.RESULTS / "summary.md").read_text(encoding="utf-8")
+    assert "| blocked | required | FAIL (exit 126) |" in summary
+    assert "| fine | required | pass |" in summary
+
+
 def test_a_missing_command_fails_its_lane(tmp_path: Path) -> None:
     lane = lanes.Lane("ghost", "required", ("*",), "no-such-command-anywhere")
     result = lanes.run_lane(lane, tmp_path, tmp_path)

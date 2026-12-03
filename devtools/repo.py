@@ -37,6 +37,8 @@ def run(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> Result
         )
     except FileNotFoundError as err:
         return Result(127, f"{args[0]}: not found ({err})")
+    except OSError as err:
+        return Result(126, f"{args[0]}: cannot run ({err})")
     return Result(done.returncode, done.stdout)
 
 
