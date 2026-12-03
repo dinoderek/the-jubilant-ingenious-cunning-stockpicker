@@ -21,6 +21,9 @@ Put a claim in the cheapest layer that can prove it.
   as `UV_OFFLINE`.
 - **Every gate check has a failing case.** A fixture that breaks the rule
   makes the check fail, and a clean one passes.
+- **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
+  `$STOCKPICKER_DATA` at a temporary directory; never build a data directory
+  anywhere else.
 - **Fixtures are built in the test.** Write fixture files under `tmp_path`;
   a fixture that would trip a repo check itself, such as a tracker reference,
   is assembled from pieces.

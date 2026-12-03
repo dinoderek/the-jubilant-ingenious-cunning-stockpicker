@@ -10,6 +10,7 @@ naming the file, which must be repaired by hand.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import os
 from collections.abc import Iterator, Mapping, Sequence
@@ -42,8 +43,12 @@ def append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
 
 def read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
     """Yields each record of a JSON Lines file; a bad line raises RecordError with its place."""
-    with path.open("r", encoding="utf-8") as handle:
-        for number, line in enumerate(handle, start=1):
+    with path.open("rb") as handle:
+        for number, raw in enumerate(handle, start=1):
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise RecordError(f"{path}:{number}: not UTF-8 text") from error
             try:
                 record = json.loads(line, parse_constant=_reject_constant)
             except json.JSONDecodeError as error:
@@ -73,6 +78,8 @@ def append_csv(path: Path, columns: Sequence[str], row: Mapping[str, str]) -> No
 
     An existing file's header must equal `columns`, and the row must have exactly those keys.
     """
+    if len(set(columns)) != len(columns):
+        raise ValueError(f"columns must be distinct, got {list(columns)}")
     if set(row) != set(columns):
         raise ValueError(f"row keys {sorted(row)} do not match columns {sorted(columns)}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,12 +105,15 @@ def read_csv(path: Path) -> Iterator[dict[str, str]]:
     """
     if _torn(path):
         raise RecordError(f"{path}: the last line is incomplete; repair it before reading")
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            if None in row or None in row.values():
-                raise RecordError(f"{path}:{reader.line_num}: row does not match the header")
-            yield dict(row)
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise RecordError(f"{path}: not UTF-8 text at byte {error.start}") from error
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    for row in reader:
+        if None in row or None in row.values():
+            raise RecordError(f"{path}:{reader.line_num}: row does not match the header")
+        yield dict(row)
 
 
 def _header(path: Path) -> list[str]:

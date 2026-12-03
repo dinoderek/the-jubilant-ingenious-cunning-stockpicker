@@ -55,6 +55,27 @@ def test_a_torn_csv_is_refused_for_reading_and_appending(tmp_path: Path) -> None
     assert path.read_text(encoding="utf-8") == "symbol,close\nAAPL,10\nMSFT,1"
 
 
+def test_a_torn_multibyte_jsonl_line_is_a_record_error(tmp_path: Path) -> None:
+    path = tmp_path / "0.jsonl"
+    path.write_bytes('{"a":"é"}\n{"a":"'.encode() + "é".encode()[:1])
+    records = read_jsonl(path)
+    assert next(records) == {"a": "é"}
+    with pytest.raises(RecordError, match=r"0\.jsonl:2: not UTF-8 text"):
+        next(records)
+
+
+def test_a_csv_with_bytes_that_are_not_utf8_is_a_record_error(tmp_path: Path) -> None:
+    path = tmp_path / "0.csv"
+    path.write_bytes(b"symbol,close\nA\xffB,1\n")
+    with pytest.raises(RecordError, match=r"0\.csv: not UTF-8 text at byte 14"):
+        list(read_csv(path))
+
+
+def test_csv_columns_must_be_distinct(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="columns must be distinct"):
+        append_csv(tmp_path / "0.csv", ["a", "a"], {"a": "1"})
+
+
 def test_appending_to_an_empty_file_is_fine(tmp_path: Path) -> None:
     path = tmp_path / "0.jsonl"
     path.write_bytes(b"")
