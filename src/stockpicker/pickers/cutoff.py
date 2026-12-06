@@ -38,6 +38,7 @@ from __future__ import annotations
 import fcntl
 import re
 import tempfile
+import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator, Mapping
@@ -250,11 +251,18 @@ class CutoffGuard:
     table: CutoffTable = field(default_factory=load_table)
     ask: Asker = ask_claim
     _unclaimed: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    _claiming: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
 
     def __call__(self, model: str) -> str | None:
         found = refusal(model, self.instant, self.table)
         if found is not None:
             return found
+        with self._claiming:
+            return self._claimed(model)
+
+    def _claimed(self, model: str) -> str | None:
+        """The claim's verdict; the caller holds `_claiming`, so sessions this guard
+        judges at once wait for one question."""
         if model in self._unclaimed:
             return self._unclaimed[model]
         claim = claim_for(self.data, model, self.instant, self.ask)

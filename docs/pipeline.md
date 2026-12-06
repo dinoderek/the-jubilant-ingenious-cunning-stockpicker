@@ -63,9 +63,9 @@ Every Claude session, picker, researcher or reviewer, runs through
 picker and researcher sessions pass `CutoffGuard` from
 `src/stockpicker/pickers/cutoff.py`, at the session's tick instant. The
 guard reads the exact model ID from the CLI's `system` init event, which
-comes before the model is called; the session is paused while the guard
-decides, and a refusal kills it there. The config's alias is never looked
-up.
+comes before the model is called. The session is paused from when that line
+is read until the guard decides; a refusal kills it, and nothing it wrote is
+used, whenever the refusal lands. The config's alias is never looked up.
 
 - **The table** is `src/stockpicker/pickers/models.toml`: each exact model
   ID with its published cutoff month and the page that publishes it, and the

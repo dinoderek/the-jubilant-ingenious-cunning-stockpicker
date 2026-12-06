@@ -252,3 +252,28 @@ def test_a_broken_cached_claim_names_its_record(data_dir: Path) -> None:
     file_record(data, "claims", LATER, {"schema": 1, "model": SONNET, "claimed": "June"})
     with pytest.raises(FiledError, match=r"claims/\d+\.jsonl:1: not a claim: .*June"):
         cached_claim(data, SONNET)
+
+
+def test_sessions_a_guard_judges_at_once_wait_for_one_failed_question(data_dir: Path) -> None:
+    asked: list[str] = []
+    started = threading.Barrier(4)
+
+    def fails(model: str) -> Claim:
+        asked.append(model)
+        return Claim(None, "", "the session ended: crash")
+
+    judge = CutoffGuard(DataDir(data_dir), LATER, ask=fails)
+    verdicts: list[str | None] = []
+
+    def judged() -> None:
+        started.wait()
+        verdicts.append(judge(SONNET))
+
+    threads = [threading.Thread(target=judged) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert asked == [SONNET]
+    assert len(set(verdicts)) == 1
+    assert verdicts[0] is not None

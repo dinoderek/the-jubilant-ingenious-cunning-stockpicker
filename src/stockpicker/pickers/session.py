@@ -19,12 +19,13 @@ inside another Claude session runs as one started from cron. Past the timeout
 it kills the whole group, so nothing it started is left running.
 
 Every session passes a guard (`Guard`; the cutoff guard is
-`stockpicker.pickers.cutoff`). When the CLI's `system` init event reports
-the exact model ID, before the model is called, the session's group is
-stopped (`SIGSTOP`) and the guard gets that ID and returns why the session
-is refused, or None. A refused session's group is killed; an allowed one
-continues (`SIGCONT`). The timeout runs on while the guard decides. The
-outcome:
+`stockpicker.pickers.cutoff`). The CLI's `system` init event reports the
+exact model ID before the model is called. Once that line is read, the
+session's group is stopped (`SIGSTOP`) and the guard gets the ID and returns
+why the session is refused, or None. A refused session's group is killed; an
+allowed one continues (`SIGCONT`). A session may finish before its line is
+read: a refusal still refuses it. The timeout runs on while the guard
+decides. The outcome:
 
 - `refused`: the guard refused the session, or a session that would be `ok`
   never reported a model ID. Final: the caller does not retry, and uses
@@ -70,6 +71,9 @@ KEPT_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"})
 KEPT_ENV_PREFIX = "CLAUDE_CODE_USE_"
 
 STDERR_KEPT = 20_000
+# How long to keep reading stdout after the group is gone: only a process that left
+# the group can still hold it open.
+READ_GRACE = timedelta(seconds=5)
 USAGE_LIMIT_STATUS = 429
 
 Clock = Callable[[], float]
@@ -204,8 +208,7 @@ def run_session(
             except OSError as error:
                 return SessionResult(Outcome.CRASH, None, 0, Tokens(), [], f"not started: {error}")
             watch = _Watch(process, guard)
-            code = _wait(process, timeout)
-            watch.reaped()
+            code = _wait(process, timeout, watch.gone)
             lines = watch.finish()
         duration = round((clock() - started) * 1000)
         events = read_events(lines)
@@ -229,10 +232,12 @@ class _Watch:
         self._guard = guard
         self._lines: list[str] = []
         self._error: Exception | None = None
-        # Held to kill the group, and by `reaped`: once the group is gone, its ID may
-        # name another group, so nothing kills it again.
+        # Held to signal the group, and by `gone`: `_wait` signals it last, and reaps
+        # it, after which its ID may name another group.
         self._lock = threading.Lock()
-        self._reaped = False
+        self._gone = False
+        self._judging = threading.Event()
+        self._judged = threading.Event()
         self.model: str | None = None
         self.refusal: str | None = None
         self._thread = threading.Thread(target=self._read, args=(process.stdout,), daemon=True)
@@ -253,30 +258,38 @@ class _Watch:
         if model is None:
             return
         self.model = model
-        self._signal(signal.SIGSTOP)
-        self.refusal = self._guard(model)
-        self._signal(signal.SIGCONT if self.refusal is None else signal.SIGKILL)
+        self._judging.set()
+        try:
+            self._signal(signal.SIGSTOP)
+            self.refusal = self._guard(model)
+            self._signal(signal.SIGCONT if self.refusal is None else signal.SIGKILL)
+        finally:
+            self._judged.set()
 
     def _kill(self) -> None:
         self._signal(signal.SIGKILL)
 
     def _signal(self, number: signal.Signals) -> None:
         with self._lock:
-            if not self._reaped:
+            if not self._gone:
                 _signal_group(self._process.pid, number)
 
-    def reaped(self) -> None:
-        """Marks the group gone: `_wait` killed it and reaped its leader."""
+    def gone(self) -> None:
+        """Marks the group gone: from now on only `_wait` signals it, then reaps it."""
         with self._lock:
-            self._reaped = True
+            self._gone = True
 
     def finish(self) -> list[str]:
-        """Every line the session wrote, once its group is gone; re-raises the guard's
-        error, if it raised one."""
-        self._thread.join()
+        """The lines the session wrote, once the guard has judged any model it reported:
+        all of them, unless a process that left the group still holds stdout after
+        `READ_GRACE`; re-raises the guard's error, if it raised one."""
+        self._thread.join(READ_GRACE.total_seconds())
+        if self._judging.is_set():
+            self._judged.wait()
+            self._thread.join(READ_GRACE.total_seconds())
         if self._error is not None:
             raise self._error
-        return self._lines
+        return list(self._lines)
 
 
 def _lines(stream: IO[bytes]) -> Iterator[str]:
@@ -299,13 +312,17 @@ def _reported_model(line: str) -> str | None:
     return model if isinstance(model, str) and model else None
 
 
-def _wait(process: subprocess.Popen[bytes], timeout: timedelta) -> int | None:
+def _wait(
+    process: subprocess.Popen[bytes], timeout: timedelta, gone: Callable[[], None]
+) -> int | None:
     """The exit status, or None if the timeout killed it; either way, no process of its
-    group is left running."""
+    group is left running. `gone` is called once the leader has exited or timed out,
+    before the group is killed and reaped."""
     try:
         code: int | None = process.wait(timeout.total_seconds())
     except subprocess.TimeoutExpired:
         code = None
+    gone()
     # A killed leader is not reaped yet, and after a normal exit the group's ID stays
     # reserved while any member lives, so the ID cannot name another group.
     _kill_group(process.pid)

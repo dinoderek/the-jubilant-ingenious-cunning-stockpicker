@@ -1,5 +1,7 @@
 """The lean launch's command line and environment, and reading a session's events."""
 
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -232,8 +234,8 @@ def test_a_refusal_that_comes_after_the_timeout_still_refuses_the_session(
     ended = threading.Event()
     wait = session._wait
 
-    def waited(process: Any, timeout: timedelta) -> int | None:
-        code = wait(process, timeout)
+    def waited(process: Any, timeout: timedelta, gone: Any) -> int | None:
+        code = wait(process, timeout, gone)
         ended.set()
         return code
 
@@ -245,6 +247,23 @@ def test_a_refusal_that_comes_after_the_timeout_still_refuses_the_session(
     # Paused while the guard decides, the session cannot finish: the timeout kills it.
     result = run_session(python(INIT + RESULT), tmp_path, timedelta(seconds=1), slow)
     assert (result.outcome, result.exit, result.refusal) == (Outcome.REFUSED, None, "too late")
+
+
+def test_a_process_that_left_the_group_cannot_hold_the_session_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(session, "READ_GRACE", timedelta(milliseconds=200))
+    # It starts a sleeper in a new session, holding stdout, and records its PID.
+    escape = (
+        "import subprocess; p = subprocess.Popen([sys.executable, '-c',"
+        " 'import time; time.sleep(600)'], start_new_session=True);"
+        " open('escaped', 'w').write(str(p.pid)); "
+    )
+    try:
+        result = run_session(python(escape + INIT + RESULT), tmp_path, timedelta(seconds=30), allow)
+        assert (result.outcome, result.model) == (Outcome.OK, "m-1")
+    finally:
+        os.kill(int((tmp_path / "escaped").read_text(encoding="utf-8")), signal.SIGKILL)
 
 
 def test_only_the_first_init_event_is_put_to_the_guard(tmp_path: Path) -> None:
