@@ -20,9 +20,11 @@ it kills the whole group, so nothing it started is left running.
 
 Every session passes a guard (`Guard`; the cutoff guard is
 `stockpicker.pickers.cutoff`). When the CLI's `system` init event reports
-the exact model ID, before the model is called, the guard gets that ID and
-returns why the session is refused, or None. A refused session's group is
-killed at once. The outcome:
+the exact model ID, before the model is called, the session's group is
+stopped (`SIGSTOP`) and the guard gets that ID and returns why the session
+is refused, or None. A refused session's group is killed; an allowed one
+continues (`SIGCONT`). The timeout runs on while the guard decides. The
+outcome:
 
 - `refused`: the guard refused the session, or a session that would be `ok`
   never reported a model ID. Final: the caller does not retry, and uses
@@ -251,14 +253,17 @@ class _Watch:
         if model is None:
             return
         self.model = model
+        self._signal(signal.SIGSTOP)
         self.refusal = self._guard(model)
-        if self.refusal is not None:
-            self._kill()
+        self._signal(signal.SIGCONT if self.refusal is None else signal.SIGKILL)
 
     def _kill(self) -> None:
+        self._signal(signal.SIGKILL)
+
+    def _signal(self, number: signal.Signals) -> None:
         with self._lock:
             if not self._reaped:
-                _kill_group(self._process.pid)
+                _signal_group(self._process.pid, number)
 
     def reaped(self) -> None:
         """Marks the group gone: `_wait` killed it and reaped its leader."""
@@ -309,8 +314,12 @@ def _wait(process: subprocess.Popen[bytes], timeout: timedelta) -> int | None:
 
 
 def _kill_group(group: int) -> None:
+    _signal_group(group, signal.SIGKILL)
+
+
+def _signal_group(group: int, number: signal.Signals) -> None:
     with contextlib.suppress(ProcessLookupError):
-        os.killpg(group, signal.SIGKILL)
+        os.killpg(group, number)
 
 
 def read_events(lines: Iterable[str]) -> list[dict[str, Any]]:

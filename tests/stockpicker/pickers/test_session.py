@@ -1,5 +1,6 @@
 """The lean launch's command line and environment, and reading a session's events."""
 
+import subprocess
 import sys
 import threading
 from datetime import timedelta
@@ -206,7 +207,26 @@ def test_a_refused_session_is_killed_at_its_init_event(tmp_path: Path) -> None:
     assert not (tmp_path / "late").exists()
 
 
-def test_a_refusal_that_comes_after_the_session_ended_still_refuses_it(
+def test_the_session_is_paused_while_the_guard_decides_and_resumed_if_allowed(
+    tmp_path: Path,
+) -> None:
+    # The session names itself by its PID, so the guard can see its state.
+    named = "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': str(os.getpid())}),"
+    script = python(named + " flush=True); " + RESULT)
+    states: list[str] = []
+
+    def guard(model: str) -> str | None:
+        ps = ["ps", "-o", "stat=", "-p", model]
+        states.append(subprocess.run(ps, capture_output=True, text=True, check=True).stdout)
+        return None
+
+    result = run_session(script, tmp_path, timedelta(seconds=30), guard)
+    assert result.outcome is Outcome.OK
+    (state,) = states
+    assert state.strip().startswith("T"), state
+
+
+def test_a_refusal_that_comes_after_the_timeout_still_refuses_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ended = threading.Event()
@@ -222,8 +242,9 @@ def test_a_refusal_that_comes_after_the_session_ended_still_refuses_it(
         return "too late"
 
     monkeypatch.setattr(session, "_wait", waited)
-    result = run_session(python(INIT + RESULT), tmp_path, timedelta(seconds=30), slow)
-    assert (result.outcome, result.exit, result.refusal) == (Outcome.REFUSED, 0, "too late")
+    # Paused while the guard decides, the session cannot finish: the timeout kills it.
+    result = run_session(python(INIT + RESULT), tmp_path, timedelta(seconds=1), slow)
+    assert (result.outcome, result.exit, result.refusal) == (Outcome.REFUSED, None, "too late")
 
 
 def test_only_the_first_init_event_is_put_to_the_guard(tmp_path: Path) -> None:

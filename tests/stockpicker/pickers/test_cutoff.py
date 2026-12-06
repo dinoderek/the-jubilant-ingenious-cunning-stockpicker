@@ -11,6 +11,7 @@ import pytest
 
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.tomltable import ConfigError
+from stockpicker.ledger.filed import FiledError, file_record
 from stockpicker.pickers.cutoff import (
     CLAIM_PROMPT,
     TABLE,
@@ -202,7 +203,7 @@ def test_concurrent_sessions_ask_once(data_dir: Path) -> None:
     assert claim_for(data, SONNET, LATER, ask) == Claim(date(2026, 6, 1), "")
 
 
-def test_an_answer_with_no_month_refuses_and_is_asked_again(
+def test_an_answer_with_no_month_refuses_and_is_asked_again_by_a_new_guard(
     tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = install(tmp_path, monkeypatch, "ok", settings=Settings(claim="I cannot say."))
@@ -229,3 +230,25 @@ def test_the_table_refuses_before_any_question(data_dir: Path) -> None:
     early = datetime(2026, 7, 1, tzinfo=UTC)
     assert CutoffGuard(DataDir(data_dir), early, ask=never)(SONNET) is not None
     assert CutoffGuard(DataDir(data_dir), LATER, ask=never)("claude-unknown") is not None
+
+
+def test_a_guard_remembers_a_claim_it_could_not_have(data_dir: Path) -> None:
+    asked: list[str] = []
+
+    def fails(model: str) -> Claim:
+        asked.append(model)
+        return Claim(None, "", "the session ended: crash")
+
+    judge = CutoffGuard(DataDir(data_dir), LATER, ask=fails)
+    assert judge(SONNET) == judge(SONNET) is not None
+    assert asked == [SONNET]
+    # A new guard, as at the next tick, asks again.
+    assert CutoffGuard(DataDir(data_dir), LATER, ask=fails)(SONNET) is not None
+    assert asked == [SONNET, SONNET]
+
+
+def test_a_broken_cached_claim_names_its_record(data_dir: Path) -> None:
+    data = DataDir(data_dir)
+    file_record(data, "claims", LATER, {"schema": 1, "model": SONNET, "claimed": "June"})
+    with pytest.raises(FiledError, match=r"claims/\d+\.jsonl:1: not a claim: .*June"):
+        cached_claim(data, SONNET)

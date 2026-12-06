@@ -25,11 +25,12 @@ that asked:
 
 The lookup, the question and the filing hold `.claims.lock` in the data
 directory, so concurrent sessions, in any process, ask once. A question that
-fails, or an answer with no month in it, refuses the session and caches
-nothing, so the next session asks again.
+fails, or an answer with no month in it, refuses the session and is not
+cached in the data directory, so a later tick asks again; the guard object
+remembers it, so the sessions it judges after that are refused unasked.
 
-`CutoffGuard` is the `Guard` every session passes: at the session's tick
-instant, the table first, then the claim.
+`CutoffGuard` is the `Guard` every picker and researcher session passes: at
+the session's tick instant, the table first, then the claim.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.records import read_jsonl
 from stockpicker.core.timeutil import format_instant, require_utc
 from stockpicker.core.tomltable import ConfigError, Table
-from stockpicker.ledger.filed import file_record
+from stockpicker.ledger.filed import FiledError, file_record
 from stockpicker.pickers.session import Clock, Outcome, command, run_session
 
 TABLE = Path(__file__).with_name("models.toml")
@@ -196,9 +197,14 @@ def cached_claim(data: DataDir, model: str) -> date | None:
     """The claimed cutoff month cached for `model`, or None."""
     directory = data.root / CLAIMS
     for path in sorted(directory.glob("*.jsonl")) if directory.is_dir() else ():
-        for record in read_jsonl(path):
+        for line, record in enumerate(read_jsonl(path), start=1):
             if record.get("schema") == SCHEMA and record.get("model") == model:
-                return parse_month(str(record["claimed"]))
+                try:
+                    return parse_month(str(record["claimed"]))
+                except (KeyError, ValueError) as error:
+                    raise FiledError(
+                        f"{CLAIMS}/{path.name}:{line}: not a claim: {error}"
+                    ) from error
     return None
 
 
@@ -236,21 +242,28 @@ def claim_for(data: DataDir, model: str, at: datetime, ask: Asker = ask_claim) -
 
 @dataclass(frozen=True)
 class CutoffGuard:
-    """The `Guard` for sessions at `instant`: the table, then the model's claim."""
+    """The `Guard` for sessions at `instant`: the table, then the model's claim. A claim
+    that could not be had refuses every later session this guard judges, unasked."""
 
     data: DataDir
     instant: datetime
     table: CutoffTable = field(default_factory=load_table)
     ask: Asker = ask_claim
+    _unclaimed: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def __call__(self, model: str) -> str | None:
         found = refusal(model, self.instant, self.table)
         if found is not None:
             return found
+        if model in self._unclaimed:
+            return self._unclaimed[model]
         claim = claim_for(self.data, model, self.instant, self.ask)
+        if claim.month is not None:
+            return refusal(model, self.instant, self.table, claim.month)
         if claim.failure is not None:
-            return f"could not ask the model {model} for its cutoff: {claim.failure}"
-        if claim.month is None:
+            why = f"could not ask the model {model} for its cutoff: {claim.failure}"
+        else:
             answer = claim.answer[:ANSWER_KEPT]
-            return f"the model {model} named no cutoff month as YYYY-MM: {answer!r}"
-        return refusal(model, self.instant, self.table, claim.month)
+            why = f"the model {model} named no cutoff month as YYYY-MM: {answer!r}"
+        self._unclaimed[model] = why
+        return why

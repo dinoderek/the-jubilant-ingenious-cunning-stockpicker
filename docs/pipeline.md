@@ -60,10 +60,12 @@ members share it.
 
 Every Claude session, picker, researcher or reviewer, runs through
 `run_session` in `src/stockpicker/pickers/session.py`, which takes a guard;
-callers pass `CutoffGuard` from `src/stockpicker/pickers/cutoff.py`, at the
-session's tick instant. The guard reads the exact model ID from the CLI's
-`system` init event, which comes before the model is called, and a refusal
-kills the session there. The config's alias is never looked up.
+picker and researcher sessions pass `CutoffGuard` from
+`src/stockpicker/pickers/cutoff.py`, at the session's tick instant. The
+guard reads the exact model ID from the CLI's `system` init event, which
+comes before the model is called; the session is paused while the guard
+decides, and a refusal kills it there. The config's alias is never looked
+up.
 
 - **The table** is `src/stockpicker/pickers/models.toml`: each exact model
   ID with its published cutoff month and the page that publishes it, and the
@@ -76,7 +78,8 @@ kills the session there. The config's alias is never looked up.
 - **The claim** is the model's own answer, asked once per model ID by its
   exact ID in a session with no tools, and cached in the data directory's
   claims. A failed question, or an answer with no `YYYY-MM` in it,
-  refuses the session and caches nothing.
+  refuses the session, and the tick's other researcher sessions of that
+  model unasked; it is not cached, so the next tick asks again.
 - **A refusal is final for the tick.** It is not retried; the picker holds,
   or the research job fails, with a reason naming the model ID, its cutoff
   and the instant, and nothing the session wrote is used. Each recorded
