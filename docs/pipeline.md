@@ -58,9 +58,9 @@ members share it.
 
 ## Cutoff guard
 
-Every Claude session, picker, researcher or reviewer, runs through
-`run_session` in `src/stockpicker/pickers/session.py`, which takes a guard;
-picker and researcher sessions pass `CutoffGuard` from
+Every Claude session runs through `run_session` in
+`src/stockpicker/pickers/session.py`, which takes a guard; picker and
+researcher sessions pass `CutoffGuard` from
 `src/stockpicker/pickers/cutoff.py`, at the session's tick instant. The
 guard reads the exact model ID from the CLI's `system` init event, which
 comes before the model is called. The session is paused from when that line

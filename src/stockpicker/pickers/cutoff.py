@@ -14,7 +14,8 @@ starts. `refusal` is the rule, for a session at an instant:
 The claim is the model's own answer to `CLAIM_PROMPT`, asked by its exact ID
 in a lean session with no tools (`stockpicker.pickers.session`), whose own
 reported ID must be the one asked. The first `YYYY-MM` in the answer is the
-claim. It is asked once per model ID and cached in the data directory's
+claim. That session is not recorded: only its answer is kept, and its few
+tokens are in no report. It is asked once per model ID and cached in the data directory's
 `claims/`, one JSON line per model, filed under the instant of the session
 that asked:
 

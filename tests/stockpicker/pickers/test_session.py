@@ -199,33 +199,47 @@ def test_a_session_runs_in_the_workspace_with_stdin_closed(tmp_path: Path) -> No
     assert (event["cwd"], event["stdin"], event["claude"]) == (str(tmp_path), "", None)
 
 
-def test_a_refused_session_is_killed_at_its_init_event(tmp_path: Path) -> None:
-    # It would sleep long past the test, and write a file after its init event.
-    script = python(INIT + "time.sleep(0.5); open('late', 'w').close(); time.sleep(600)")
-    result = run_session(script, tmp_path, timedelta(minutes=10), lambda m: f"no {m}")
-    assert (result.outcome, result.model, result.refusal) == (Outcome.REFUSED, "m-1", "no m-1")
+def stat(pid: str) -> str:
+    """A process's state, as `ps` gives it."""
+    ps = ["ps", "-o", "stat=", "-p", pid]
+    return subprocess.run(ps, capture_output=True, text=True, check=True).stdout.strip()
+
+
+# An init event naming the session by its PID, so the guard can see its state.
+NAMED = (
+    "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': str(os.getpid())}),"
+    " flush=True); "
+)
+
+
+def test_a_refused_session_is_killed_while_paused_at_its_init_event(tmp_path: Path) -> None:
+    states: list[str] = []
+
+    def refuse(model: str) -> str | None:
+        states.append(stat(model))
+        return f"no {model}"
+
+    # Left running, it would sleep long past the test.
+    result = run_session(python(NAMED + "time.sleep(600)"), tmp_path, timedelta(minutes=10), refuse)
+    assert (result.outcome, result.refusal) == (Outcome.REFUSED, f"no {result.model}")
     assert result.exit is not None
-    assert result.duration_ms < 60_000
-    assert not (tmp_path / "late").exists()
+    (state,) = states
+    assert state.startswith("T"), state
 
 
 def test_the_session_is_paused_while_the_guard_decides_and_resumed_if_allowed(
     tmp_path: Path,
 ) -> None:
-    # The session names itself by its PID, so the guard can see its state.
-    named = "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': str(os.getpid())}),"
-    script = python(named + " flush=True); " + RESULT)
     states: list[str] = []
 
     def guard(model: str) -> str | None:
-        ps = ["ps", "-o", "stat=", "-p", model]
-        states.append(subprocess.run(ps, capture_output=True, text=True, check=True).stdout)
+        states.append(stat(model))
         return None
 
-    result = run_session(script, tmp_path, timedelta(seconds=30), guard)
+    result = run_session(python(NAMED + RESULT), tmp_path, timedelta(seconds=30), guard)
     assert result.outcome is Outcome.OK
     (state,) = states
-    assert state.strip().startswith("T"), state
+    assert state.startswith("T"), state
 
 
 def test_a_refusal_that_comes_after_the_timeout_still_refuses_the_session(
