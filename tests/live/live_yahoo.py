@@ -76,3 +76,32 @@ def test_a_symbol_yahoo_does_not_list_is_retried_then_reported(
     assert report.written.bars >= 3
     records = list(read_jsonl(data.partition_path("captures", report.finished)))
     assert records[-1]["missing"] == [NOWHERE]
+
+
+def test_a_recent_session_has_an_opening_price_inside_its_range(calendar: TradingCalendar) -> None:
+    now = utc_now()
+    source = YahooSource(calendar)
+    session = [
+        s for s in calendar.sessions_closing_after(now - timedelta(days=10)) if s.close < now
+    ][-1]
+    opens = source.opening_prices([AAPL, MSFT, NOWHERE], session.open)
+    assert set(opens) == {AAPL, MSFT}
+    fetched = source.fetch([AAPL, MSFT], session.open)
+    for symbol in (AAPL, MSFT):
+        (bar,) = [b for b in fetched[symbol].bars if b.event_time == session.close]
+        assert bar.low <= opens[symbol] <= bar.high
+    assert source.opening_prices([AAPL], now + timedelta(days=1)) == {}
+
+
+def test_a_large_cap_title_has_earnings_dates_reported_and_scheduled(
+    calendar: TradingCalendar,
+) -> None:
+    now = utc_now()
+    dates = YahooSource(calendar).earnings_dates([AAPL, NOWHERE])
+    assert set(dates) == {AAPL}
+    found = dates[AAPL]
+    assert list(found) == sorted(found)
+    assert len(found) >= 4
+    assert all(when.tzinfo == UTC for when in found)
+    reported = [when for when in found if when <= now]
+    assert now - max(reported) < timedelta(days=130)

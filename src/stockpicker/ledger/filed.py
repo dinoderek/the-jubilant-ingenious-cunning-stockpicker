@@ -1,10 +1,12 @@
 """Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`,
-resolved universes in `universes/`.
+resolved universes in `universes/`, price sets in `prices/`, fill prices in `fills/`,
+earnings dates in `earnings/`.
 
 A record too big for a ledger event, or shared by many runs, is filed, and an
 event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record
 is appended to the partition of the instant it is filed under (a transcript's
-tick as-of, a dossier's creation, a universe's instant), and added to the
+tick as-of, a dossier's creation, a universe's, price set's or fill prices' instant,
+an earnings record's fetch), and added to the
 SQLite index in the same step, so the index stays current. Lines are only ever
 appended, so a pointer never moves.
 
@@ -27,6 +29,9 @@ from stockpicker.core.records import append_jsonl, read_jsonl
 SESSIONS = "sessions"
 DOSSIERS = "dossiers"
 UNIVERSES = "universes"
+PRICES = "prices"
+FILLS = "fills"
+EARNINGS = "earnings"
 
 Match = Callable[[Mapping[str, Any]], bool]
 """Tells whether a filed record is the one a lookup wants."""

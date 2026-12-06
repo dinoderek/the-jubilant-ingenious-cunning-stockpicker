@@ -208,3 +208,21 @@ def test_a_snapshot_price_after_a_split_is_rounded_to_eight_places(store: Market
     view = store.snapshot([AAPL], OPEN_30 + HOUR, current=None)
     assert view.prices.prices == {AAPL: Decimal("33.33333333")}
     assert view.quotes[AAPL].price == Decimal("33.33333333")
+
+
+def test_ignoring_fetch_time_a_read_sees_bars_and_actions_fetched_after_the_instant(
+    store: MarketStore,
+) -> None:
+    store.write({AAPL: history(bar(CLOSE_27, "400"), bar(CLOSE_30, "101"))}, CLOSE_30 + HOUR, "f")
+    store.write({AAPL: history(bar(CLOSE_30, "102"), actions=[split(OPEN_30, "4")])}, CLOSE_02, "f")
+    as_of = CLOSE_30 + HOUR
+    assert closes(store.bars(AAPL, as_of)) == [(CLOSE_27, 400), (CLOSE_30, 101)]
+    assert closes(store.bars(AAPL, as_of, ignore_fetch_time=True)) == [
+        (CLOSE_27, 400),
+        (CLOSE_30, 102),
+    ]
+    # Its split took effect at the open, before the instant, so it adjusts the earlier bar.
+    adjusted = store.bars(AAPL, as_of, Adjustment.SPLITS, ignore_fetch_time=True)
+    assert closes(adjusted) == [(CLOSE_27, 100), (CLOSE_30, 102)]
+    # Event time still bounds the read.
+    assert closes(store.bars(AAPL, CLOSE_27 + HOUR, ignore_fetch_time=True)) == [(CLOSE_27, 400)]
