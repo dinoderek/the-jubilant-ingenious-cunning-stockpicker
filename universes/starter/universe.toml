@@ -1,0 +1,50 @@
+# The starter universe: ten large US titles on the NYSE calendar. Its members
+# and their dates are in members.toml.
+schema_version = 1
+calendar = "XNYS"
+# A past instant may be collected up to this far back.
+collection_window = "30d"
+
+# One tick per session at 08:30 New York, an hour before the 09:30 open.
+[cadence]
+before_open = "1h"
+decision_window = "1h"
+
+# Market data: a batch missing symbols is retried after 30s, then 60s; a symbol
+# with no stored bars is first fetched from 30 days back.
+[capture]
+retries = 2
+backoff = "30s"
+lookback = "30d"
+
+[research]
+concurrency = 4
+# filing: company filings; company: company press releases and investor pages;
+# news: news articles that show a publication date.
+sources = ["filing", "company", "news"]
+# How many ticks of feeds a research set serves.
+feed_lookback = 5
+
+[research.market_feed]
+model = "sonnet"
+effort = "medium"
+timeout = "15m"
+retries = 1
+
+[research.ticker_feed]
+model = "sonnet"
+effort = "medium"
+timeout = "15m"
+retries = 1
+
+[research.company_file]
+model = "sonnet"
+effort = "high"
+timeout = "30m"
+retries = 1
+
+[research.reviewer]
+model = "sonnet"
+effort = "medium"
+timeout = "15m"
+retries = 1

@@ -1,0 +1,16 @@
+# Who is in the starter universe. A member is in from `joined` up to `left`,
+# if it has left; the file answers from `valid_from`. A symbol added here joins
+# from the next tick: give it a `joined` instant after the last resolved one.
+valid_from = "2026-10-01T00:00:00Z"
+members = [
+    { symbol = "AAPL", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "MSFT", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "NVDA", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "AMZN", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "JPM", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "UNH", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "CVX", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "WMT", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "CAT", joined = "2026-10-01T00:00:00Z" },
+    { symbol = "DIS", joined = "2026-10-01T00:00:00Z" },
+]

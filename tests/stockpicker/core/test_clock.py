@@ -1,9 +1,11 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from stockpicker.core.calendar import Session, TradingCalendar
 from stockpicker.core.clock import (
+    BeforeOpenCadence,
     Clock,
     ClockError,
     IntervalCadence,
@@ -212,3 +214,51 @@ def test_an_interval_longer_than_a_session_ticks_at_most_once_a_session() -> Non
 def test_a_tick_value_from_the_clock_is_a_tick(nyse: TradingCalendar) -> None:
     (due,) = session_clock(nyse, utc(2026, 11, 24)).due(utc(2026, 11, 24, 22))
     assert isinstance(due.tick, Tick)
+
+
+def before_open_clock(calendar: TradingCalendar, start: datetime) -> Clock:
+    return Clock(calendar, BeforeOpenCadence(timedelta(hours=1)), WINDOW, start)
+
+
+def test_before_open_cadence_ticks_at_0830_new_york_across_daylight_saving(
+    nyse: TradingCalendar,
+) -> None:
+    due = before_open_clock(nyse, utc(2026, 3, 5)).due(utc(2026, 3, 10, 13))
+    new_york = [d.tick.as_of.astimezone(ZoneInfo("America/New_York")) for d in due]
+    assert [(t.month, t.day, t.hour, t.minute) for t in new_york] == [
+        (3, 5, 8, 30),
+        (3, 6, 8, 30),
+        (3, 9, 8, 30),  # the weekend skipped; daylight saving began on the 8th
+        (3, 10, 8, 30),
+    ]
+    assert [d.tick.as_of.hour for d in due] == [13, 13, 12, 12]
+
+
+def test_before_open_cadence_skips_a_holiday_and_ticks_once_per_session(
+    nyse: TradingCalendar,
+) -> None:
+    due = before_open_clock(nyse, utc(2026, 11, 25)).due(utc(2026, 12, 1))
+    assert [d.tick.as_of for d in due] == [
+        utc(2026, 11, 25, 13, 30),
+        utc(2026, 11, 27, 13, 30),  # Thanksgiving skipped; the early close keeps its open
+        utc(2026, 11, 30, 13, 30),
+    ]
+    assert due[-1].tick.next_due == utc(2026, 12, 1, 13, 30)
+
+
+def test_before_open_cadence_follows_a_late_open() -> None:
+    # Seoul opens at 09:00, but at 10:00 on the year's first session (2 January).
+    seoul = TradingCalendar("XKRX", utc(2025, 12, 29), utc(2026, 1, 31))
+    due = before_open_clock(seoul, utc(2025, 12, 29)).due(utc(2026, 1, 6))
+    assert [d.tick.as_of for d in due] == [
+        utc(2025, 12, 29, 23),  # 08:00 in Seoul on the 30th; the 31st is a holiday
+        utc(2026, 1, 2, 0),  # 09:00 in Seoul: one hour before the late open
+        utc(2026, 1, 4, 23),
+        utc(2026, 1, 5, 23),
+    ]
+
+
+@pytest.mark.parametrize("before_open", [timedelta(seconds=-1), timedelta(days=1)])
+def test_before_open_cadence_bounds_its_lead(before_open: timedelta) -> None:
+    with pytest.raises(ValueError, match="before_open"):
+        BeforeOpenCadence(before_open)

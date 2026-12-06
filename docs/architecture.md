@@ -8,13 +8,14 @@
 | --- | --- |
 | `core` | Types, config and the clock |
 | `data` | Market-data sources, capture, and the point-in-time store |
-| `ledger` | Append-only events, and queries over them |
+| `ledger` | Append-only events and queries over them |
 | `broker` | Pure: target weights to fills, with costs and constraints |
-| `pickers` | The picker interface, Claude CLI picker and baselines |
-| `research` | Each tick's research set and researcher sessions |
-| `runner` | Creates runs, and runs their due ticks |
+| `pickers` | Picker interface, Claude picker and baselines |
+| `research` | Research sets and researcher sessions |
+| `universe` | Universes, resolved by instant |
+| `runner` | Creates runs and ticks them |
 | `report` | Equity and token use, from the ledger alone |
-| `cli` | The `sp` command line |
+| `cli` | The `sp` commands |
 
 ## Layers
 
@@ -47,5 +48,5 @@ layer never knows what drives it.
 - **Experiments are directories.** `experiments/<name>/` holds a TOML config
   and its prompt; no code. Runs follow the current config; each decision
   records its fingerprint.
-- **Data stays out of the repo,** in `$STOCKPICKER_DATA`: append-only files
-  in time partitions, with a rebuildable SQLite index.
+- **Data stays out of the repo,** in `$STOCKPICKER_DATA`: append-only
+  time-partitioned files and a rebuildable SQLite index.
