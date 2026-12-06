@@ -7,12 +7,12 @@ expected, so a config author sees which line to fix.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from stockpicker.core.timeutil import parse_duration
+from stockpicker.core.timeutil import parse_duration, parse_instant
 
 
 class ConfigError(Exception):
@@ -37,6 +37,10 @@ class Table:
     def path(self) -> str:
         """The table's dotted key, empty for the top level."""
         return self._path
+
+    def __contains__(self, key: str) -> bool:
+        """Whether the table holds the key: for reading a key that may be left out."""
+        return key in self._data
 
     def fail(self, key: str, problem: str) -> ConfigError:
         """A ConfigError for a key of this table."""
@@ -97,6 +101,16 @@ class Table:
         except ValueError as error:
             raise self.fail(key, str(error)) from error
 
+    def instant(self, key: str) -> datetime:
+        """An instant written as UTC text, such as `"2026-12-03T21:15:00Z"`."""
+        value = self._take(key)
+        if not isinstance(value, str):
+            raise self.fail(key, f'expected an instant like "2026-12-03T21:15:00Z", got {value!r}')
+        try:
+            return parse_instant(value)
+        except ValueError as error:
+            raise self.fail(key, str(error)) from error
+
     def strings(self, key: str) -> tuple[str, ...]:
         """A non-empty list of strings."""
         value = self._take(key)
@@ -111,6 +125,14 @@ class Table:
             raise self.fail(key, f"expected a table, got {value!r}")
         dotted = f"{self._path}.{key}" if self._path else key
         return Table(value, self._source, dotted)
+
+    def tables(self, key: str) -> list[Table]:
+        """A non-empty list of tables, each named by its dotted key and position."""
+        value = self._take(key)
+        if not isinstance(value, list) or not value or not all(isinstance(t, dict) for t in value):
+            raise self.fail(key, f"expected a non-empty list of tables, got {value!r}")
+        dotted = f"{self._path}.{key}" if self._path else key
+        return [Table(item, self._source, f"{dotted}[{i}]") for i, item in enumerate(value)]
 
     def rest(self) -> dict[str, Any]:
         """Every key nobody has read yet, with its value; they then count as read."""

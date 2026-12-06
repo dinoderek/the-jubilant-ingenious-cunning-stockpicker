@@ -6,12 +6,13 @@
 
 | Path | Holds |
 | --- | --- |
-| `dev` | The one developer script; it starts `devtools` on the pinned Python |
+| `dev` | The developer script: starts `devtools` on the pinned Python |
 | `devtools/` | The `./dev` verbs, the lane runner, baselines and the gate checks (`devtools/checks/`) |
-| `src/stockpicker/` | The harness, one package per layer |
+| `src/stockpicker/` | The harness |
 | `experiments/` | One directory per experiment: `experiment.toml` and its prompt |
-| `tests/` | Tests, mirroring the code: `tests/devtools/`, `tests/stockpicker/` |
-| `typings/` | Type stubs for untyped dependencies, on mypy's path |
+| `universes/` | One directory per universe: `universe.toml` and `members.toml` |
+| `tests/` | Tests, mirroring the code |
+| `typings/` | Type stubs for untyped dependencies |
 | `scripts/` | Registries: lanes, import rules, doc budgets, and `scripts/baselines/` |
 | `docs/` | Persistent docs, indexed in `AGENTS.md` |
 | `.github/` | CI and the PR template |

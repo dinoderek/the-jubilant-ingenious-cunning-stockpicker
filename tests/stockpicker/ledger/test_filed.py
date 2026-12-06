@@ -1,13 +1,23 @@
-"""Filed records: transcripts and dossiers, by instant and pointer, indexed as written."""
+"""Filed records: by instant and pointer, indexed as written, and filed once by key."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from stockpicker.core.datadir import DataDir, partition_index
 from stockpicker.core.index import current_index, rebuild_index
-from stockpicker.ledger.filed import FiledError, read_transcript, record_transcript
+from stockpicker.ledger.filed import (
+    UNIVERSES,
+    FiledError,
+    file_once,
+    find_filed,
+    read_filed,
+    read_transcript,
+    record_transcript,
+)
 
 AT = datetime(2026, 12, 1, 21, 15, tzinfo=UTC)
 
@@ -50,3 +60,31 @@ def test_a_pointer_to_nothing_is_an_error(tmp_path: Path, pointer: str) -> None:
     assert partition_index(AT) == 2969
     with pytest.raises(FiledError, match="no sessions record at"):
         read_transcript(data, pointer)
+
+
+def test_a_record_keyed_by_its_inputs_is_filed_once(tmp_path: Path) -> None:
+    data = DataDir(tmp_path)
+
+    def is_a(record: Mapping[str, Any]) -> bool:
+        return record.get("key") == "a"
+
+    assert find_filed(data, UNIVERSES, AT, is_a) is None
+    first = file_once(data, UNIVERSES, AT, {"key": "a", "n": 1}, is_a)
+    other = file_once(data, UNIVERSES, AT, {"key": "b"}, lambda r: r.get("key") == "b")
+    size = data.partition_path(UNIVERSES, AT).stat().st_size
+    again = file_once(data, UNIVERSES, AT, {"key": "a", "n": 2}, is_a)
+    assert again == first
+    assert again.record == {"key": "a", "n": 1}
+    assert other.pointer.endswith(":2")
+    assert data.partition_path(UNIVERSES, AT).stat().st_size == size
+    assert read_filed(data, UNIVERSES, first.pointer) == {"key": "a", "n": 1}
+    assert find_filed(data, UNIVERSES, AT + timedelta(days=30), is_a) is None
+
+
+def test_filing_once_keeps_the_index_current(tmp_path: Path) -> None:
+    data = DataDir(tmp_path)
+    rebuild_index(data)
+    file_once(data, UNIVERSES, AT, {"key": "a"}, lambda record: True)
+    before = data.index_path.stat().st_ino
+    current_index(data)
+    assert data.index_path.stat().st_ino == before

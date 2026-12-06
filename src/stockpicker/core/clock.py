@@ -61,7 +61,30 @@ class IntervalCadence:
         return timedelta(0)
 
 
-Cadence = SessionCadence | IntervalCadence
+@dataclass(frozen=True)
+class BeforeOpenCadence:
+    """One tick per trading session, a duration before its open.
+
+    The open is the calendar's, as an instant: it follows daylight saving and any
+    late open the calendar holds.
+    """
+
+    before_open: timedelta
+
+    def __post_init__(self) -> None:
+        if not timedelta(0) <= self.before_open < timedelta(days=1):
+            raise ValueError("before_open must be at least zero and under one day")
+
+    def instants(self, session: Session) -> Iterator[datetime]:
+        """The session's tick instants."""
+        yield session.open - self.before_open
+
+    def lookback(self) -> timedelta:
+        """How far before an instant a session may close and still tick after it."""
+        return timedelta(0)
+
+
+Cadence = SessionCadence | IntervalCadence | BeforeOpenCadence
 
 
 @dataclass(frozen=True)

@@ -8,13 +8,14 @@
 | --- | --- |
 | `core` | Types, config and the clock |
 | `data` | Market-data sources, capture, and the point-in-time store |
-| `ledger` | Append-only events, and queries over them |
+| `ledger` | Append-only events and queries over them |
 | `broker` | Pure: target weights to fills, with costs and constraints |
-| `pickers` | The picker interface, Claude CLI picker and baselines |
+| `pickers` | The picker interface, Claude picker and baselines |
 | `research` | Each tick's research set and researcher sessions |
-| `runner` | Creates runs, and runs their due ticks |
+| `universe` | Universes, resolved by instant |
+| `runner` | Creates runs and ticks them |
 | `report` | Equity and token use, from the ledger alone |
-| `cli` | The `sp` command line |
+| `cli` | The `sp` commands |
 
 ## Layers
 
@@ -40,7 +41,7 @@ layer never knows what drives it.
   briefing, snapshot and research into weighted orders and notes.
 - **Pushed research.** Each tick fixes one research set per experiment: the
   latest immutable dossier on the market and each symbol, regenerated past
-  its maximum age. Pickers cannot request it.
+  its maximum age.
 - **Lean sessions.** A picker session gets only file tools in a fresh
   workspace of copies; a researcher's, only web search, web fetch and file
   writing.

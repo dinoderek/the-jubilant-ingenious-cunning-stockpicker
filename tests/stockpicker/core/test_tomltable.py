@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -47,6 +47,11 @@ def test_reads_typed_keys() -> None:
         (lambda t: t.strings("k"), {"k": [1]}, "non-empty list"),
         (lambda t: t.choice("k", ("a", "b")), {"k": "c"}, "one of a, b"),
         (lambda t: t.table("k"), {"k": 1}, "expected a table"),
+        (lambda t: t.instant("k"), {"k": 5}, "expected an instant"),
+        (lambda t: t.instant("k"), {"k": "2026-12-03T21:15:00+01:00"}, "must end in Z"),
+        (lambda t: t.instant("k"), {"k": "yesterdayZ"}, "not an ISO 8601"),
+        (lambda t: t.tables("k"), {"k": []}, "non-empty list of tables"),
+        (lambda t: t.tables("k"), {"k": [{"a": 1}, 2]}, "non-empty list of tables"),
     ],
 )
 def test_bad_values_raise_a_config_error_naming_file_and_key(
@@ -78,3 +83,14 @@ def test_rest_takes_every_unread_key_and_the_table_says_where_it_is() -> None:
     assert t.rest() == {}
     t.done()
     assert (t.source, t.path) == (SOURCE, "baselines.b")
+
+
+def test_reads_an_instant_a_list_of_tables_and_an_optional_key() -> None:
+    t = table(at="2026-12-03T21:15:00Z", rows=[{"a": 1}, {"a": 2, "b": 3}])
+    assert t.instant("at") == datetime(2026, 12, 3, 21, 15, tzinfo=UTC)
+    rows = t.tables("rows")
+    assert [row.integer("a", 0) for row in rows] == [1, 2]
+    assert ["b" in row for row in rows] == [False, True]
+    with pytest.raises(ConfigError, match=r"rows\[1\]\.b: unknown key"):
+        rows[1].done()
+    t.done()

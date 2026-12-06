@@ -162,7 +162,7 @@ def load_experiment(directory: Path) -> ExperimentConfig:
         runs=runs,
         universe=_universe(top.table("universe")),
         timing=_timing(top.table("cadence")),
-        capture=_capture(top.table("capture")),
+        capture=read_capture(top.table("capture")),
         portfolio=_portfolio(top.table("portfolio")),
         dossier_max_age=_dossier_max_age(top.table("research")),
         picker=picker,
@@ -227,7 +227,8 @@ def _timing(table: Table) -> Timing:
     return Timing(cadence=cadence, decision_window=window)
 
 
-def _capture(table: Table) -> CaptureSettings:
+def read_capture(table: Table) -> CaptureSettings:
+    """A whole `[capture]` table."""
     backoff = table.duration("backoff")
     lookback = table.duration("lookback")
     if lookback <= timedelta(0):
@@ -275,7 +276,7 @@ def _dossier_max_age(table: Table) -> timedelta:
 
 def _picker(table: Table, runs: int) -> tuple[Agent, RunSpec]:
     kind = _kind(table)
-    agent = _read_agent(table)
+    agent = read_agent(table)
     spec = RunSpec(PICKER, kind, runs, False, table.rest(), table.source, PICKER)
     return agent, spec
 
@@ -302,7 +303,8 @@ def _kind(table: Table) -> str:
     return kind
 
 
-def _read_agent(table: Table) -> Agent:
+def read_agent(table: Table) -> Agent:
+    """A session's `model`, `effort`, `timeout` and `retries` keys; other keys are left unread."""
     timeout = table.duration("timeout")
     if timeout <= timedelta(0):
         raise table.fail("timeout", "must be positive")
@@ -315,7 +317,7 @@ def _read_agent(table: Table) -> Agent:
 
 
 def _researcher(table: Table) -> Researcher:
-    agent = _read_agent(table)
+    agent = read_agent(table)
     researcher = Researcher(agent=agent, concurrency=table.integer("concurrency", 1))
     table.done()
     return researcher

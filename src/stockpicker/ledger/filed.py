@@ -1,16 +1,22 @@
-"""Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`.
+"""Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`,
+resolved universes in `universes/`.
 
-A transcript or a dossier is too big for a ledger event, so an event holds a
-pointer to it instead: `<kind>/<partition file>:<line>`. A record is appended
-to the partition of the instant it is filed under (a transcript's tick as-of,
-a dossier's creation), and added to the SQLite index in the same step, so the
-index stays current. Lines are only ever appended, so a pointer never moves.
+A record too big for a ledger event, or shared by many runs, is filed, and an
+event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record
+is appended to the partition of the instant it is filed under (a transcript's
+tick as-of, a dossier's creation, a universe's instant), and added to the
+SQLite index in the same step, so the index stays current. Lines are only ever
+appended, so a pointer never moves.
+
+A record keyed by its inputs is filed once (`file_once`): a stage looks it up
+by those inputs in the partition of its instant, and files it only if absent.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -20,24 +26,68 @@ from stockpicker.core.records import append_jsonl, read_jsonl
 
 SESSIONS = "sessions"
 DOSSIERS = "dossiers"
+UNIVERSES = "universes"
+
+Match = Callable[[Mapping[str, Any]], bool]
+"""Tells whether a filed record is the one a lookup wants."""
 
 
 class FiledError(Exception):
     """A pointer that names no filed record."""
 
 
+@dataclass(frozen=True)
+class FiledRecord:
+    """A filed record and its pointer."""
+
+    pointer: str
+    record: Mapping[str, Any]
+
+
 def file_record(data: DataDir, kind: str, at: datetime, record: Mapping[str, Any]) -> str:
     """Appends one record of a JSON Lines kind, filed under `at`; returns its pointer."""
+    with index_lock(data):
+        return _append(data, kind, at, record)
+
+
+def find_filed(data: DataDir, kind: str, at: datetime, match: Match) -> FiledRecord | None:
+    """The first record of `kind` filed under `at`'s partition that `match` accepts."""
+    path = data.partition_path(kind, at)
+    if not path.is_file():
+        return None
+    for line, record in enumerate(read_jsonl(path), start=1):
+        if match(record):
+            return FiledRecord(f"{kind}/{path.name}:{line}", record)
+    return None
+
+
+def file_once(
+    data: DataDir, kind: str, at: datetime, record: Mapping[str, Any], match: Match
+) -> FiledRecord:
+    """The record `match` finds filed under `at`; if there is none, files `record` first.
+
+    The lookup and the append happen under `index_lock`, so two writers never file the
+    same record twice. A record already there is returned as it was filed, and nothing
+    is written.
+    """
+    with index_lock(data):
+        found = find_filed(data, kind, at, match)
+        if found is not None:
+            return found
+        return FiledRecord(_append(data, kind, at, record), dict(record))
+
+
+def _append(data: DataDir, kind: str, at: datetime, record: Mapping[str, Any]) -> str:
+    """Appends and indexes one record; the caller holds `index_lock`."""
     partition = partition_index(at)
     path = data.partition_file(kind, partition)
-    with index_lock(data):
-        connection = sqlite3.connect(current_index(data, held=True), autocommit=False)
-        try:
-            append_jsonl(path, record)
-            line = index_record(connection, data, kind, partition, record)
-            connection.commit()
-        finally:
-            connection.close()
+    connection = sqlite3.connect(current_index(data, held=True), autocommit=False)
+    try:
+        append_jsonl(path, record)
+        line = index_record(connection, data, kind, partition, record)
+        connection.commit()
+    finally:
+        connection.close()
     return f"{kind}/{path.name}:{line}"
 
 

@@ -29,6 +29,7 @@ KINDS: Mapping[str, str] = {
     "captures": "jsonl",
     "dossiers": "jsonl",
     "sessions": "jsonl",
+    "universes": "jsonl",
 }
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 PARTITION_DIGITS = 8
