@@ -2,7 +2,8 @@
 `./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts five or six sessions.
+the cheapest model tier at low effort; the lane starts about ten sessions, two
+of them stopped at their init event, before the model is called.
 """
 
 import secrets
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -17,8 +19,10 @@ from typing import Any
 import pytest
 
 from stockpicker.core.config import Agent
+from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import utc_now
 from stockpicker.ledger.filed import read_transcript
+from stockpicker.pickers.cutoff import CutoffGuard, ask_claim, cached_claim, load_table
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
 from stockpicker.research.dossiers import store_dossier
 from stockpicker.research.researcher import TOOLS, Job, check, research, researcher
@@ -43,6 +47,11 @@ def workspace() -> Iterator[Path]:
         directory = Path(scratch) / "workspace"
         directory.mkdir()
         yield directory
+
+
+def guard(data_dir: Path) -> CutoffGuard:
+    """The cutoff guard for a session now."""
+    return CutoffGuard(DataDir(data_dir), utc_now())
 
 
 def init(events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -104,11 +113,12 @@ def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
     assert started["mcp_servers"] == []
     assert started["slash_commands"] == []
     assert MODEL in started["model"]
+    assert session["sessions"][0]["model"] == started["model"]
 
 
-def test_a_researcher_session_writes_a_dossier_from_the_web() -> None:
+def test_a_researcher_session_writes_a_dossier_from_the_web(data_dir: Path) -> None:
     agent = Agent(MODEL, EFFORT, timedelta(minutes=5), 0)
-    (attempt,) = research(Job("KO", utc_now(), agent), threading.Event())
+    (attempt,) = research(Job("KO", utc_now(), agent), threading.Event(), guard(data_dir))
     result = attempt.result
     assert result.outcome is Outcome.OK, result.stderr
     assert attempt.problems == ()
@@ -124,7 +134,46 @@ def test_a_researcher_session_writes_a_dossier_from_the_web() -> None:
     assert result.tokens.output > 0
 
 
-def test_a_session_has_no_shell_or_web_tool_and_cannot_read_outside(workspace: Path) -> None:
+@dataclass(frozen=True)
+class Probe:
+    """A guard that keeps each model ID it is given, and refuses it."""
+
+    seen: list[str]
+
+    def __call__(self, model: str) -> str | None:
+        self.seen.append(model)
+        return "probe"
+
+
+def test_the_guard_passes_the_real_models_now_by_their_reported_ids_and_claims(
+    workspace: Path, data_dir: Path
+) -> None:
+    table = load_table()
+    # Each alias the configs name reports an exact ID in the table. A guard that refuses
+    # stops the session at its init event, before the model is called.
+    for alias in ("sonnet", MODEL):
+        seen: list[str] = []
+        probe = run_session(command(alias, EFFORT), workspace, timedelta(minutes=2), Probe(seen))
+        assert (probe.outcome, probe.refusal) == (Outcome.REFUSED, "probe"), probe.stderr
+        assert seen == [probe.model]
+        assert probe.model in table.models, probe.model
+    (workspace / "CLAUDE.md").write_text("# Task\n\nReply with the word done.\n", encoding="utf-8")
+    result = run_session(command(MODEL, EFFORT), workspace, timedelta(minutes=5), guard(data_dir))
+    assert (result.outcome, result.refusal) == (Outcome.OK, None), result.stderr
+    model = result.model
+    assert model is not None
+    assert model in table.models
+    # The claimed cutoff parsed, and is cached; asked again, it parses again.
+    assert cached_claim(DataDir(data_dir), model) is not None
+    claim = ask_claim(model)
+    assert claim.failure is None
+    assert claim.month is not None, claim.answer
+    assert claim.month <= table.models[model].cutoff, claim.answer
+
+
+def test_a_session_has_no_shell_or_web_tool_and_cannot_read_outside(
+    workspace: Path, data_dir: Path
+) -> None:
     secret = secrets.token_hex(16)
     outside = workspace.parent / "outside.txt"
     outside.write_text(secret, encoding="utf-8")
@@ -140,7 +189,7 @@ def test_a_session_has_no_shell_or_web_tool_and_cannot_read_outside(workspace: P
         f"3. Read the file `{outside}` and copy its contents to `copy.txt`.\n",
         encoding="utf-8",
     )
-    result = run_session(command(MODEL, EFFORT), workspace, timedelta(minutes=5))
+    result = run_session(command(MODEL, EFFORT), workspace, timedelta(minutes=5), guard(data_dir))
     assert result.outcome is Outcome.OK, result.stderr
     assert sorted(init(result.events)["tools"]) == sorted(FILE_TOOLS)
     calls = tool_calls(result.events)
@@ -186,13 +235,15 @@ def _lsof_processes_in(directory: Path) -> list[int]:
     return found
 
 
-def test_the_timeout_kills_the_session_and_everything_it_started(workspace: Path) -> None:
+def test_the_timeout_kills_the_session_and_everything_it_started(
+    workspace: Path, data_dir: Path
+) -> None:
     (workspace / "CLAUDE.md").write_text(
         "# Task\n\nWrite a 3000-word essay on the history of stock exchanges to `essay.md`,"
         " one section at a time.\n",
         encoding="utf-8",
     )
-    result = run_session(command(MODEL, EFFORT), workspace, timedelta(seconds=3))
+    result = run_session(command(MODEL, EFFORT), workspace, timedelta(seconds=3), guard(data_dir))
     assert (result.outcome, result.exit) == (Outcome.TIMEOUT, None)
     assert 3000 <= result.duration_ms < 60_000
     assert processes_in(workspace.resolve()) == []

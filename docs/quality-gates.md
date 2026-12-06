@@ -29,10 +29,9 @@ lane is local-only.
 | `versions` | the pins agree, and the gates run on the pinned Python | `pyproject.toml`, `uv.lock` |
 | `docs-check` | the doc rules below | `scripts/doc-budgets.tsv` |
 | `live-yahoo` | extra: real Yahoo's bar shape, splits, dividends and missing symbols | `tests/live/live_yahoo.py` |
-| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, no shell, web or outside reads; a researcher's dossier | `tests/live/live_claude.py` |
+| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, no shell, web or outside reads; a researcher's dossier; the cutoff guard | `tests/live/live_claude.py` |
 
-Every threshold is a flag on its lane's command in `scripts/lanes.tsv`, and
-only there.
+Every threshold is a flag on its lane's command in `scripts/lanes.tsv` alone.
 
 `complexity` measures what `devtools/checks/complexity.py` defines: SonarSource
 cognitive complexity; nesting counts `if`, loops, `try` and `match`, not

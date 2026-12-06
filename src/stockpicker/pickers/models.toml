@@ -1,0 +1,15 @@
+# The cutoff table: every exact model ID a Claude session may report, with its
+# published knowledge cutoff month and the page that publishes it. A session is
+# refused unless its tick instant is later than the end of that month plus
+# `margin`. How the guard uses it: docs/pipeline.md.
+margin = "30d"
+
+[[models]]
+id = "claude-sonnet-5-5"
+cutoff = "2026-06"
+source = "https://platform.claude.com/docs/en/models/overview"
+
+[[models]]
+id = "claude-haiku-5-5"
+cutoff = "2026-06"
+source = "https://platform.claude.com/docs/en/models/overview"

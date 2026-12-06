@@ -1,6 +1,6 @@
 # Pipeline
 
-> **Owns:** the pipeline's layouts, ID rules and invariants: universes, and how each stage stores and reuses its output. **Not here:** the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
+> **Owns:** the pipeline's layouts, ID rules and invariants: universes, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
 
 ## Content IDs
 
@@ -55,3 +55,29 @@ instant; its schema is in the builder's docstring.
 A lookup by universe and instant reads only that partition. The ID is
 `content_id` of the name and the sorted symbols, so instants with the same
 members share it.
+
+## Cutoff guard
+
+Every Claude session, picker, researcher or reviewer, runs through
+`run_session` in `src/stockpicker/pickers/session.py`, which takes a guard;
+callers pass `CutoffGuard` from `src/stockpicker/pickers/cutoff.py`, at the
+session's tick instant. The guard reads the exact model ID from the CLI's
+`system` init event, which comes before the model is called, and a refusal
+kills the session there. The config's alias is never looked up.
+
+- **The table** is `src/stockpicker/pickers/models.toml`: each exact model
+  ID with its published cutoff month and the page that publishes it, and the
+  `margin`. A month ends when the next one starts. A model a config starts
+  using needs a row, with its source, before its sessions run.
+- **The rule.** A session is refused when its ID is not in the table, when
+  the tick instant is not later than the cutoff month's end plus the margin,
+  or when the model claims a later cutoff month than the table's. An earlier
+  or equal claim is ignored.
+- **The claim** is the model's own answer, asked once per model ID by its
+  exact ID in a session with no tools, and cached in the data directory's
+  claims. A failed question, or an answer with no `YYYY-MM` in it,
+  refuses the session and caches nothing.
+- **A refusal is final for the tick.** It is not retried; the picker holds,
+  or the research job fails, with a reason naming the model ID, its cutoff
+  and the instant, and nothing the session wrote is used. Each recorded
+  session carries the `model` it reported.
