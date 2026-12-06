@@ -179,3 +179,128 @@ def test_a_dividend_refetched_after_a_split_rebuilds_its_stored_amount(
     assert fetched.actions[1] == CorporateAction(
         ActionKind.DIVIDEND, datetime(2026, 11, 27, 14, 30, tzinfo=UTC), Decimal("0.82")
     )
+
+
+def opens(calendar: TradingCalendar, rows: list[Row], now: datetime = NOW) -> dict[Symbol, Decimal]:
+    yahoo_source = YahooSource(calendar, now=lambda: now, history=lambda symbol, start: rows)
+    return yahoo_source.opening_prices([AAPL], OPEN_30)
+
+
+def test_the_opening_price_is_the_open_of_the_sessions_row(calendar: TradingCalendar) -> None:
+    rows: list[Row] = [(label(27), row(100.0)), (label(30), {**row(101.0), "Open": 100.25})]
+    assert opens(calendar, rows) == {AAPL: Decimal("100.25")}
+
+
+def test_an_opening_price_is_as_traded_whatever_splits_came_later(
+    calendar: TradingCalendar,
+) -> None:
+    # Yahoo serves history adjusted for a later two-for-one split: the 30th's open of 50.0
+    # was 100 as traded. The split going ex on the 30th itself is not undone.
+    rows: list[Row] = [
+        (label(30), {**row(51.0), "Open": 50.0}),
+        (label(1, 12), {**row(52.0), "Stock Splits": 2.0}),
+        (label(2, 12), row(53.0)),
+    ]
+    assert opens(calendar, rows) == {AAPL: Decimal(100)}
+    same_day: list[Row] = [(label(30), {**row(51.0), "Open": 50.0, "Stock Splits": 2.0})]
+    assert opens(calendar, same_day) == {AAPL: Decimal(50)}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [(label(27), row(100.0))],  # no row for the session
+        [(label(30), {**row(101.0), "Open": NAN})],
+        [(label(30), {**row(101.0), "Open": 0.0})],
+        [(label(26), row(100.0))],  # a holiday label names no session
+    ],
+)
+def test_a_symbol_without_an_open_for_the_session_is_absent(
+    calendar: TradingCalendar, rows: list[Row]
+) -> None:
+    assert opens(calendar, rows) == {}
+
+
+def test_nothing_is_returned_before_the_session_has_opened(calendar: TradingCalendar) -> None:
+    asked: list[Symbol] = []
+
+    def fetch(symbol: Symbol, start: datetime) -> list[Row]:
+        asked.append(symbol)
+        return ROWS
+
+    early = YahooSource(calendar, now=lambda: OPEN_30 - timedelta(seconds=1), history=fetch)
+    assert early.opening_prices([AAPL], OPEN_30) == {}
+    assert asked == []
+    on_time = YahooSource(calendar, now=lambda: OPEN_30, history=fetch)
+    assert on_time.opening_prices([AAPL], OPEN_30) == {AAPL: Decimal(101)}
+
+
+def test_each_symbols_open_is_its_own(calendar: TradingCalendar) -> None:
+    by_symbol: dict[Symbol, list[Row]] = {
+        AAPL: [(label(30), {**row(101.0), "Open": 100.5})],
+        Symbol("KO"): [],
+    }
+    yahoo_source = YahooSource(
+        calendar, now=lambda: NOW, history=lambda symbol, start: by_symbol[symbol]
+    )
+    assert yahoo_source.opening_prices([AAPL, Symbol("KO")], OPEN_30) == {AAPL: Decimal("100.5")}
+
+
+def test_earnings_dates_are_each_symbols_sorted_and_a_symbol_with_none_is_absent(
+    calendar: TradingCalendar,
+) -> None:
+    july = datetime(2026, 7, 30, 20, tzinfo=UTC)
+    november = datetime(2026, 11, 2, 21, tzinfo=UTC)
+    listed = {AAPL: [november, july], Symbol("KO"): []}
+    yahoo_source = YahooSource(
+        calendar, now=lambda: NOW, history=lambda s, t: [], earnings=lambda s: listed[s]
+    )
+    assert yahoo_source.earnings_dates([AAPL, Symbol("KO")]) == {AAPL: (july, november)}
+
+
+class FakeEarningsFrame:
+    def __init__(self, dates: list[datetime]):
+        self.dates = dates
+
+    def to_dict(self, orient: str) -> dict[object, Mapping[str, float]]:
+        assert orient == "index"
+        return {FakeTimestamp(when): {"EPS Estimate": 1.0} for when in self.dates}
+
+
+class FakeEarningsTicker:
+    asked: ClassVar[list[tuple[str, dict[str, object]]]] = []
+    result: ClassVar[FakeEarningsFrame | None] = None
+    raises: ClassVar[Exception | None] = None
+
+    def __init__(self, symbol: str):
+        self.symbol = symbol
+
+    def get_earnings_dates(self, **options: object) -> FakeEarningsFrame | None:
+        FakeEarningsTicker.asked.append((self.symbol, options))
+        if FakeEarningsTicker.raises:
+            raise FakeEarningsTicker.raises
+        return FakeEarningsTicker.result
+
+
+def test_yahoo_earnings_converts_new_york_times_to_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("yfinance.Ticker", FakeEarningsTicker)
+    FakeEarningsTicker.asked, FakeEarningsTicker.raises = [], None
+    FakeEarningsTicker.result = FakeEarningsFrame(
+        [datetime(2026, 11, 2, 16, tzinfo=NEW_YORK), datetime(2026, 7, 30, 16, tzinfo=NEW_YORK)]
+    )
+    assert yahoo.yahoo_earnings(AAPL) == [
+        datetime(2026, 11, 2, 21, tzinfo=UTC),
+        datetime(2026, 7, 30, 20, tzinfo=UTC),
+    ]
+    assert FakeEarningsTicker.asked == [("AAPL", {"limit": 16})]
+
+
+@pytest.mark.parametrize("error", [None, OSError("reset"), YFException("rate limited")])
+def test_an_unknown_symbol_or_a_failed_request_gives_no_dates(
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> None:
+    monkeypatch.setattr("yfinance.Ticker", FakeEarningsTicker)
+    FakeEarningsTicker.asked, FakeEarningsTicker.raises = [], error
+    FakeEarningsTicker.result = None
+    assert yahoo.yahoo_earnings(AAPL) == []

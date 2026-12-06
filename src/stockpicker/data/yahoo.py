@@ -5,7 +5,9 @@ in `typings/yfinance/` declare the part used here. Yahoo labels a daily bar with
 its session's date and serves every price, volume and dividend already adjusted
 for the splits it knows of at fetch time; this module turns the label into the
 session's close and multiplies the split adjustment back out, so what it returns
-is raw.
+is raw. A session's opening price is the `Open` of its daily row, which Yahoo
+serves for the current session once it has opened; earnings dates are the ones
+Yahoo lists today.
 """
 
 from __future__ import annotations
@@ -28,11 +30,14 @@ Row = tuple[datetime, Mapping[str, float]]
 """One row of Yahoo's daily history: the bar's label, and its columns by name."""
 History = Callable[[Symbol, datetime], list[Row]]
 """Fetches a symbol's rows from a start instant to now."""
+Earnings = Callable[[Symbol], list[datetime]]
+"""Fetches the earnings dates Yahoo lists for a symbol, as instants."""
 
 PRICE = Decimal("0.0001")
 AMOUNT = Decimal("0.000001")
 _PRICES = ("Open", "High", "Low", "Close")
 _LABEL_SLACK = timedelta(days=1)
+_EARNINGS_LIMIT = 16
 
 # yfinance logs every symbol it cannot find; capture reports missing symbols itself.
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
@@ -53,8 +58,22 @@ def yahoo_history(symbol: Symbol, start: datetime) -> list[Row]:
     return [(label.to_pydatetime(), row) for label, row in frame.to_dict(orient="index").items()]
 
 
+def yahoo_earnings(symbol: Symbol) -> list[datetime]:
+    """The earnings dates Yahoo lists for the symbol, reported and scheduled, as UTC instants.
+
+    An unknown symbol, or a failed request, gives none.
+    """
+    try:
+        frame = yfinance.Ticker(symbol).get_earnings_dates(limit=_EARNINGS_LIMIT)
+    except YFException, OSError:
+        return []
+    if frame is None:
+        return []
+    return [label.to_pydatetime().astimezone(UTC) for label in frame.to_dict(orient="index")]
+
+
 class YahooSource:
-    """Daily bars, splits and dividends from Yahoo Finance, made raw."""
+    """Daily bars, splits, dividends, opening prices and earnings dates from Yahoo Finance."""
 
     name = "yahoo"
 
@@ -63,11 +82,13 @@ class YahooSource:
         calendar: TradingCalendar,
         now: Callable[[], datetime] = utc_now,
         history: History = yahoo_history,
+        earnings: Earnings = yahoo_earnings,
     ):
         """`calendar` must cover every session from the earliest start asked for."""
         self._calendar = calendar
         self._now = now
         self._history = history
+        self._earnings = earnings
 
     def fetch(self, symbols: Sequence[Symbol], start: datetime) -> Mapping[Symbol, SymbolHistory]:
         """See `Source.fetch`. A symbol Yahoo returns no rows for is absent."""
@@ -78,6 +99,39 @@ class YahooSource:
             if rows:
                 fetched[symbol] = self._convert(rows, start, self._now())
         return fetched
+
+    def opening_prices(
+        self, symbols: Sequence[Symbol], session_open: datetime
+    ) -> dict[Symbol, Decimal]:
+        """See `OpeningPrices`. A symbol whose row for the session has no positive open
+        is absent, as is every symbol before the session has opened."""
+        require_utc(session_open, "session_open")
+        if session_open > self._now():
+            return {}
+        opens: dict[Symbol, Decimal] = {}
+        for symbol in symbols:
+            price = self._opening_price(self._history(symbol, session_open), session_open)
+            if price is not None:
+                opens[symbol] = price
+        return opens
+
+    def earnings_dates(self, symbols: Sequence[Symbol]) -> dict[Symbol, tuple[datetime, ...]]:
+        """See `EarningsDates`. A symbol Yahoo lists no dates for is absent."""
+        found = {symbol: tuple(sorted(self._earnings(symbol))) for symbol in symbols}
+        return {symbol: dates for symbol, dates in found.items() if dates}
+
+    def _opening_price(self, rows: list[Row], session_open: datetime) -> Decimal | None:
+        """The raw open of the session opening at `session_open`, from its daily row."""
+        dated = [(s, row) for label, row in rows if (s := self._session(label)) is not None]
+        ours = next((row for s, row in dated if s.open == session_open), None)
+        if ours is None or not _positive(ours.get("Open")):
+            return None
+        splits = [
+            CorporateAction(ActionKind.SPLIT, s.open, _amount(row["Stock Splits"]))
+            for s, row in dated
+            if _positive(row.get("Stock Splits"))
+        ]
+        return (Decimal(repr(ours["Open"])) * _Unsplit(splits).factor(session_open)).quantize(PRICE)
 
     def _convert(self, rows: list[Row], start: datetime, now: datetime) -> SymbolHistory:
         """The window's sessions: bars for those that closed by now, and the actions of

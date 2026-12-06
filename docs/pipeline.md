@@ -1,6 +1,6 @@
 # Pipeline
 
-> **Owns:** the pipeline's layouts, ID rules and invariants: universes, and how each stage stores and reuses its output. **Not here:** the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
+> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, and how each stage stores and reuses its output. **Not here:** the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
 
 ## Content IDs
 
@@ -55,3 +55,32 @@ instant; its schema is in the builder's docstring.
 A lookup by universe and instant reads only that partition. The ID is
 `content_id` of the name and the sorted symbols, so instants with the same
 members share it.
+
+## Price sets and fill prices
+
+A price set (`src/stockpicker/data/priceset.py`) is the prices a tick serves: the
+latest `HISTORY_BARS` bars of each symbol whose session closed by the cutoff, the
+resolved universe's instant, split-adjusted as of it. The caller passes the symbol
+list, and says whether the instant is past: a past instant reads bars whatever
+their fetch time, the current one only those fetched by the cutoff. Its ID is
+`content_id` of the universe's name over the universe ID, the instant and the
+bars. A symbol with no bar is listed as missing. The record stores what it
+served, so a replay never refetches, and its schema is in the module's docstring.
+
+Fill prices (`src/stockpicker/data/fills.py`) hold the opening price of the first
+session opening after the instant, as traded, per symbol, and list a symbol
+without one. They are keyed by universe and instant, with no ID. Nothing is
+saved before the session has opened, or when no symbol has an open yet: the open
+has not printed or the fetch failed. A picker never reads them at the tick they
+serve.
+
+Both are filed once and found by universe and instant before any work is done,
+so a repeat writes nothing and a saved record wins over a changed store.
+
+## Earnings dates
+
+`src/stockpicker/data/earnings.py` files each symbol's earnings dates, reported
+and scheduled, as the source lists them today, only when they differ from the
+newest record. `earnings_as_of` returns the dates at or before an instant and
+never a later one; they only judge whether a company file covers the latest
+reported quarter. `None` means the symbol was never fetched.

@@ -97,3 +97,38 @@ class Source(Protocol):
         SourceError when the whole fetch fails.
         """
         ...
+
+
+class OpeningPrices(Protocol):
+    """A source that knows what a session opened at."""
+
+    @property
+    def name(self) -> str:
+        """A short name, stored with every record the source supplied."""
+        ...
+
+    def opening_prices(
+        self, symbols: Sequence[Symbol], session_open: datetime
+    ) -> Mapping[Symbol, Decimal]:
+        """Per symbol, the price the session opening at `session_open` opened at, as
+        traded (not adjusted for later splits).
+
+        A symbol with no opening price is absent: the source does not know it, it did
+        not trade, or the open has not printed. Nothing is returned before the session
+        has opened.
+        """
+        ...
+
+
+class EarningsDates(Protocol):
+    """A source that knows when companies report earnings."""
+
+    @property
+    def name(self) -> str:
+        """A short name, stored with every record the source supplied."""
+        ...
+
+    def earnings_dates(self, symbols: Sequence[Symbol]) -> Mapping[Symbol, tuple[datetime, ...]]:
+        """Per symbol, every earnings date the source knows today, reported or scheduled,
+        oldest first. A symbol the source has none for is absent."""
+        ...

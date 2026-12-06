@@ -19,6 +19,8 @@ from its `records` rows, with instants as integer microseconds since the epoch:
 
 A read as of T sees only records whose event time and fetch time are both at or
 before T, and of several versions of one bar or action, the latest fetched by T.
+A read of a past instant can ignore fetch time instead: it sees every record whose
+event time is at or before T, and of several versions, the latest fetched.
 """
 
 from __future__ import annotations
@@ -71,11 +73,11 @@ SELECT body FROM (
     SELECT body, event_us, ROW_NUMBER() OVER (
         PARTITION BY event_us ORDER BY fetch_us DESC, partition DESC, line DESC
     ) AS version
-    FROM bars WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :t
+    FROM bars WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :f
 ) WHERE version = 1 ORDER BY event_us
 """
 _LATEST_BAR_AS_OF = """
-SELECT body FROM bars WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :t
+SELECT body FROM bars WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :f
 ORDER BY event_us DESC, fetch_us DESC, partition DESC, line DESC LIMIT 1
 """
 _ACTIONS_AS_OF = """
@@ -83,9 +85,10 @@ SELECT body FROM (
     SELECT body, event_us, kind, ROW_NUMBER() OVER (
         PARTITION BY kind, event_us ORDER BY fetch_us DESC, partition DESC, line DESC
     ) AS version
-    FROM actions WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :t
+    FROM actions WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :f
 ) WHERE version = 1 ORDER BY event_us, kind
 """
+_FOREVER = 2**63 - 1
 _LATEST_EVENT = "SELECT MAX(event_us) FROM bars WHERE symbol = :symbol"
 
 
@@ -157,13 +160,23 @@ class MarketStore:
         return Written(len(bars), len(actions))
 
     def bars(
-        self, symbol: Symbol, as_of: datetime, adjustment: Adjustment = Adjustment.RAW
+        self,
+        symbol: Symbol,
+        as_of: datetime,
+        adjustment: Adjustment = Adjustment.RAW,
+        *,
+        ignore_fetch_time: bool = False,
     ) -> list[Bar]:
-        """The symbol's bars as of an instant, oldest first, adjusted as asked."""
+        """The symbol's bars as of an instant, oldest first, adjusted as asked.
+
+        With `ignore_fetch_time`, bars and actions count whenever they were fetched, as
+        long as they took effect by the instant: for a past instant, collected later.
+        """
         t = _micros(as_of)
+        fetched = _FOREVER if ignore_fetch_time else None
         with self._reader() as reader:
-            bars = [_bar(row) for row in reader.query(_BARS_AS_OF, symbol, t)]
-            actions = reader.actions(symbol, t)
+            bars = [_bar(row) for row in reader.query(_BARS_AS_OF, symbol, t, fetched)]
+            actions = reader.actions(symbol, t, fetched)
         return adjust(bars, actions, adjustment)
 
     def actions(self, symbol: Symbol, as_of: datetime) -> list[CorporateAction]:
@@ -227,12 +240,15 @@ class _Reader:
     def __init__(self, connection: sqlite3.Connection):
         self.connection = connection
 
-    def query(self, sql: str, symbol: Symbol, t: int) -> list[dict[str, Any]]:
-        cursor = self.connection.execute(sql, {"symbol": symbol, "t": t})
-        return [json.loads(body) for (body,) in cursor]
+    def query(
+        self, sql: str, symbol: Symbol, t: int, fetched: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Rows as of event time `t`, and of fetch time `fetched` (default `t`)."""
+        params = {"symbol": symbol, "t": t, "f": t if fetched is None else fetched}
+        return [json.loads(body) for (body,) in self.connection.execute(sql, params)]
 
-    def actions(self, symbol: Symbol, t: int) -> list[CorporateAction]:
-        return [_action(row) for row in self.query(_ACTIONS_AS_OF, symbol, t)]
+    def actions(self, symbol: Symbol, t: int, fetched: int | None = None) -> list[CorporateAction]:
+        return [_action(row) for row in self.query(_ACTIONS_AS_OF, symbol, t, fetched)]
 
     def latest_bars(self, symbol: Symbol) -> dict[datetime, RawBar]:
         """The latest stored version of each of the symbol's bars, by event time."""
@@ -243,7 +259,7 @@ class _Reader:
         return {(a.kind, a.event_time): a for a in map(_action, self._all(_ACTIONS_AS_OF, symbol))}
 
     def _all(self, sql: str, symbol: Symbol) -> list[dict[str, Any]]:
-        return self.query(sql, symbol, 2**63 - 1)
+        return self.query(sql, symbol, _FOREVER)
 
 
 def _micros(instant: datetime) -> int:
