@@ -4,7 +4,7 @@
 
 ## Content IDs
 
-Every stored input of the pipeline is named by `content_id` in
+Every pipeline stage names its stored output by `content_id` in
 `src/stockpicker/core/ids.py`, and by nothing else: a readable name, a hyphen
 and the first 8 hex digits of the SHA-256 of the content, such as
 `starter-3f2a91c0`. Content given as an object is hashed as canonical JSON
@@ -41,8 +41,8 @@ naming it.
   `company_file` and `reviewer`. `sources` lists the allowed kinds:
   `filing` (company filings), `company` (company press releases and
   investor pages) and `news` (news articles that show a publication date).
-  `feed_lookback` counts ticks. Their digest
-  (`ResearchSettings.digest`) keys research sets.
+  `feed_lookback` counts ticks. `ResearchSettings.digest` digests the
+  settings that shape research output, so `concurrency` is left out.
 
 ## Resolved universes
 
