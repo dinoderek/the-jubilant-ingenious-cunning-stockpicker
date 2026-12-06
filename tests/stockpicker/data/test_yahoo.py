@@ -11,7 +11,7 @@ from yfinance.exceptions import YFException
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.types import Symbol
 from stockpicker.data import yahoo
-from stockpicker.data.source import ActionKind, CorporateAction, RawBar
+from stockpicker.data.source import ActionKind, CorporateAction, RawBar, SourceError
 from stockpicker.data.yahoo import Row, YahooSource
 from tests.stockpicker.data.fakes import AAPL, CLOSE_01, CLOSE_02, CLOSE_27, CLOSE_30, OPEN_30
 
@@ -160,10 +160,27 @@ def test_yahoo_history_asks_for_unadjusted_daily_rows_from_a_day_early(
 
 
 @pytest.mark.parametrize("error", [OSError("reset"), YFException("rate limited")])
-def test_a_failed_request_gives_no_rows(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+def test_a_failed_request_raises(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
     monkeypatch.setattr("yfinance.Ticker", FakeTicker)
     FakeTicker.asked, FakeTicker.raises = [], error
-    assert yahoo.yahoo_history(Symbol("AAPL"), START) == []
+    with pytest.raises(SourceError, match="AAPL failed"):
+        yahoo.yahoo_history(Symbol("AAPL"), START)
+
+
+def failing(symbol: Symbol, start: datetime) -> list[Row]:
+    raise SourceError("rate limited")
+
+
+def test_a_capture_fetch_skips_a_symbol_whose_request_failed(calendar: TradingCalendar) -> None:
+    assert YahooSource(calendar, now=lambda: NOW, history=failing).fetch([AAPL], START) == {}
+
+
+def test_a_failed_request_is_not_mistaken_for_a_symbol_with_no_open(
+    calendar: TradingCalendar,
+) -> None:
+    flaky = YahooSource(calendar, now=lambda: NOW, history=failing)
+    with pytest.raises(SourceError, match="rate limited"):
+        flaky.opening_prices([AAPL], OPEN_30)
 
 
 def test_a_dividend_refetched_after_a_split_rebuilds_its_stored_amount(
@@ -304,3 +321,11 @@ def test_an_unknown_symbol_or_a_failed_request_gives_no_dates(
     FakeEarningsTicker.asked, FakeEarningsTicker.raises = [], error
     FakeEarningsTicker.result = None
     assert yahoo.yahoo_earnings(AAPL) == []
+
+
+def test_an_earnings_date_with_no_time_zone_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("yfinance.Ticker", FakeEarningsTicker)
+    FakeEarningsTicker.raises = None
+    FakeEarningsTicker.result = FakeEarningsFrame([datetime.fromisoformat("2026-11-02T16:00:00")])
+    with pytest.raises(SourceError, match="no time zone"):
+        yahoo.yahoo_earnings(AAPL)

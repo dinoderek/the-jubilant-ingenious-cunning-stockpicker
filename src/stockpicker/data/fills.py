@@ -5,8 +5,10 @@ after the tick's instant. `FillPriceRecorder.record` fetches them once the open 
 printed and saves them as an immutable record in `fills/`, filed in the partition of
 the instant, keyed by the universe and instant; it needs no ID of its own. Prices are
 as traded that session. A symbol with no opening price is listed as missing, so an
-order for it can be rejected with a reason. A universe and instant already saved
-return the saved record and write nothing. No picker reads a fill-price record at the
+order for it can be rejected with a reason; but a gap is only saved once `SETTLE` has
+passed since the open, so a symbol still waiting for its print, or a failed fetch,
+is never saved as missing. A universe and instant already saved return the saved
+record and write nothing. No picker reads a fill-price record at the
 tick it serves. Schema 1:
 
     schema        1
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -35,6 +37,8 @@ from stockpicker.data.source import OpeningPrices
 from stockpicker.ledger.filed import FILLS, FiledRecord, file_once, find_filed
 
 SCHEMA = 1
+SETTLE = timedelta(minutes=15)
+"""How long after the open a symbol may still be waiting for its opening print."""
 
 
 @dataclass(frozen=True)
@@ -67,31 +71,45 @@ def find_fill_prices(data: DataDir, universe: str, instant: datetime) -> FillPri
 class FillPriceRecorder:
     """Records the opening prices a tick fills at."""
 
-    def __init__(self, data: DataDir, source: OpeningPrices, calendar: TradingCalendar):
+    def __init__(
+        self,
+        data: DataDir,
+        source: OpeningPrices,
+        calendar: TradingCalendar,
+        settle: timedelta = SETTLE,
+    ):
         self._data = data
         self._source = source
         self._calendar = calendar
+        self._settle = settle
 
     def record(
         self, universe: str, instant: datetime, symbols: Sequence[Symbol], now: datetime
     ) -> FillPrices:
         """The saved fill prices for the universe at the instant, saving them first if new.
 
-        Raises ServedError, saving nothing, when the session has not opened by `now`, or
-        when no symbol has an opening price: the open has not printed or the fetch failed.
+        Raises ServedError, saving nothing, when the session has not opened by `now`; when
+        no symbol has an opening price; or, until `settle` after the open, when any symbol
+        lacks one, since it may not have printed yet. A failed fetch raises SourceError.
+        A repeat for symbols other than the saved record's raises ServedError.
         """
+        asked = tuple(sorted(set(symbols)))
         found = find_fill_prices(self._data, universe, instant)
         if found is not None:
-            return found
+            return _same_symbols(found, asked)
         session_open = next_open(self._calendar, instant)
         if now < session_open:
             raise ServedError(f"the session opening {format_instant(session_open)} has not opened")
-        asked = tuple(sorted(set(symbols)))
         opens = dict(self._source.opening_prices(asked, session_open))
         if not opens:
             raise ServedError(
                 f"no symbol has an opening price for the session opening"
                 f" {format_instant(session_open)}"
+            )
+        if len(opens) < len(asked) and now < session_open + self._settle:
+            raise ServedError(
+                f"{len(asked) - len(opens)} symbols have no opening price yet; the session"
+                f" opened {format_instant(session_open)} and may still be printing"
             )
         record: dict[str, Any] = {
             "schema": SCHEMA,
@@ -104,6 +122,15 @@ class FillPriceRecorder:
         }
         filed = file_once(self._data, FILLS, instant, record, keyed(universe, instant))
         return _fill_prices(filed)
+
+
+def _same_symbols(saved: FillPrices, asked: tuple[Symbol, ...]) -> FillPrices:
+    held = tuple(sorted((*saved.opens, *saved.missing)))
+    if held != asked:
+        raise ServedError(
+            f"{saved.pointer}: fill prices were saved for {list(held)}, not {list(asked)}"
+        )
+    return saved
 
 
 def _fill_prices(filed: FiledRecord) -> FillPrices:

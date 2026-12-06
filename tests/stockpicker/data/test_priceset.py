@@ -192,3 +192,20 @@ def test_a_record_that_is_not_a_price_set_is_reported(store: MarketStore) -> Non
     with pytest.raises(ServedError, match="unknown price-set schema"):
         find_price_set(store.data, "small", CUTOFF)
     assert record["schema"] == 1
+
+
+def test_a_repeat_for_other_symbols_is_refused(store: MarketStore) -> None:
+    save_price_set(store, universe(), [AAPL, MSFT], past=False)
+    with pytest.raises(ServedError, match="was saved for"):
+        save_price_set(store, universe(), [AAPL], past=False)
+
+
+def test_the_id_names_the_symbols_asked_for(tmp_path: Path) -> None:
+    ids = []
+    for name, asked in (("one", [AAPL]), ("two", [AAPL, KO])):
+        market = MarketStore(DataDir(tmp_path / name).ensure())
+        market.write({AAPL: history(bar(CLOSE_24, "10"))}, CLOSE_24 + HOUR, "fake")
+        found = save_price_set(market, universe(CLOSE_25), asked, past=True)
+        assert list(found.bars) == [AAPL]
+        ids.append(found.id)
+    assert ids[0] != ids[1]

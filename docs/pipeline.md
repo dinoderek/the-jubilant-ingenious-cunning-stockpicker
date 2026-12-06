@@ -70,12 +70,14 @@ served, so a replay never refetches, and its schema is in the module's docstring
 Fill prices (`src/stockpicker/data/fills.py`) hold the opening price of the first
 session opening after the instant, as traded, per symbol, and list a symbol
 without one. They are keyed by universe and instant, with no ID. Nothing is
-saved before the session has opened, or when no symbol has an open yet: the open
-has not printed or the fetch failed. A picker never reads them at the tick they
+saved before the session has opened, or when no symbol has an open, and a gap
+is saved only `SETTLE` after the open: a symbol still waiting for its print is
+never saved as missing, and a failed fetch raises instead of reading as one. A picker never reads them at the tick they
 serve.
 
 Both are filed once and found by universe and instant before any work is done,
-so a repeat writes nothing and a saved record wins over a changed store.
+so a repeat writes nothing and a saved record wins over a changed store; a repeat
+for other symbols than the saved record's is refused.
 
 ## Earnings dates
 

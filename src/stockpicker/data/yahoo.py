@@ -24,7 +24,13 @@ from yfinance.exceptions import YFException
 from stockpicker.core.calendar import Session, TradingCalendar
 from stockpicker.core.timeutil import require_utc, utc_now
 from stockpicker.core.types import Symbol
-from stockpicker.data.source import ActionKind, CorporateAction, RawBar, SymbolHistory
+from stockpicker.data.source import (
+    ActionKind,
+    CorporateAction,
+    RawBar,
+    SourceError,
+    SymbolHistory,
+)
 
 Row = tuple[datetime, Mapping[str, float]]
 """One row of Yahoo's daily history: the bar's label, and its columns by name."""
@@ -47,14 +53,14 @@ def yahoo_history(symbol: Symbol, start: datetime) -> list[Row]:
     """Yahoo's unadjusted-for-dividends daily rows from a day before `start` to now.
 
     A day early, because a label is midnight at the exchange, before `start` on the
-    same day. An unknown symbol, or a failed request, gives no rows.
+    same day. An unknown symbol gives no rows; a failed request raises SourceError.
     """
     try:
         frame = yfinance.Ticker(symbol).history(
             start=start - _LABEL_SLACK, interval="1d", actions=True, auto_adjust=False
         )
-    except YFException, OSError:
-        return []
+    except (YFException, OSError) as error:
+        raise SourceError(f"Yahoo history for {symbol} failed: {error}") from error
     return [(label.to_pydatetime(), row) for label, row in frame.to_dict(orient="index").items()]
 
 
@@ -69,7 +75,10 @@ def yahoo_earnings(symbol: Symbol) -> list[datetime]:
         return []
     if frame is None:
         return []
-    return [label.to_pydatetime().astimezone(UTC) for label in frame.to_dict(orient="index")]
+    labels = [label.to_pydatetime() for label in frame.to_dict(orient="index")]
+    if any(label.tzinfo is None for label in labels):
+        raise SourceError(f"Yahoo earnings dates for {symbol} carry no time zone")
+    return [label.astimezone(UTC) for label in labels]
 
 
 class YahooSource:
@@ -91,11 +100,15 @@ class YahooSource:
         self._earnings = earnings
 
     def fetch(self, symbols: Sequence[Symbol], start: datetime) -> Mapping[Symbol, SymbolHistory]:
-        """See `Source.fetch`. A symbol Yahoo returns no rows for is absent."""
+        """See `Source.fetch`. A symbol Yahoo returns no rows for, or whose request
+        failed, is absent: capture retries it."""
         require_utc(start, "start")
         fetched: dict[Symbol, SymbolHistory] = {}
         for symbol in symbols:
-            rows = self._history(symbol, start)
+            try:
+                rows = self._history(symbol, start)
+            except SourceError:
+                continue
             if rows:
                 fetched[symbol] = self._convert(rows, start, self._now())
         return fetched
@@ -104,7 +117,8 @@ class YahooSource:
         self, symbols: Sequence[Symbol], session_open: datetime
     ) -> dict[Symbol, Decimal]:
         """See `OpeningPrices`. A symbol whose row for the session has no positive open
-        is absent, as is every symbol before the session has opened."""
+        is absent, as is every symbol before the session has opened. A failed request
+        raises SourceError, so it is never mistaken for a symbol with no open."""
         require_utc(session_open, "session_open")
         if session_open > self._now():
             return {}

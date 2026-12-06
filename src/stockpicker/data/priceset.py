@@ -15,7 +15,7 @@ record in `prices/`, filed in the partition of its instant:
     universe_id  the resolved universe's ID
     instant      the cutoff
     id           the price set's ID: the universe's name and a hash of the
-                 universe ID, the instant and the bars (`content_id`)
+                 universe ID, the instant, the symbols and the bars (`content_id`)
     symbols      the symbols asked for, sorted
     bars         per symbol with bars, oldest first, rows of
                  [event_time, open, high, low, close, volume]; prices as text
@@ -79,12 +79,17 @@ def save_price_set(
     `symbols` is every symbol to price; `past` says the instant is already behind us,
     so bars count whenever they were fetched. Raises ServedError with no symbols.
     """
-    found = find_price_set(store.data, universe.universe, universe.instant)
-    if found is not None:
-        return found
     asked = tuple(sorted(set(symbols)))
     if not asked:
         raise ServedError("a price set needs at least one symbol")
+    found = find_price_set(store.data, universe.universe, universe.instant)
+    if found is not None:
+        if found.symbols != asked:
+            raise ServedError(
+                f"{found.pointer}: the price set was saved for {list(found.symbols)},"
+                f" not {list(asked)}"
+            )
+        return found
     served = {symbol: _served(store, symbol, universe.instant, past) for symbol in asked}
     bars = {symbol: [_row(bar) for bar in rows] for symbol, rows in served.items() if rows}
     stamp = format_instant(universe.instant)
@@ -94,7 +99,8 @@ def save_price_set(
         "universe_id": universe.id,
         "instant": stamp,
         "id": content_id(
-            universe.universe, {"universe": universe.id, "instant": stamp, "bars": bars}
+            universe.universe,
+            {"universe": universe.id, "instant": stamp, "symbols": list(asked), "bars": bars},
         ),
         "symbols": list(asked),
         "bars": bars,
