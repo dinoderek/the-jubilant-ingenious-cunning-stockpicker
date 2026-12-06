@@ -47,13 +47,16 @@ def test_a_valid_directory_loads_with_its_settings(tmp_path: Path) -> None:
     assert len(universe.membership.members) == 10
 
 
-def test_the_research_digest_changes_with_any_research_setting(tmp_path: Path) -> None:
+def test_the_research_digest_changes_with_any_setting_that_shapes_output(tmp_path: Path) -> None:
     directory = copy_starter(tmp_path)
     before = load_universe(directory).research
     assert before.digest() == load_universe(directory).research.digest()
     edit(directory, "feed_lookback = 5", "feed_lookback = 6")
     assert load_universe(directory).research.digest() != before.digest()
     assert before.to_data()["agents"]["reviewer"]["timeout"] == "15m"
+    lookback_six = load_universe(directory).research.digest()
+    edit(directory, "concurrency = 4", "concurrency = 1")
+    assert load_universe(directory).research.digest() == lookback_six  # changes no output
 
 
 @pytest.mark.parametrize(

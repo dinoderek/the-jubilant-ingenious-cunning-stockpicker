@@ -49,7 +49,10 @@ class ResearchSettings:
     feed_lookback: int
 
     def to_data(self) -> dict[str, Any]:
-        """The settings as plain data, durations as text."""
+        """The settings that shape research output, as plain data with durations as text.
+
+        `concurrency` is left out: how many sessions run at once changes no output.
+        """
         return {
             "agents": {
                 name: {
@@ -60,7 +63,6 @@ class ResearchSettings:
                 }
                 for name, agent in self.agents.items()
             },
-            "concurrency": self.concurrency,
             "sources": list(self.sources),
             "feed_lookback": self.feed_lookback,
         }

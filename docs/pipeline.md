@@ -50,15 +50,8 @@ The builder (`src/stockpicker/universe/builder.py`) answers which symbols
 were in a universe at an instant, behind the `Builder` interface; the
 membership file's builder is one implementation. Each answer is one JSON
 line in `universes/` in the data directory, filed in the partition of its
-instant:
+instant; its schema is in the builder's docstring.
 
-| Field | Value |
-| --- | --- |
-| `schema` | 1 |
-| `universe` | the universe's name |
-| `instant` | the instant resolved |
-| `id` | `content_id` of the name and the sorted symbols |
-| `symbols` | the members, sorted |
-
-A lookup by universe and instant reads only that partition. The ID depends
-on the members alone, so instants with the same members share it.
+A lookup by universe and instant reads only that partition. The ID is
+`content_id` of the name and the sorted symbols, so instants with the same
+members share it.
