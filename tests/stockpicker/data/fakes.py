@@ -95,3 +95,34 @@ class FakeTime:
 
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
+
+
+class FakeOpens:
+    """Serves fixed opening prices by session open, for the symbols it knows; records calls."""
+
+    name = "fake"
+
+    def __init__(self, opens: Mapping[datetime, Mapping[Symbol, Decimal]]):
+        self.opens = dict(opens)
+        self.calls: list[tuple[list[Symbol], datetime]] = []
+
+    def opening_prices(
+        self, symbols: Sequence[Symbol], session_open: datetime
+    ) -> dict[Symbol, Decimal]:
+        self.calls.append((list(symbols), session_open))
+        known = self.opens.get(session_open, {})
+        return {symbol: known[symbol] for symbol in symbols if symbol in known}
+
+
+class FakeEarnings:
+    """Serves fixed earnings dates for the symbols it knows; records calls."""
+
+    name = "fake"
+
+    def __init__(self, dates: Mapping[Symbol, Sequence[datetime]]):
+        self.dates = {symbol: tuple(found) for symbol, found in dates.items()}
+        self.calls: list[list[Symbol]] = []
+
+    def earnings_dates(self, symbols: Sequence[Symbol]) -> dict[Symbol, tuple[datetime, ...]]:
+        self.calls.append(list(symbols))
+        return {symbol: self.dates[symbol] for symbol in symbols if self.dates.get(symbol)}

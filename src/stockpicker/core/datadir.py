@@ -30,6 +30,9 @@ KINDS: Mapping[str, str] = {
     "dossiers": "jsonl",
     "sessions": "jsonl",
     "universes": "jsonl",
+    "prices": "jsonl",
+    "fills": "jsonl",
+    "earnings": "jsonl",
     "claims": "jsonl",
 }
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
