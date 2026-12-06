@@ -1,4 +1,4 @@
-"""Content IDs: one function names every stored input of the pipeline.
+"""Content IDs: one function names what every pipeline stage stores.
 
 An ID is a readable name, a hyphen and the first `HASH_LENGTH` hex digits of
 the SHA-256 of the content, such as `starter-3f2a91c0`. Content is a JSON object
