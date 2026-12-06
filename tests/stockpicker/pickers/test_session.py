@@ -234,9 +234,13 @@ def test_the_session_is_paused_while_the_guard_decides_and_resumed_if_allowed(
 
     def guard(model: str) -> str | None:
         states.append(stat(model))
+        (tmp_path / "go").touch()
         return None
 
-    result = run_session(python(NAMED + RESULT), tmp_path, timedelta(seconds=30), guard)
+    # It cannot finish until the guard has seen it: it waits for the file the guard makes.
+    waits = "while not os.path.exists('go'): time.sleep(0.01)\n"
+    script = python(NAMED + "\n" + waits + RESULT)
+    result = run_session(script, tmp_path, timedelta(seconds=30), guard)
     assert result.outcome is Outcome.OK
     (state,) = states
     assert state.startswith("T"), state
@@ -258,8 +262,8 @@ def test_a_refusal_that_comes_after_the_timeout_still_refuses_the_session(
         return "too late"
 
     monkeypatch.setattr(session, "_wait", waited)
-    # Paused while the guard decides, the session cannot finish: the timeout kills it.
-    result = run_session(python(INIT + RESULT), tmp_path, timedelta(seconds=1), slow)
+    # The session never finishes by itself: the timeout kills it while the guard decides.
+    result = run_session(python(INIT + "time.sleep(600)"), tmp_path, timedelta(seconds=1), slow)
     assert (result.outcome, result.exit, result.refusal) == (Outcome.REFUSED, None, "too late")
 
 
