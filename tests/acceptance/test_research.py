@@ -134,9 +134,11 @@ def test_a_symbol_is_served_once_its_company_file_meets_the_bar_and_rewritten_af
     reported = datetime(2026, 12, 1, 21, tzinfo=UTC)  # after the first tick, before the second
     earnings = FakeEarnings({AAPL: [reported]})
     market = FakeMarket(FakeSource(HISTORIES), FakeOpens(OPENS), earnings)
-    harness = world(Setup(research="KO company file=bad,bad,product", market=market))
+    # KO's first file cites sources too old for the bar; the next tick rewrites it.
+    harness = world(Setup(research="KO company file=stale,product", market=market))
     result = harness.at(LATER).run(*through(2))
     assert result.code == 0, result.err
+    assert harness.claude.researched().count(("KO company file", "stale")) == 1
 
     first, second = packages(result)
     assert "  withheld: KO" in harness.sp("package", "show", first).out
@@ -147,6 +149,7 @@ def test_a_symbol_is_served_once_its_company_file_meets_the_bar_and_rewritten_af
     assert "KO" in after["prices"]
     ko = after["research"]["KO.md"]
     assert all(section in ko for section in SECTIONS)
+    assert f"Assembled for {at(TICKS[1])}." in ko
 
     # AAPL reported after its file was written, so its file is rewritten; MSFT's is not.
     researched = harness.claude.researched()

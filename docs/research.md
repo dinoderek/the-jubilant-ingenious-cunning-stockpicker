@@ -66,7 +66,8 @@ symbol whose earnings dates were never fetched is judged on its sections.
 A file is rewritten when the symbol has none, its ticker feed flags it, or
 the current one is below the bar; otherwise the current version is served
 until a newer one supersedes it. A new file is saved even below the bar,
-with why, and is rewritten at the next tick.
+with why, and is rewritten at the next tick. A symbol is withheld from pickers
+until one of its files has met the bar.
 
 ## Storage and reuse
 

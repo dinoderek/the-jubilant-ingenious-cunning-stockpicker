@@ -52,8 +52,10 @@ module's docstring.
   included, is the newest saved one for that instant, whatever settings wrote it.
 - **Universe symbols only.** A dropped symbol a run still holds gets prices
   and no research.
-- **Withheld.** A symbol with no company file at all is listed in `withheld`,
-  and none of its research is served until it has one.
+- **Withheld.** A symbol none of whose company files has met the bar
+  (`met_bar` in `src/stockpicker/research/outputs.py`) is listed in `withheld`,
+  and none of its research is served until one has. From then on its newest
+  file is served, even one below the bar, until it is rewritten.
 - **Gaps and drops.** Every output with nothing to serve, whether `failed`,
   `refused`, `rejected` or never filed, is a gap with its reason, a company
   file written at the instant included, naming its output so its drops can be read.
