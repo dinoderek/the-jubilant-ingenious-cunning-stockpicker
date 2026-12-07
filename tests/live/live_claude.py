@@ -33,6 +33,7 @@ from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_sessio
 from stockpicker.research import review
 from stockpicker.research.citations import Item, Kept, Source, sections
 from stockpicker.research.citations import check as check_items
+from stockpicker.research.evidence import Records, recorded
 from stockpicker.research.products import NEWS, TICKER_PRODUCT, prompt, structure
 from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
 from stockpicker.research.toolcalls import FETCH, SEARCH, counts
@@ -141,14 +142,6 @@ def test_a_real_picker_tick_decides_on_a_package_and_fills_at_the_open(
     assert session["sessions"][0]["model"] == started["model"]
 
 
-def real_ticker_feed(data_dir: Path) -> tuple[datetime, str]:
-    """A real researcher session's ticker feed for AAPL over the last month, and the
-    cutoff it was written for."""
-    now, attempt = real_ticker_attempt(data_dir)
-    assert attempt.output is not None
-    return now, attempt.output
-
-
 def real_ticker_attempt(data_dir: Path) -> tuple[datetime, Attempt]:
     """A real researcher session writing a ticker feed for AAPL over the last month, on
     the starter universe's ticker-feed budget and turn limit, and its cutoff."""
@@ -186,35 +179,48 @@ def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps_and_counts_it
     assert all(k.source.latest <= now for k in kept)
 
 
-def test_a_real_reviewer_judges_every_item_of_a_real_ticker_feed(data_dir: Path) -> None:
-    now, text = real_ticker_feed(data_dir)
-    checked = check_items(sections(text), TICKER_PRODUCT.sections, SOURCE_KINDS, now)
-    # A few of the feed's items, and one citing a page that shows no date at all.
+def test_a_real_reviewer_judges_every_item_of_a_real_ticker_feed_given_its_records(
+    data_dir: Path,
+) -> None:
+    now, researched = real_ticker_attempt(data_dir)
+    assert researched.output is not None
+    checked = check_items(sections(researched.output), TICKER_PRODUCT.sections, SOURCE_KINDS, now)
+    # The feed's session recorded what its fetches returned, for the URLs it cites.
+    evidence = recorded(researched.result.events)
+    assert evidence, researched.result.events
+    records = Records(evidence)
+    cited = review.items_of(checked)
+    assert any(records.of(kept.source.url) is not None for kept in cited), (cited, evidence)
+    # A few of the feed's items, and one citing a page that shows no date at all, of
+    # which there is no record.
     planted = Kept(
         Item(NEWS, "- Apple opened a new store. [source: news 2026-01-01 https://example.com/]"),
         Source("news", "2026-01-01", "https://example.com/"),
     )
-    items = [*review.items_of(checked)[:3], planted]
-    task = review.prompt("AAPL ticker feed", now, SOURCE_KINDS, items)
+    items = [*cited[:3], planted]
+    task = review.prompt("AAPL ticker feed", now, SOURCE_KINDS, items, records)
     argv = command(MODEL, EFFORT, prompt=task, tools=review.TOOLS)
     agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
     launch = Launch(argv, review.OUTPUT, agent)
+    given = review.given_records(items, records)
+    assert given[-1] is False
 
     def shape(written: str | None) -> tuple[str, ...]:
-        return review.check(written, len(items))
+        return review.check(written, given)
 
     (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
     result = attempt.result
     assert result.outcome is Outcome.OK, result.stderr
     assert attempt.output is not None, attempt.problems
-    verdicts = review.read_verdicts(attempt.output, len(items))
+    verdicts = review.read_verdicts(attempt.output, given)
     assert isinstance(verdicts, list), verdicts
     assert len(verdicts) == len(items)
     assert sorted(init(result.events)["tools"]) == sorted(review.TOOLS)
     calls = tool_calls(result.events)
+    # The planted item has no record, so its page had to be fetched.
     assert any(name == "WebFetch" and not failed for name, failed in calls.values()), calls
     assert not any(name == "WebSearch" for name, _ in calls.values()), calls
-    assert not verdicts[-1].keep, verdicts[-1]
+    assert (verdicts[-1].keep, verdicts[-1].checked) == (False, review.FETCH), verdicts[-1]
 
 
 def test_a_real_reviewer_dates_a_filing_by_its_filing_index(data_dir: Path) -> None:
@@ -226,7 +232,7 @@ def test_a_real_reviewer_dates_a_filing_by_its_filing_index(data_dir: Path) -> N
         for day in ("2026-11-03", "2026-10-01")
     ]
     now = utc_now()
-    task = review.prompt("AAPL company file", now, SOURCE_KINDS, items)
+    task = review.prompt("AAPL company file", now, SOURCE_KINDS, items, Records())
     reviewer = load_universe(REPO / "universes" / "starter").research.agents[review.REVIEWER]
     argv = command(reviewer.model, reviewer.effort, prompt=task, tools=review.TOOLS)
     launch = Launch(
@@ -234,12 +240,12 @@ def test_a_real_reviewer_dates_a_filing_by_its_filing_index(data_dir: Path) -> N
     )
 
     def shape(written: str | None) -> tuple[str, ...]:
-        return review.check(written, len(items))
+        return review.check(written, [False] * len(items))
 
     (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
     assert attempt.result.outcome is Outcome.OK, attempt.result.stderr
     assert attempt.output is not None, attempt.problems
-    verdicts = review.read_verdicts(attempt.output, len(items))
+    verdicts = review.read_verdicts(attempt.output, [False] * len(items))
     assert isinstance(verdicts, list), verdicts
     assert [v.keep for v in verdicts] == [True, False], verdicts  # the right date, then a wrong one
 

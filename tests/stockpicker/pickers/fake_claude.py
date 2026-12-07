@@ -1,8 +1,8 @@
 """A fake `claude` CLI: scripted sessions for the Claude picker's tests, with no network.
 
 `install` (`tests.stockpicker.pickers.fake_claude_install`) puts a `claude` on `PATH`
-that runs this file. Each call plays the
-next behaviour of its plan, and the last one again once the plan runs out:
+that runs this file. Each call plays the next behaviour of its plan, and the last
+one again once the plan runs out:
 
     ok           writes valid orders.json (equal weights over the priced symbols,
                  within the cap) and notes.md, then a successful result
@@ -28,9 +28,9 @@ A call whose tools include `WebSearch` is a researcher session instead. It
 plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
 subject read from the template's title, such as `Market feed` or `AAPL ticker
 feed`), and `product` for a subject with none, then appends to
-`research.jsonl`. Each writes the file the prompt names, a behaviour that fills
-a template first making `SEARCHES` web searches and `FETCHES` web fetches, each
-reported as the CLI does, a `tool_use` block and its `tool_result`:
+`research.jsonl`. Each writes the file the prompt names. One that fills a template
+first makes `SEARCHES` web searches and fetches each page it cites (`FETCHES` with
+one item per section), as the CLI reports them, each fetch's result `PAGE`:
 
     product      fills a research product's template: one item per section citing
                  a news page dated the day before the cutoff; a ticker feed's flag no
@@ -40,6 +40,7 @@ reported as the CLI does, a `tool_use` block and its `tool_result`:
                  no source, undated, dated after the cutoff, a disallowed kind
     mostly-dropped  as product, plus those four dropped items per section
     stale        as product, every source dated `STALE` before the cutoff
+    unfetched    as pair, but its first fetch fails, its second names a `www.` form
     bad          writes the template's title and no sections
     binary       writes a file that is not UTF-8
     linked       writes a good product, but the file is a symlink to it
@@ -49,14 +50,16 @@ reported as the CLI does, a `tool_use` block and its `tool_result`:
 
 A call whose tools include `WebFetch` but not `WebSearch` is a reviewer session. It
 plays its product's own plan (`review`, in the same form, the product read from the
-prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), judges the
-items listed in its prompt, making a web fetch for each item it judges, writes
-`review.json`, then appends to `review.jsonl`:
+prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), judges each
+item listed on its record, or by a web fetch if it has none, writes `review.json`,
+then appends to `review.jsonl`:
 
     keep         keeps every item
     drop-first   drops item 1, as hindsight wording
+    unconfirmed  drops item 1, its source unconfirmed by a fetch
     drop-all     drops every item
     partial      judges item 1 only
+    on-record    keeps every item, claiming it was checked on its record
     bad          writes text that is not JSON
     crash, hang, usage-limit   as above
 
@@ -99,6 +102,8 @@ ASSEMBLED = "Assembled for "
 FLAG_HEADING = "## Company file update"
 STALE = 500
 SEARCHES, FETCHES = 2, 1
+PAGE = "fake: published {day} by Example News, a news page."
+HINDSIGHT, UNDATED = "fake: hindsight wording", "fake: the page shows no date"
 GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
 CALLS = "calls.jsonl"
@@ -131,20 +136,22 @@ def finish(text: str) -> int:
     return 0
 
 
-def use(name: str, given: dict[str, Any]) -> None:
+def use(name: str, given: dict[str, Any], content: str = "", error: bool = False) -> None:
     """Reports one tool call and its result, as the CLI does."""
     key = f"toolu_fake_{name}_{time.monotonic_ns()}"
     call = {"type": "tool_use", "id": key, "name": name, "input": given}
     emit({"type": "assistant", "message": {"id": f"msg_{key}", "content": [call]}})
-    answer = {"type": "tool_result", "tool_use_id": key, "content": f"fake: {name} result"}
+    answer = {"type": "tool_result", "tool_use_id": key, "content": content, "is_error": error}
     emit({"type": "user", "message": {"role": "user", "content": [answer]}})
 
 
-def searched_and_fetched(searches: int, fetches: int) -> None:
+def searched(searches: int) -> None:
     for n in range(searches):
-        use("WebSearch", {"query": f"fake query {n}"})
-    for n in range(fetches):
-        use("WebFetch", {"url": f"https://example.com/fact{n}", "prompt": "fake: the date"})
+        use("WebSearch", {"query": f"fake query {n}"}, "fake: links")
+
+
+def fetched(url: str, content: str, error: bool = False) -> None:
+    use("WebFetch", {"url": url, "prompt": "fake: the date"}, content, error)
 
 
 def ok() -> int:
@@ -201,7 +208,7 @@ def usage_limit() -> int:
 
 
 def turn_limit() -> int:
-    searched_and_fetched(1, 0)
+    searched(1)
     emit(result(is_error=True, subtype="error_max_turns", num_turns=2))
     return 1
 
@@ -229,13 +236,21 @@ def cutoff(argv: list[str]) -> datetime:
 
 
 def fill(
-    argv: list[str], flag: str = "Update: no.", extra: int = 0, age: int = 1, good: int = 1
+    argv: list[str],
+    flag: str = "Update: no.",
+    items: tuple[int, int] = (1, 0),
+    age: int = 1,
+    fetch: Callable[[str, str], None] = fetched,
 ) -> int:
-    """Writes a research product: per item section `good` cited items, and `extra` of the
-    items the mechanical check drops; sources dated `age` days before the cutoff."""
-    searched_and_fetched(SEARCHES, FETCHES)
-    at = cutoff(argv)
+    """Writes a research product: per item section `good` cited items, each fetched with
+    `fetch` first, and `extra` the mechanical check drops (`items` is `(good, extra)`);
+    sources dated `age` days before the cutoff."""
+    searched(SEARCHES)
+    at, (good, extra) = cutoff(argv), items
     day, later = (at - timedelta(days=age)).date(), (at + timedelta(days=1)).date()
+    nth = [f"{n + 1}" if n else "" for n in range(good)]
+    for k in nth:
+        fetch(f"https://example.com/fact{k}", PAGE.format(day=day))
     dropped = [
         "- fake: no source",
         "- fake: undated [source: news https://example.com/undated]",
@@ -246,7 +261,6 @@ def fill(
     for line in template(argv):
         lines.append(flag if line == "Update: no." else line)
         if line.startswith("## ") and line != FLAG_HEADING:
-            nth = [f"{n + 1}" if n else "" for n in range(good)]
             facts = [f"- fake: a fact{' ' + k if k else ''} " for k in nth]
             kept = [
                 f"{t}[source: news {day} https://example.com/fact{k}]"
@@ -255,6 +269,12 @@ def fill(
             lines += ["", *kept, *dropped]
     output(argv).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return finish("wrote the product")
+
+
+def unfetched(url: str, page: str) -> None:
+    """The first page's fetch fails; the second's names its URL differently."""
+    first = url.endswith("/fact")
+    fetched(url if first else url.replace("://", "://www.") + "/", "404" if first else page, first)
 
 
 def bad(argv: list[str]) -> int:
@@ -291,14 +311,25 @@ def review_subject(argv: list[str]) -> str:
     )
 
 
-def judge(argv: list[str], dropping: Callable[[int], bool], only: int | None = None) -> int:
-    """Writes `review.json`: every item judged, dropping those `dropping` says to."""
+def judge(
+    argv: list[str], dropping: Callable[[int], str], only: int | None = None, claimed: bool = False
+) -> int:
+    """Writes `review.json`: each item judged on its record if it has one or `claimed`,
+    else by a fetch; dropped for the reason `dropping` gives, if any (`UNDATED`: its
+    source unconfirmed)."""
     rows = []
     for item in review_items(argv)[:only]:
-        searched_and_fetched(0, 1)
-        drop = dropping(item["id"])
-        row = {"id": item["id"], "verdict": "drop" if drop else "keep"}
-        rows.append({**row, "reason": "fake: hindsight wording"} if drop else row)
+        reason = dropping(item["id"])
+        confirmed = reason != UNDATED
+        on_record = claimed or (item["record"] is not None and confirmed)
+        if not on_record:
+            fetched(item["url"], "fake: the page")
+        source, checked = (
+            "confirmed" if confirmed else "unconfirmed",
+            "record" if on_record else "fetch",
+        )
+        row = {"id": item["id"], "source": source, "checked": checked, "verdict": "keep"}
+        rows.append({**row, "verdict": "drop", "reason": reason} if reason else row)
     output(argv).write_text(json.dumps({"items": rows}), encoding="utf-8")
     return finish("wrote the review")
 
@@ -309,10 +340,12 @@ def unreadable(argv: list[str]) -> int:
 
 
 REVIEW_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
-    "keep": lambda argv: judge(argv, lambda n: False),
-    "drop-first": lambda argv: judge(argv, lambda n: n == 1),
-    "drop-all": lambda argv: judge(argv, lambda n: True),
-    "partial": lambda argv: judge(argv, lambda n: False, only=1),
+    "keep": lambda argv: judge(argv, lambda n: ""),
+    "drop-first": lambda argv: judge(argv, lambda n: HINDSIGHT if n == 1 else ""),
+    "unconfirmed": lambda argv: judge(argv, lambda n: UNDATED if n == 1 else ""),
+    "drop-all": lambda argv: judge(argv, lambda n: HINDSIGHT),
+    "partial": lambda argv: judge(argv, lambda n: "", only=1),
+    "on-record": lambda argv: judge(argv, lambda n: "", claimed=True),
     "bad": unreadable,
     "crash": lambda _: crash(),
     "hang": lambda _: hang(),
@@ -323,10 +356,11 @@ REVIEW_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
 RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
     "product": fill,
     "flagged": lambda argv: fill(argv, flag="Update: yes. fake: results are out."),
-    "pair": lambda argv: fill(argv, good=2),
-    "mixed": lambda argv: fill(argv, extra=4, good=4),
-    "mostly-dropped": lambda argv: fill(argv, extra=4),
+    "pair": lambda argv: fill(argv, items=(2, 0)),
+    "mixed": lambda argv: fill(argv, items=(4, 4)),
+    "mostly-dropped": lambda argv: fill(argv, items=(1, 4)),
     "stale": lambda argv: fill(argv, age=STALE),
+    "unfetched": lambda argv: fill(argv, items=(2, 0), fetch=unfetched),
     "bad": bad,
     "binary": binary,
     "linked": linked,

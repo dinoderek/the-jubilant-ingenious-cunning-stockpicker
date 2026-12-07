@@ -98,8 +98,9 @@ until one of its files has met the bar.
 Each output is one record in the data directory's research files, filed in the
 partition of its instant; the schema is in
 `src/stockpicker/research/outputs.py`. It holds the text as written, the
-kept items with their sources, the drops, each round's tally, and a ticker
-feed's flag or a company file's trigger and bar.
+kept items with their sources, the drops, each round's tally, the fetch
+results and source verdicts review used (`review.md`), and a ticker feed's
+flag or a company file's trigger and bar.
 
 - **Keyed** by universe, instant, the window's start (the previous cutoff),
   product, subject, and the product's settings: prompt version, model,
