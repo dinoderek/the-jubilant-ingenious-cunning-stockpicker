@@ -74,6 +74,11 @@ What to expect:
 - When the Claude usage limit is reached, the picker run holds its positions
   for that tick and research keeps its older dossiers. Nothing to do; the
   next tick tries again.
+- When the cutoff guard refuses a session, the picker run holds and research
+  keeps its older dossiers, with the reason recorded. "Not in the cutoff
+  table" means the CLI reports a new model ID: add its row, with its
+  published cutoff and source, to `src/stockpicker/pickers/models.toml`
+  (`docs/pipeline.md`, "Cutoff guard").
 
 ## Read a run's state
 

@@ -13,7 +13,8 @@ timeout and retries.
 `research` tries a subject up to `1 + retries` times, until one session
 writes a dossier that passes the check. A crash, a timeout or a bad dossier
 is tried again; the usage limit stops at once and sets the shared `halted`
-flag, so no further session starts.
+flag, so no further session starts. Every session passes the given guard; a
+refused one stops the subject at once, with no dossier.
 """
 
 from __future__ import annotations
@@ -28,7 +29,14 @@ from pathlib import Path
 
 from stockpicker.core.config import Agent
 from stockpicker.core.timeutil import format_instant
-from stockpicker.pickers.session import Clock, Outcome, SessionResult, command, run_session
+from stockpicker.pickers.session import (
+    Clock,
+    Guard,
+    Outcome,
+    SessionResult,
+    command,
+    run_session,
+)
 from stockpicker.research.dossiers import MARKET, Researcher
 
 PROMPT_VERSION = 1
@@ -146,9 +154,11 @@ class Job:
     agent: Agent
 
 
-def research(job: Job, halted: threading.Event, clock: Clock = time.monotonic) -> list[Attempt]:
+def research(
+    job: Job, halted: threading.Event, guard: Guard, clock: Clock = time.monotonic
+) -> list[Attempt]:
     """The subject's sessions, until one writes a dossier that passes the check, its
-    retries run out, or the usage limit halts every researcher."""
+    retries run out, `guard` refuses one, or the usage limit halts every researcher."""
     attempts: list[Attempt] = []
     argv = research_command(job.agent, job.subject, job.now)
     for _ in range(1 + job.agent.retries):
@@ -156,14 +166,14 @@ def research(job: Job, halted: threading.Event, clock: Clock = time.monotonic) -
             break
         with tempfile.TemporaryDirectory(prefix="stockpicker-research-") as scratch:
             workspace = Path(scratch)
-            result = run_session(argv, workspace, job.agent.timeout, clock)
+            result = run_session(argv, workspace, job.agent.timeout, guard, clock)
             text = _read(workspace / OUTPUT) if result.outcome is Outcome.OK else None
         problems = check(text, job.subject) if result.outcome is Outcome.OK else ()
         passed = result.outcome is Outcome.OK and not problems
         attempts.append(Attempt(argv, result, text if passed else None, problems))
         if result.outcome is Outcome.USAGE_LIMIT:
             halted.set()
-        if passed or result.outcome is Outcome.USAGE_LIMIT:
+        if passed or result.outcome in (Outcome.USAGE_LIMIT, Outcome.REFUSED):
             break
     return attempts
 

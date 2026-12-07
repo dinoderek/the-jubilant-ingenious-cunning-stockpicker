@@ -16,8 +16,20 @@ and tools.
 own, with stdin closed and the parent's `CLAUDE*` variables removed but for
 credentials and provider choices (`KEPT_ENV`), so a session started from
 inside another Claude session runs as one started from cron. Past the timeout
-it kills the whole group, so nothing it started is left running. The outcome:
+it kills the whole group, so nothing it started is left running.
 
+Every session passes a guard (`Guard`; the cutoff guard is
+`stockpicker.pickers.cutoff`). The CLI's `system` init event reports the
+exact model ID before the model is called. Once that line is read, the
+session's group is stopped (`SIGSTOP`) and the guard gets the ID and returns
+why the session is refused, or None. A refused session's group is killed; an
+allowed one continues (`SIGCONT`). A session may finish before its line is
+read: a refusal still refuses it. The timeout runs on while the guard
+decides. The outcome:
+
+- `refused`: the guard refused the session, or a session that would be `ok`
+  never reported a model ID. Final: the caller does not retry, and uses
+  nothing the session wrote.
 - `timeout`: killed at the timeout.
 - `ok`: exited 0 with a last result event that is not an error, whatever else
   it reported.
@@ -38,13 +50,14 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from stockpicker.core.records import encode_json
 
@@ -58,15 +71,22 @@ KEPT_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"})
 KEPT_ENV_PREFIX = "CLAUDE_CODE_USE_"
 
 STDERR_KEPT = 20_000
+# How long to keep reading stdout after the group is gone: only a process that left
+# the group can still hold it open.
+READ_GRACE = timedelta(seconds=5)
 USAGE_LIMIT_STATUS = 429
 
 Clock = Callable[[], float]
+Guard = Callable[[str], str | None]
+"""Given the exact model ID a session reports, why it is refused, or None."""
+NO_MODEL = "the session reported no model ID"
 
 
 class Outcome(StrEnum):
     """How a session ended."""
 
     OK = "ok"
+    REFUSED = "refused"
     CRASH = "crash"
     TIMEOUT = "timeout"
     USAGE_LIMIT = "usage-limit"
@@ -114,7 +134,8 @@ class Tokens:
 @dataclass(frozen=True)
 class SessionResult:
     """What one session did: its outcome, exit status (None if killed or never started),
-    wall-clock duration, tokens, its stream of JSON events, and its stderr."""
+    wall-clock duration, tokens, its stream of JSON events, its stderr, the exact model ID
+    it reported (None if none), and why the guard refused it (None unless refused)."""
 
     outcome: Outcome
     exit: int | None
@@ -122,6 +143,8 @@ class SessionResult:
     tokens: Tokens
     events: list[dict[str, Any]] = field(default_factory=list)
     stderr: str = ""
+    model: str | None = None
+    refusal: str | None = None
 
 
 def command(
@@ -160,39 +183,146 @@ def session_env(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def run_session(
-    argv: Sequence[str], workspace: Path, timeout: timedelta, clock: Clock = time.monotonic
+    argv: Sequence[str],
+    workspace: Path,
+    timeout: timedelta,
+    guard: Guard,
+    clock: Clock = time.monotonic,
 ) -> SessionResult:
-    """Runs one session in `workspace`, killing its process group at `timeout`."""
+    """Runs one session in `workspace`, past `guard` (module docstring), killing its
+    process group at `timeout`."""
     with tempfile.TemporaryDirectory(prefix="stockpicker-session-") as scratch:
-        out, err = Path(scratch) / "stdout", Path(scratch) / "stderr"
+        err = Path(scratch) / "stderr"
         started = clock()
-        with out.open("wb") as stdout, err.open("wb") as stderr:
+        with err.open("wb") as stderr:
             try:
                 process = subprocess.Popen(
                     list(argv),
                     cwd=workspace,
                     stdin=subprocess.DEVNULL,
-                    stdout=stdout,
+                    stdout=subprocess.PIPE,
                     stderr=stderr,
                     env=session_env(os.environ),
                     start_new_session=True,
                 )
             except OSError as error:
                 return SessionResult(Outcome.CRASH, None, 0, Tokens(), [], f"not started: {error}")
-            code = _wait(process, timeout)
+            watch = _Watch(process, guard)
+            code = _wait(process, timeout, watch.gone)
+            lines = watch.finish()
         duration = round((clock() - started) * 1000)
-        events = read_events(out.read_bytes().decode("utf-8", errors="replace").splitlines())
+        events = read_events(lines)
         text = err.read_bytes().decode("utf-8", errors="replace")[-STDERR_KEPT:]
-    return SessionResult(_outcome(code, events), code, duration, tokens(events), events, text)
+    outcome, refusal = _outcome(code, events), watch.refusal
+    if refusal is None and watch.model is None and outcome is Outcome.OK:
+        refusal = NO_MODEL
+    if refusal is not None:
+        outcome = Outcome.REFUSED
+    return SessionResult(
+        outcome, code, duration, tokens(events), events, text, watch.model, refusal
+    )
 
 
-def _wait(process: subprocess.Popen[bytes], timeout: timedelta) -> int | None:
+class _Watch:
+    """Reads a session's stdout on a thread of its own, and puts the model ID of its first
+    `system` init event to the guard, killing the process group if the guard refuses."""
+
+    def __init__(self, process: subprocess.Popen[bytes], guard: Guard):
+        self._process = process
+        self._guard = guard
+        self._lines: list[str] = []
+        self._error: Exception | None = None
+        # Held to signal the group, and by `gone`: `_wait` signals it last, and reaps
+        # it, after which its ID may name another group.
+        self._lock = threading.Lock()
+        self._gone = False
+        self._judging = threading.Event()
+        self._judged = threading.Event()
+        self.model: str | None = None
+        self.refusal: str | None = None
+        self._thread = threading.Thread(target=self._read, args=(process.stdout,), daemon=True)
+        self._thread.start()
+
+    def _read(self, stdout: IO[bytes]) -> None:
+        try:
+            for line in _lines(stdout):
+                self._lines.append(line)
+                if self.model is None:
+                    self._check(line)
+        except Exception as error:  # re-raised by `finish`, in the caller's thread
+            self._error = error
+            self._kill()
+
+    def _check(self, line: str) -> None:
+        model = _reported_model(line)
+        if model is None:
+            return
+        self.model = model
+        self._judging.set()
+        try:
+            self._signal(signal.SIGSTOP)
+            self.refusal = self._guard(model)
+            self._signal(signal.SIGCONT if self.refusal is None else signal.SIGKILL)
+        finally:
+            self._judged.set()
+
+    def _kill(self) -> None:
+        self._signal(signal.SIGKILL)
+
+    def _signal(self, number: signal.Signals) -> None:
+        with self._lock:
+            if not self._gone:
+                _signal_group(self._process.pid, number)
+
+    def gone(self) -> None:
+        """Marks the group gone: from now on only `_wait` signals it, then reaps it."""
+        with self._lock:
+            self._gone = True
+
+    def finish(self) -> list[str]:
+        """The lines the session wrote, once the guard has judged any model it reported:
+        all of them, unless a process that left the group still holds stdout after
+        `READ_GRACE`; re-raises the guard's error, if it raised one."""
+        self._thread.join(READ_GRACE.total_seconds())
+        if self._judging.is_set():
+            self._judged.wait()
+            self._thread.join(READ_GRACE.total_seconds())
+        if self._error is not None:
+            raise self._error
+        return list(self._lines)
+
+
+def _lines(stream: IO[bytes]) -> Iterator[str]:
+    for raw in stream:
+        yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def _reported_model(line: str) -> str | None:
+    """The model ID a `system` init event line reports, else None."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(event, dict) or (event.get("type"), event.get("subtype")) != (
+        "system",
+        "init",
+    ):
+        return None
+    model = event.get("model")
+    return model if isinstance(model, str) and model else None
+
+
+def _wait(
+    process: subprocess.Popen[bytes], timeout: timedelta, gone: Callable[[], None]
+) -> int | None:
     """The exit status, or None if the timeout killed it; either way, no process of its
-    group is left running."""
+    group is left running. `gone` is called once the leader has exited or timed out,
+    before the group is killed and reaped."""
     try:
         code: int | None = process.wait(timeout.total_seconds())
     except subprocess.TimeoutExpired:
         code = None
+    gone()
     # A killed leader is not reaped yet, and after a normal exit the group's ID stays
     # reserved while any member lives, so the ID cannot name another group.
     _kill_group(process.pid)
@@ -201,8 +331,12 @@ def _wait(process: subprocess.Popen[bytes], timeout: timedelta) -> int | None:
 
 
 def _kill_group(group: int) -> None:
+    _signal_group(group, signal.SIGKILL)
+
+
+def _signal_group(group: int, number: signal.Signals) -> None:
     with contextlib.suppress(ProcessLookupError):
-        os.killpg(group, signal.SIGKILL)
+        os.killpg(group, number)
 
 
 def read_events(lines: Iterable[str]) -> list[dict[str, Any]]:

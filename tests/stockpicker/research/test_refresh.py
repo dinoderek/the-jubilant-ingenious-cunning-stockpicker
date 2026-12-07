@@ -17,7 +17,7 @@ from stockpicker.ledger.filed import read_transcript
 from stockpicker.research.dossiers import MARKET, Researcher, read_dossier, store_dossier
 from stockpicker.research.refresh import INDEX, OVERVIEW, served
 from stockpicker.research.researcher import check
-from tests.stockpicker.pickers.fake_claude import FakeClaude, install
+from tests.stockpicker.pickers.fake_claude import FakeClaude, Settings, install
 from tests.stockpicker.pickers.test_claude import FAKE_TOKENS
 from tests.stockpicker.runner.simulated import (
     BASELINES,
@@ -157,7 +157,7 @@ def test_a_failed_refresh_keeps_the_old_dossier_and_records_the_failure(
 def test_researchers_never_run_more_at_once_than_the_cap(
     tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = install(tmp_path, monkeypatch, "ok", gather=2)
+    fake = install(tmp_path, monkeypatch, "ok", settings=Settings(gather=2))
     sim = simulate(tmp_path, data_dir, Setup(concurrency=2))
     sim.step()
     calls = fake.research_calls()
@@ -263,3 +263,28 @@ def test_a_bad_recorded_set_is_refused(tmp_path: Path) -> None:
     ):
         with pytest.raises(LedgerError, match="bad research set"):
             served(data, bad)
+
+
+def test_a_refused_researcher_stores_no_dossier_and_records_the_reason(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install(tmp_path, monkeypatch, "ok", settings=Settings(claim="2026-10"))
+    sim = simulate(tmp_path, data_dir)
+    sim.step()
+    fixed = research_set(sim, 1)
+    for refresh in fixed["refreshes"]:
+        assert (refresh["outcome"], refresh["dossier"], refresh["attempts"]) == ("refused", None, 1)
+        assert refresh["error"] == (
+            "refused by the cutoff guard: the model claude-sonnet-5-5 claims a cutoff of"
+            " 2026-10, later than its published 2026-06; refused at 2026-11-30T21:15:00Z"
+        )
+        (session,) = refresh["sessions"]
+        assert (session["model"], session["outcome"]) == ("claude-sonnet-5-5", "refused")
+        transcript = read_transcript(sim.data, session["transcript"])
+        assert transcript["refusal"] == refresh["error"].removeprefix(
+            "refused by the cutoff guard: "
+        )
+    assert set(pointers(sim, 1).values()) == {None}
+    assert list((sim.data.root / "dossiers").glob("*.jsonl")) == []
+    # Asked once for the four concurrent researchers, then read from the cache.
+    assert fake.claims() == ["claude-sonnet-5-5"]

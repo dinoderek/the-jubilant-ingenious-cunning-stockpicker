@@ -16,7 +16,12 @@ Each call appends to `calls.jsonl` in its state directory what it saw: its
 argv, its working directory's files, `notes.md`, `CLAUDE.md`, the files of
 `research/` and each symbol's price in `prices/summary.csv`. Every behaviour
 first emits the CLI's `system` init event, listing the tools named by
-`--tools`. A new behaviour is a function in `BEHAVIOURS`.
+`--tools` and the model it reports: `model` if set, else the exact ID the
+real CLI reports for `--model` (`ALIASES`), else `--model` itself. A new
+behaviour is a function in `BEHAVIOURS`.
+
+A call with no tools is the cutoff guard's question: it answers `claim`,
+then appends its model to `claims.jsonl`.
 
 A call whose tools include `WebSearch` is a researcher session instead. It
 plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
@@ -59,6 +64,11 @@ USAGE = {
     "cache_read_input_tokens": 900,
 }
 RESEARCH = "FAKE_CLAUDE_RESEARCH"
+MODEL = "FAKE_CLAUDE_MODEL"
+CLAIM = "FAKE_CLAUDE_CLAIM"
+CLAIMS = "claims.jsonl"
+# What the real CLI reports for each alias the configs and the live lane name.
+ALIASES = {"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
 GATHER = "FAKE_CLAUDE_GATHER"
 GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
@@ -199,7 +209,33 @@ BEHAVIOURS: dict[str, Callable[[], int]] = {
 
 
 def _tools(argv: list[str]) -> list[str]:
-    return argv[argv.index("--tools") + 1].split(",") if "--tools" in argv else []
+    named = argv[argv.index("--tools") + 1] if "--tools" in argv else ""
+    return named.split(",") if named else []
+
+
+def reported(argv: list[str]) -> str:
+    """The model ID the session reports."""
+    asked = argv[argv.index("--model") + 1] if "--model" in argv else "default"
+    return os.environ.get(MODEL) or ALIASES.get(asked, asked)
+
+
+def init(argv: list[str]) -> None:
+    emit(
+        {
+            "type": "system",
+            "subtype": "init",
+            "tools": _tools(argv),
+            "mcp_servers": [],
+            "model": reported(argv),
+        }
+    )
+
+
+def claim(state: Path, argv: list[str]) -> int:
+    with (state / CLAIMS).open("a", encoding="utf-8") as calls:
+        calls.write(json.dumps({"model": reported(argv)}) + "\n")
+    init(argv)
+    return finish(os.environ[CLAIM])
 
 
 def _seen(argv: list[str]) -> dict[str, Any]:
@@ -250,7 +286,7 @@ def research(state: Path, argv: list[str]) -> int:
         call = {"subject": name, "behaviour": behaviour, "running": most, "argv": argv}
         with (state / RESEARCH_CALLS).open("a", encoding="utf-8") as calls:
             calls.write(json.dumps(call) + "\n")
-        emit({"type": "system", "subtype": "init", "tools": _tools(argv), "mcp_servers": []})
+        init(argv)
         return RESEARCH_BEHAVIOURS[behaviour](argv)
     finally:
         marker.unlink()
@@ -258,12 +294,14 @@ def research(state: Path, argv: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     state = Path(os.environ[STATE])
+    if not _tools(argv):
+        return claim(state, argv)
     if "WebSearch" in _tools(argv):
         return research(state, argv)
     behaviour = _next(state / "count", os.environ[PLAN].split(","))
     with (state / CALLS).open("a", encoding="utf-8") as calls:
         calls.write(json.dumps({"behaviour": behaviour, **_seen(argv)}) + "\n")
-    emit({"type": "system", "subtype": "init", "tools": _tools(argv), "mcp_servers": []})
+    init(argv)
     return BEHAVIOURS[behaviour]()
 
 
@@ -292,15 +330,36 @@ class FakeClaude:
         """Each researcher call's subject and behaviour, sorted (they run in parallel)."""
         return sorted((call["subject"], call["behaviour"]) for call in self.research_calls())
 
+    def claims(self) -> list[str]:
+        """The model each cutoff question asked."""
+        path = self.state / CLAIMS
+        if not path.exists():
+            return []
+        return [json.loads(line)["model"] for line in path.read_text(encoding="utf-8").splitlines()]
+
     def grandchild(self) -> int:
         return int((self.state / GRANDCHILD).read_text(encoding="utf-8"))
 
 
+@dataclass(frozen=True)
+class Settings:
+    """How every installed fake session behaves: `gather` (module docstring), the model ID
+    it reports (`model`; empty for the real CLI's), and its answer to the cutoff question."""
+
+    gather: int = 0
+    model: str = ""
+    claim: str = "2026-06"
+
+
 def install(
-    root: Path, monkeypatch: pytest.MonkeyPatch, plan: str, research: str = "", gather: int = 0
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plan: str,
+    research: str = "",
+    settings: Settings = Settings(),
 ) -> FakeClaude:
     """Puts a fake `claude` first on `PATH`, playing `plan` (comma-separated behaviours)
-    for picker sessions and `research` for researcher sessions."""
+    for picker sessions and `research` for researcher sessions, with `settings`."""
     for behaviour in plan.split(","):
         assert behaviour in BEHAVIOURS, behaviour
     for entry in filter(None, research.split(";")):
@@ -315,7 +374,9 @@ def install(
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(PLAN, plan)
     monkeypatch.setenv(RESEARCH, research)
-    monkeypatch.setenv(GATHER, str(gather))
+    monkeypatch.setenv(GATHER, str(settings.gather))
+    monkeypatch.setenv(MODEL, settings.model)
+    monkeypatch.setenv(CLAIM, settings.claim)
     monkeypatch.setenv(STATE, str(state))
     return FakeClaude(state)
 

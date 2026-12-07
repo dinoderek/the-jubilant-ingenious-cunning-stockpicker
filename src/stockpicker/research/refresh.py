@@ -6,9 +6,10 @@ did. As of now, a subject is stale when it has no dossier or its latest is
 older than the experiment's `dossier_max_age`. Each stale subject gets a
 researcher job (`stockpicker.research.researcher`), `concurrency` at a
 time; a job's dossier is stored once it and the jobs before it finish,
-created at that instant. A failed job stores nothing, so the subject's
-previous dossier stays. When every job is done, the set is fixed: as of that
-instant, each subject's latest dossier.
+created at that instant. Each session passes the cutoff guard
+(`stockpicker.pickers.cutoff`) at the tick's instant. A failed or refused
+job stores nothing, so the subject's previous dossier stays. When every job
+is done, the set is fixed: as of that instant, each subject's latest dossier.
 
 The set is recorded as each run's `research-set` event. Its data:
 
@@ -21,9 +22,10 @@ The set is recorded as each run's `research-set` event. Its data:
                 `as_of`, all null for a subject with no dossier yet
     refreshes   one per stale subject: {subject, outcome, dossier, error, attempts,
                 duration_ms, tokens, sessions}; `outcome` is `dossier` (stored),
-                `failed`, `usage-limit`, or `not-started` (the usage limit halted
-                research first); each session {outcome, exit, duration_ms, tokens,
-                problems, transcript} as the picker's
+                `failed`, `usage-limit`, `refused` (the cutoff guard's reason is the
+                `error`), or `not-started` (the usage limit halted research first);
+                each session {model, outcome, exit, duration_ms, tokens, problems,
+                transcript} as the picker's
 
 Every run of an experiment ticking at one instant records the same set, so a
 refresh appears in each of their events: count its tokens once. A transcript
@@ -50,6 +52,7 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_duration, format_instant, parse_instant
 from stockpicker.ledger.events import LedgerError
 from stockpicker.ledger.filed import FiledError, record_transcript
+from stockpicker.pickers.cutoff import CutoffGuard
 from stockpicker.pickers.interface import Research
 from stockpicker.pickers.session import Clock, Outcome, Tokens
 from stockpicker.research.dossiers import (
@@ -69,6 +72,7 @@ OVERVIEW = "overview.md"
 STORED = "dossier"
 FAILED = "failed"
 USAGE_LIMIT = "usage-limit"
+REFUSED = "refused"
 NOT_STARTED = "not-started"
 
 
@@ -123,9 +127,10 @@ def _refresh(inputs: ResearchInputs, batch: _Batch) -> list[tuple[dict[str, Any]
     every subject before it have finished, so the files' order never depends on timing."""
     agent = inputs.config.researcher.agent
     halted = threading.Event()
+    guard = CutoffGuard(inputs.data, batch.tick_at)
     with ThreadPoolExecutor(max_workers=inputs.config.researcher.concurrency) as pool:
         futures = [
-            pool.submit(research, Job(s, batch.now, agent), halted, inputs.clock)
+            pool.submit(research, Job(s, batch.now, agent), halted, guard, inputs.clock)
             for s in batch.subjects
         ]
         return [
@@ -143,6 +148,7 @@ def _file(
     for number, attempt in enumerate(attempts, start=1):
         result = attempt.result
         summary = {
+            "model": result.model,
             "outcome": result.outcome.value,
             "exit": result.exit,
             "duration_ms": result.duration_ms,
@@ -156,6 +162,7 @@ def _file(
             "purpose": "research",
             "argv": list(attempt.argv),
             **summary,
+            "refusal": result.refusal,
             "events": result.events,
             "stderr": result.stderr,
         }
@@ -188,6 +195,8 @@ def _outcome(attempts: Sequence[Attempt]) -> str:
     last = attempts[-1]
     if last.dossier is not None:
         return STORED
+    if last.result.outcome is Outcome.REFUSED:
+        return REFUSED
     return USAGE_LIMIT if last.result.outcome is Outcome.USAGE_LIMIT else FAILED
 
 
@@ -196,6 +205,8 @@ def _error(outcome: str, last: Attempt | None) -> str:
         return "the usage limit halted research before this subject started"
     if outcome == USAGE_LIMIT:
         return "the Claude usage limit is reached"
+    if outcome == REFUSED:
+        return f"refused by the cutoff guard: {last.result.refusal}"
     if last.problems:
         return "; ".join(last.problems)
     return f"the last session ended: {last.result.outcome.value}"

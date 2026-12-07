@@ -1,6 +1,7 @@
 """The researcher: its lean launch with web tools, its template, and its retries, against
 the fake `claude`."""
 
+import os
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -8,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.config import Agent
+from stockpicker.core.datadir import DataDir
+from stockpicker.pickers.cutoff import CutoffGuard
 from stockpicker.pickers.session import Outcome
 from stockpicker.research.dossiers import MARKET
 from stockpicker.research.researcher import (
@@ -23,7 +26,7 @@ from stockpicker.research.researcher import (
     researcher,
     template,
 )
-from tests.stockpicker.pickers.fake_claude import install
+from tests.stockpicker.pickers.fake_claude import Settings, install
 
 NOW = datetime(2026, 12, 1, 21, 16, tzinfo=UTC)
 AGENT = Agent("sonnet", "medium", timedelta(minutes=15), 1)
@@ -90,11 +93,15 @@ def test_a_heading_out_of_order_is_a_problem() -> None:
     assert check(text, MARKET) == ()
 
 
+def guard() -> CutoffGuard:
+    return CutoffGuard(DataDir(Path(os.environ["STOCKPICKER_DATA"])), NOW)
+
+
 def run(
     subject: str = "AAPL", retries: int = 1, halted: threading.Event | None = None
 ) -> list[Attempt]:
     job = Job(subject, NOW, Agent("sonnet", "medium", timedelta(seconds=20), retries))
-    return research(job, halted or threading.Event())
+    return research(job, halted or threading.Event(), guard())
 
 
 def test_a_session_that_writes_a_good_dossier_is_the_only_attempt(
@@ -143,7 +150,7 @@ def test_a_session_past_its_timeout_is_killed_and_tried_again(
 ) -> None:
     install(tmp_path, monkeypatch, "ok", research="AAPL=hang,dossier")
     job = Job("AAPL", NOW, Agent("sonnet", "medium", timedelta(seconds=1), 1))
-    first, second = research(job, threading.Event())
+    first, second = research(job, threading.Event(), guard())
     assert (first.result.outcome, first.result.exit, first.dossier) == (Outcome.TIMEOUT, None, None)
     assert second.dossier is not None
 
@@ -165,3 +172,20 @@ def test_the_usage_limit_halts_every_researcher_without_a_retry(
     assert halted.is_set()
     assert run("MSFT", halted=halted) == []
     assert fake.researched() == [("AAPL", "usage-limit")]
+
+
+def test_a_refused_session_stops_the_subject_with_no_retry_and_no_dossier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install(tmp_path, monkeypatch, "ok", settings=Settings(model="claude-unknown-1"))
+    halted = threading.Event()
+    (attempt,) = run(retries=3, halted=halted)
+    result = attempt.result
+    assert (result.outcome, result.model, attempt.dossier) == (
+        Outcome.REFUSED,
+        "claude-unknown-1",
+        None,
+    )
+    assert result.refusal == "the model claude-unknown-1 is not in the cutoff table"
+    assert not halted.is_set()
+    assert fake.researched() == [("AAPL", "dossier")]

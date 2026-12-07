@@ -21,7 +21,7 @@ from stockpicker.pickers.interface import PickerSetup
 from stockpicker.pickers.registry import build_picker
 from stockpicker.pickers.session import FILE_TOOLS, command
 from stockpicker.runner.tick import TickResult
-from tests.stockpicker.pickers.fake_claude import USAGE, install
+from tests.stockpicker.pickers.fake_claude import USAGE, Settings, install
 from tests.stockpicker.pickers.test_baselines import NOW, PRICES, REPO, briefing
 from tests.stockpicker.runner.simulated import NO_BASELINES, Simulation, write_experiment
 
@@ -80,8 +80,9 @@ def test_a_session_that_writes_valid_orders_fills_them_and_is_recorded(
         "problems": [],
     }
     (only,) = recorded["sessions"]
-    assert {k: only[k] for k in ("purpose", "outcome", "exit", "tokens")} == {
+    assert {k: only[k] for k in ("purpose", "model", "outcome", "exit", "tokens")} == {
         "purpose": "decide",
+        "model": "claude-sonnet-5-5",
         "outcome": "ok",
         "exit": 0,
         "tokens": FAKE_TOKENS,
@@ -93,7 +94,9 @@ def test_a_session_that_writes_valid_orders_fills_them_and_is_recorded(
         "subtype": "init",
         "tools": list(FILE_TOOLS),
         "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
     }
+    assert transcript["refusal"] is None
     assert transcript["events"][-1]["usage"] == USAGE
     (call,) = fake.calls()
     assert call["argv"] == command("sonnet", "medium")[1:]
@@ -265,6 +268,48 @@ def test_the_usage_limit_holds_the_run_without_a_retry(
     )
     # The next tick asks again.
     assert step(sim).fills == 3
+
+
+REFUSED_ALIAS = (
+    "refused by the cutoff guard, held without a retry: the model sonnet is not in the cutoff table"
+)
+
+
+def test_a_refused_session_holds_the_run_without_a_retry_and_records_no_orders(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The table is looked up by the ID the session reports, never the config's alias:
+    # a CLI that reported the alias itself would be refused.
+    install(tmp_path, monkeypatch, "ok", settings=Settings(model="sonnet"))
+    sim = simulate(tmp_path, data_dir)
+    result = step(sim)
+    assert (result.fills, result.error) == (0, REFUSED_ALIAS)
+    orders = event(sim, 1, "orders").data
+    assert (orders["orders"], orders["error"]) == ([], REFUSED_ALIAS)
+    recorded = session(sim)
+    assert (recorded["outcome"], recorded["attempts"]) == ("refused", 1)
+    (only,) = recorded["sessions"]
+    assert (only["model"], only["outcome"]) == ("sonnet", "refused")
+    transcript = read_transcript(sim.data, only["transcript"])
+    assert transcript["refusal"] == "the model sonnet is not in the cutoff table"
+    assert step(sim).error == REFUSED_ALIAS
+
+
+def test_a_model_claiming_a_later_cutoff_is_refused_and_asked_only_once(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install(tmp_path, monkeypatch, "ok", settings=Settings(claim="My cutoff is 2026-07."))
+    sim = simulate(tmp_path, data_dir)
+    first, second = step(sim), step(sim)
+    claimed = (
+        "refused by the cutoff guard, held without a retry: the model claude-sonnet-5-5"
+        " claims a cutoff of 2026-07, later than its published 2026-06; refused at "
+    )
+    for tick, result in enumerate((first, second), start=1):
+        now = event(sim, tick, "briefing").data["now"]
+        assert result.error == claimed + now
+    assert fake.claims() == ["claude-sonnet-5-5"]
+    assert fake.behaviours() == ["ok", "ok"]
 
 
 def test_a_missing_cli_counts_as_a_crash(

@@ -15,20 +15,24 @@ A decision runs up to two phases, each in a fresh workspace
 
 In either phase a session that crashes or times out is tried again, up to the
 `[picker]` retries; a phase with no finished session holds the run. The usage
-limit holds the run at once, with no retry. The notes of the last finished
+limit holds the run at once, with no retry, and so does a session the cutoff
+guard refuses (`stockpicker.pickers.cutoff`), at the briefing's `now`: its
+reason is the hold's error, and nothing it wrote is read. The notes of the last finished
 session are the decision's notes; a hold keeps the earlier ones.
 
 Each session's transcript is filed in `sessions/` (`stockpicker.ledger.filed`),
 and the decision's `session` data, recorded as the tick's `session` event, is:
 
-    outcome      orders, invalid (held), failed (held) or usage-limit (held)
+    outcome      orders, invalid (held), failed (held), usage-limit (held) or
+                 refused (held)
     attempts     how many sessions ran
     duration_ms  their total wall-clock time
     tokens       their total tokens: input, output, cache_creation, cache_read
     problems     the problems the repair was given, or empty
-    sessions     each session: purpose (decide or repair), outcome (ok, crash,
-                 timeout or usage-limit), exit, duration_ms, tokens, transcript
-                 (the pointer to its transcript)
+    sessions     each session: purpose (decide or repair), model (the exact ID it
+                 reported, or null), outcome (ok, refused, crash, timeout or
+                 usage-limit), exit, duration_ms, tokens, transcript (the pointer
+                 to its transcript, which also holds the guard's `refusal`)
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, TargetW
 from stockpicker.data.store import MarketStore
 from stockpicker.ledger.filed import record_transcript
 from stockpicker.pickers.briefing import Briefing
+from stockpicker.pickers.cutoff import CutoffGuard, load_table
 from stockpicker.pickers.interface import Decision, PickerError, PickerSetup, Research
 from stockpicker.pickers.orders import OrdersError, parse_orders
 from stockpicker.pickers.registry import register
@@ -65,6 +70,7 @@ DECIDED = "orders"
 INVALID = "invalid"
 FAILED = "failed"
 USAGE_LIMIT = "usage-limit"
+REFUSED = "refused"
 MISSING = f"{ORDERS} is missing"
 
 
@@ -79,6 +85,7 @@ class ClaudePicker:
         self._argv = command(config.picker.model, config.picker.effort)
         self._rules = rules_for(config.universe.symbols, config.portfolio)
         self._store = MarketStore(setup.data)
+        self._table = load_table()
         self._clock = clock
 
     def decide(
@@ -105,15 +112,22 @@ class ClaudePicker:
 
     def _phase(self, log: _Log, purpose: str, inputs: WorkspaceInputs) -> tuple[str | None, str]:
         """The output of the phase's first finished session, trying again after a crash or
-        a timeout; raises PickerError for the usage limit, or when every attempt failed."""
+        a timeout; raises PickerError for the usage limit or a refusal, or when every
+        attempt failed."""
         attempts = 1 + self._setup.config.picker.retries
+        guard = CutoffGuard(self._setup.data, inputs.briefing.now, self._table)
         for _ in range(attempts):
             with tempfile.TemporaryDirectory(prefix="stockpicker-workspace-") as scratch:
                 workspace = Path(scratch)
                 build_workspace(workspace, inputs)
                 timeout = self._setup.config.picker.timeout
-                result = run_session(self._argv, workspace, timeout, self._clock)
+                result = run_session(self._argv, workspace, timeout, guard, self._clock)
                 log.add(purpose, result)
+                if result.outcome is Outcome.REFUSED:
+                    raise PickerError(
+                        f"refused by the cutoff guard, held without a retry: {result.refusal}",
+                        log.data(REFUSED),
+                    )
                 if result.outcome is Outcome.USAGE_LIMIT:
                     raise PickerError(
                         "the Claude usage limit is reached; held without a retry",
@@ -166,6 +180,7 @@ class _Log:
     def add(self, purpose: str, result: SessionResult) -> None:
         summary = {
             "purpose": purpose,
+            "model": result.model,
             "outcome": result.outcome.value,
             "exit": result.exit,
             "duration_ms": result.duration_ms,
@@ -177,6 +192,7 @@ class _Log:
             "session": len(self._sessions) + 1,
             "argv": self._argv,
             **summary,
+            "refusal": result.refusal,
             "events": result.events,
             "stderr": result.stderr,
         }

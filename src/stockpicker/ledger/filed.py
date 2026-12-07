@@ -1,6 +1,7 @@
 """Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`,
 resolved universes in `universes/`, price sets in `prices/`, fill prices in `fills/`,
-earnings dates in `earnings/`.
+earnings dates in `earnings/`, and models' claimed cutoffs in `claims/`
+(`stockpicker.pickers.cutoff`).
 
 A record too big for a ledger event, or shared by many runs, is filed, and an
 event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record

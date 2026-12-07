@@ -1,6 +1,10 @@
 """The lean launch's command line and environment, and reading a session's events."""
 
+import os
+import signal
+import subprocess
 import sys
+import threading
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -157,22 +161,171 @@ def test_the_outcome_follows_the_exit_and_the_events(
     assert session._outcome(code, events) is outcome
 
 
+def allow(_: str) -> str | None:
+    return None
+
+
+INIT = "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': 'm-1'}), flush=True); "
+RESULT = "print(json.dumps({'type': 'result', 'is_error': False})); "
+
+
+def python(body: str) -> list[str]:
+    return [sys.executable, "-c", "import json, os, sys, time; " + body]
+
+
 def test_a_command_that_will_not_start_is_a_crash(tmp_path: Path) -> None:
-    result = run_session([str(tmp_path / "missing")], tmp_path, timedelta(seconds=5))
+    result = run_session([str(tmp_path / "missing")], tmp_path, timedelta(seconds=5), allow)
     assert (result.outcome, result.exit, result.events) == (Outcome.CRASH, None, [])
     assert result.stderr.startswith("not started: ")
+    assert (result.model, result.refusal) == (None, None)
 
 
 def test_a_session_runs_in_the_workspace_with_stdin_closed(tmp_path: Path) -> None:
-    script = (
-        "import json, os, sys; "
-        "print(json.dumps({'type': 'result', 'is_error': False, 'cwd': os.getcwd(),"
+    script = python(
+        INIT + "print(json.dumps({'type': 'result', 'is_error': False, 'cwd': os.getcwd(),"
         " 'stdin': sys.stdin.read(), 'claude': os.environ.get('CLAUDECODE')}))"
     )
     ticks = iter([10.0, 12.5])
-    result = run_session(
-        [sys.executable, "-c", script], tmp_path, timedelta(seconds=30), clock=lambda: next(ticks)
-    )
+    seen: list[str] = []
+
+    def guard(model: str) -> str | None:
+        seen.append(model)
+        return None
+
+    result = run_session(script, tmp_path, timedelta(seconds=30), guard, clock=lambda: next(ticks))
     assert (result.outcome, result.exit, result.duration_ms) == (Outcome.OK, 0, 2500)
-    (event,) = result.events
+    assert (result.model, result.refusal, seen) == ("m-1", None, ["m-1"])
+    _, event = result.events
     assert (event["cwd"], event["stdin"], event["claude"]) == (str(tmp_path), "", None)
+
+
+def stat(pid: str) -> str:
+    """A process's state, as `ps` gives it."""
+    ps = ["ps", "-o", "stat=", "-p", pid]
+    return subprocess.run(ps, capture_output=True, text=True, check=True).stdout.strip()
+
+
+# An init event naming the session by its PID, so the guard can see its state.
+NAMED = (
+    "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': str(os.getpid())}),"
+    " flush=True); "
+)
+
+
+def test_a_refused_session_is_killed_while_paused_at_its_init_event(tmp_path: Path) -> None:
+    states: list[str] = []
+
+    def refuse(model: str) -> str | None:
+        states.append(stat(model))
+        return f"no {model}"
+
+    # Left running, it would sleep long past the test.
+    result = run_session(python(NAMED + "time.sleep(600)"), tmp_path, timedelta(minutes=10), refuse)
+    assert (result.outcome, result.refusal) == (Outcome.REFUSED, f"no {result.model}")
+    assert result.exit is not None
+    (state,) = states
+    assert state.startswith("T"), state
+
+
+def test_the_session_is_paused_while_the_guard_decides_and_resumed_if_allowed(
+    tmp_path: Path,
+) -> None:
+    states: list[str] = []
+
+    def guard(model: str) -> str | None:
+        states.append(stat(model))
+        (tmp_path / "go").touch()
+        return None
+
+    # It cannot finish until the guard has seen it: it waits for the file the guard makes.
+    waits = "while not os.path.exists('go'): time.sleep(0.01)\n"
+    script = python(NAMED + "\n" + waits + RESULT)
+    result = run_session(script, tmp_path, timedelta(seconds=30), guard)
+    assert result.outcome is Outcome.OK
+    (state,) = states
+    assert state.startswith("T"), state
+
+
+def test_a_refusal_that_comes_after_the_timeout_still_refuses_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended = threading.Event()
+    wait = session._wait
+
+    def waited(process: Any, timeout: timedelta, gone: Any) -> int | None:
+        code = wait(process, timeout, gone)
+        ended.set()
+        return code
+
+    def slow(model: str) -> str | None:
+        assert ended.wait(30)
+        return "too late"
+
+    monkeypatch.setattr(session, "_wait", waited)
+    # The session never finishes by itself: the timeout kills it while the guard decides.
+    result = run_session(python(INIT + "time.sleep(600)"), tmp_path, timedelta(seconds=1), slow)
+    assert (result.outcome, result.exit, result.refusal) == (Outcome.REFUSED, None, "too late")
+
+
+def test_a_process_that_left_the_group_cannot_hold_the_session_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(session, "READ_GRACE", timedelta(milliseconds=200))
+    # It starts a sleeper in a new session, holding stdout, and records its PID.
+    escape = (
+        "import subprocess; p = subprocess.Popen([sys.executable, '-c',"
+        " 'import time; time.sleep(600)'], start_new_session=True);"
+        " open('escaped', 'w').write(str(p.pid)); "
+    )
+    try:
+        result = run_session(python(escape + INIT + RESULT), tmp_path, timedelta(seconds=30), allow)
+        assert (result.outcome, result.model) == (Outcome.OK, "m-1")
+    finally:
+        os.kill(int((tmp_path / "escaped").read_text(encoding="utf-8")), signal.SIGKILL)
+
+
+def test_only_the_first_init_event_is_put_to_the_guard(tmp_path: Path) -> None:
+    second = "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': 'm-2'})); "
+    seen: list[str] = []
+
+    def guard(model: str) -> str | None:
+        seen.append(model)
+        return None
+
+    result = run_session(python(INIT + second + RESULT), tmp_path, timedelta(seconds=30), guard)
+    assert (result.outcome, result.model, seen) == (Outcome.OK, "m-1", ["m-1"])
+
+
+@pytest.mark.parametrize(
+    ("body", "outcome"),
+    [
+        (RESULT, Outcome.REFUSED),
+        (
+            "print(json.dumps({'type': 'system', 'subtype': 'init', 'model': ''})); " + RESULT,
+            Outcome.REFUSED,
+        ),
+        (
+            "print('[]'); print(json.dumps({'type': 'system', 'subtype': 'init'})); " + RESULT,
+            Outcome.REFUSED,
+        ),
+        ("sys.exit(3)", Outcome.CRASH),
+    ],
+    ids=["no-init", "empty-model", "no-model", "crash"],
+)
+def test_a_session_that_reports_no_model_is_refused_unless_it_failed_anyway(
+    tmp_path: Path, body: str, outcome: Outcome
+) -> None:
+    result = run_session(python(body), tmp_path, timedelta(seconds=30), allow)
+    assert (result.outcome, result.model) == (outcome, None)
+    assert result.refusal == (session.NO_MODEL if outcome is Outcome.REFUSED else None)
+
+
+def test_a_guard_that_raises_kills_the_session_and_raises_in_the_caller(
+    tmp_path: Path,
+) -> None:
+    def broken(model: str) -> str | None:
+        raise RuntimeError(f"cannot judge {model}")
+
+    script = python(INIT + "time.sleep(600)")
+    with pytest.raises(RuntimeError, match="cannot judge m-1"):
+        run_session(script, tmp_path, timedelta(minutes=10), broken)
