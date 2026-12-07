@@ -23,7 +23,7 @@ company file needs rewriting. A ticker feed of a symbol with a company file
 is also told (`covering`) the instant that file was assembled for and its
 `MATERIAL_EVENTS` section, and flags only news the file does not cover. A
 company file rewritten on that flag is told its reason (`flagged`), and covers
-that news in its own section, or else under `MATERIAL_EVENTS`.
+results and guidance under `LATEST_QUARTER`, any other news under `MATERIAL_EVENTS`.
 `PROMPT_VERSION` versions the prompts and
 templates; change it with their text.
 """
@@ -243,16 +243,17 @@ cutoff flagged news that the previous version does not cover. The feed's reason:
 {reason}
 </flagged_news>
 
-Research that news. If sources dated by the cutoff bear it out, cover it in the
-section it belongs to. News since the latest quarter's report that no other
-section holds goes under "{section}", so the next ticker feed finds it there."""
+Research that news. If sources dated by the cutoff bear it out, cover it:
+quarterly results and guidance under "{quarter}", and any other such news under
+"{section}", whatever other section it also belongs to, because that section is
+what the next ticker feed is shown of this file."""
 
 
 def flagged(product: Product, reason: str) -> Product:
     """The company file `product` told why its ticker feed flagged it for a rewrite,
-    `reason`, so that the rewrite covers that news: in its own section, or else under
-    `MATERIAL_EVENTS`."""
-    told = FLAGGED.format(reason=reason, section=MATERIAL_EVENTS)
+    `reason`, so that the rewrite covers that news: results and guidance under
+    `LATEST_QUARTER`, anything else under `MATERIAL_EVENTS`, which the next feed is shown."""
+    told = FLAGGED.format(reason=reason, quarter=LATEST_QUARTER, section=MATERIAL_EVENTS)
     return replace(product, guide=f"{product.guide}\n\n{told}")
 
 

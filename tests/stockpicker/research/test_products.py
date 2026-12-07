@@ -10,6 +10,7 @@ from stockpicker.research.products import (
     COMPANY_SECTIONS,
     FLAG_SECTION,
     KIND_TEXT,
+    LATEST_QUARTER,
     MARKET,
     MARKET_PRODUCT,
     MATERIAL_EVENTS,
@@ -114,8 +115,8 @@ def test_a_company_file_rewritten_on_its_feeds_flag_is_told_the_reason() -> None
     assert f"<flagged_news>\n{reason}\n</flagged_news>" in text
     flat = " ".join(text.split())
     assert "rewritten because the company's ticker feed for this cutoff flagged news" in flat
-    assert "cover it in the section it belongs to" in flat
-    assert f'no other section holds goes under "{MATERIAL_EVENTS}"' in flat
+    assert f'quarterly results and guidance under "{LATEST_QUARTER}"' in flat
+    assert f'any other such news under "{MATERIAL_EVENTS}"' in flat
     assert text.endswith(template(COMPANY_PRODUCT, "AAPL", CUTOFF))
 
 

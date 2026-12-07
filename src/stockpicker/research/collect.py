@@ -205,7 +205,7 @@ def _company_job(run: _Run, symbol: Symbol, feed: Output | None) -> _Job | None:
     why = bar.trigger(judged, flag)
     if why is None:
         return None
-    reason = flag.reason if flag is not None and flag.update and current is not None else None
+    reason = flag.reason if bar.flagging(flag, judged) else None
     return replace(_job(tick, COMPANY_PRODUCT, symbol, why), flagged=reason)
 
 
