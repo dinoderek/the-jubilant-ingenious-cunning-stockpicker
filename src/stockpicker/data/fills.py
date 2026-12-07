@@ -7,9 +7,9 @@ the instant, keyed by the universe and instant; it needs no ID of its own. Price
 as traded that session. A symbol with no opening price is listed as missing, so an
 order for it can be rejected with a reason; but a gap is only saved once `SETTLE` has
 passed since the open, so a symbol still waiting for its print, or a failed fetch,
-is never saved as missing. A universe and instant already saved return the saved
-record and write nothing. No picker reads a fill-price record at the
-tick it serves. Schema 1:
+is never saved as missing: until then `record` raises `PendingError`. A universe and
+instant already saved return the saved record and write nothing. No picker reads a
+fill-price record at the tick it serves. Schema 1:
 
     schema        1
     universe      the universe's name
@@ -39,6 +39,11 @@ from stockpicker.ledger.filed import FILLS, FiledRecord, file_once, find_filed
 SCHEMA = 1
 SETTLE = timedelta(minutes=15)
 """How long after the open a symbol may still be waiting for its opening print."""
+
+
+class PendingError(ServedError):
+    """The opening prices may not have printed yet: the session has not opened, or it
+    opened less than the settle period ago and some symbol has no price yet."""
 
 
 @dataclass(frozen=True)
@@ -88,9 +93,10 @@ class FillPriceRecorder:
     ) -> FillPrices:
         """The saved fill prices for the universe at the instant, saving them first if new.
 
-        Raises ServedError, saving nothing, when the session has not opened by `now`; when
-        no symbol has an opening price; or, until `settle` after the open, when any symbol
-        lacks one, since it may not have printed yet. A failed fetch raises SourceError.
+        Raises PendingError, saving nothing, when the session has not opened by `now`, or,
+        until `settle` after the open, when any symbol lacks an opening price, since it may
+        not have printed yet; after that, ServedError when no symbol has one. A failed fetch
+        raises SourceError.
         A repeat for symbols other than the saved record's raises ServedError.
         """
         asked = tuple(sorted(set(symbols)))
@@ -99,17 +105,17 @@ class FillPriceRecorder:
             return _same_symbols(found, asked)
         session_open = next_open(self._calendar, instant)
         if now < session_open:
-            raise ServedError(f"the session opening {format_instant(session_open)} has not opened")
+            raise PendingError(f"the session opening {format_instant(session_open)} has not opened")
         opens = dict(self._source.opening_prices(asked, session_open))
+        if len(opens) < len(asked) and now < session_open + self._settle:
+            raise PendingError(
+                f"{len(asked) - len(opens)} symbols have no opening price yet; the session"
+                f" opened {format_instant(session_open)} and may still be printing"
+            )
         if not opens:
             raise ServedError(
                 f"no symbol has an opening price for the session opening"
                 f" {format_instant(session_open)}"
-            )
-        if len(opens) < len(asked) and now < session_open + self._settle:
-            raise ServedError(
-                f"{len(asked) - len(opens)} symbols have no opening price yet; the session"
-                f" opened {format_instant(session_open)} and may still be printing"
             )
         record: dict[str, Any] = {
             "schema": SCHEMA,

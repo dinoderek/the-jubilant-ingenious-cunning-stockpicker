@@ -6,9 +6,11 @@ by then, the latest `HISTORY_BARS` of each symbol, on the share basis of the cut
 (split-adjusted; dividends are not added back), rounded to `SNAPSHOT_PLACE`. For a
 past instant the read ignores when a bar was fetched; for the current one it also
 needs the bar fetched by the cutoff. The set stores what it served, so a replay
-never refetches. It is immutable: a universe and instant already saved return the
-saved record and write nothing, even if the store has changed since. Schema 1, one
-record in `prices/`, filed in the partition of its instant:
+never refetches. `priced_before` and `lacking_after` read every saved set of a
+universe, so a caller can price the symbols earlier sets held. It is immutable: a
+universe and instant already saved return the saved record and write nothing, even if
+the store has changed since. Schema 1, one record in `prices/`, filed in the partition
+of its instant:
 
     schema       1
     universe     the universe's name
@@ -24,7 +26,7 @@ record in `prices/`, filed in the partition of its instant:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -37,7 +39,7 @@ from stockpicker.core.types import Bar, Symbol
 from stockpicker.data.adjust import Adjustment
 from stockpicker.data.served import ServedError, keyed, price_of, symbols_of
 from stockpicker.data.store import SNAPSHOT_PLACE, MarketStore
-from stockpicker.ledger.filed import PRICES, FiledRecord, file_once, find_filed
+from stockpicker.ledger.filed import PRICES, FiledRecord, file_once, find_filed, find_where
 from stockpicker.universe.builder import ResolvedUniverse
 
 SCHEMA = 1
@@ -120,6 +122,32 @@ def find_price_set(data: DataDir, universe: str, instant: datetime) -> PriceSet 
     """The saved price set for a universe at an instant, if there is one."""
     found = find_filed(data, PRICES, instant, keyed(universe, instant))
     return None if found is None else _price_set(found)
+
+
+def priced_before(data: DataDir, universe: str, instant: datetime) -> tuple[Symbol, ...]:
+    """Every symbol a saved price set of the universe at an earlier instant covers, sorted."""
+    return tuple(sorted({s for at, held in _priced(data, universe) if at < instant for s in held}))
+
+
+def lacking_after(
+    data: DataDir, universe: str, instant: datetime, symbols: Iterable[Symbol]
+) -> dict[datetime, tuple[Symbol, ...]]:
+    """Per saved price set of the universe at a later instant that covers none of some of
+    `symbols`, those symbols, sorted."""
+    wanted = set(symbols)
+    return {
+        at: tuple(sorted(wanted - set(held)))
+        for at, held in _priced(data, universe)
+        if at > instant and not wanted <= set(held)
+    }
+
+
+def _priced(data: DataDir, universe: str) -> list[tuple[datetime, tuple[Symbol, ...]]]:
+    """Each saved price set of the universe: its instant and symbols."""
+    return [
+        (parse_instant(str(f.record["instant"])), symbols_of(f.record["symbols"], f.pointer))
+        for f in find_where(data, PRICES, "universe", universe)
+    ]
 
 
 def _served(store: MarketStore, symbol: Symbol, instant: datetime, past: bool) -> list[Bar]:

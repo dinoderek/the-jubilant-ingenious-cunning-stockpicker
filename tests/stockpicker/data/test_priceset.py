@@ -8,7 +8,12 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.ids import CONTENT_ID
 from stockpicker.core.records import read_jsonl
 from stockpicker.data import priceset
-from stockpicker.data.priceset import find_price_set, save_price_set
+from stockpicker.data.priceset import (
+    find_price_set,
+    lacking_after,
+    priced_before,
+    save_price_set,
+)
 from stockpicker.data.served import ServedError
 from stockpicker.data.store import MarketStore
 from stockpicker.universe.builder import ResolvedUniverse
@@ -209,3 +214,21 @@ def test_the_id_names_the_symbols_asked_for(tmp_path: Path) -> None:
         assert list(found.bars) == [AAPL]
         ids.append(found.id)
     assert ids[0] != ids[1]
+
+
+def test_the_symbols_earlier_and_later_price_sets_cover_are_found(store: MarketStore) -> None:
+    day = timedelta(days=1)
+    save_price_set(store, universe(CUTOFF - 2 * day), [AAPL, MSFT], past=True)
+    save_price_set(store, universe(CUTOFF - day), [AAPL, KO], past=True)
+    save_price_set(store, universe(CUTOFF + day), [AAPL], past=True)
+    data = store.data
+    assert priced_before(data, "small", CUTOFF - 2 * day) == ()
+    assert priced_before(data, "small", CUTOFF - day) == (AAPL, MSFT)
+    assert priced_before(data, "small", CUTOFF) == (AAPL, KO, MSFT)
+    assert priced_before(data, "large", CUTOFF) == ()
+    assert lacking_after(data, "small", CUTOFF, [AAPL]) == {}
+    assert lacking_after(data, "small", CUTOFF, [AAPL, KO, MSFT]) == {CUTOFF + day: (KO, MSFT)}
+    assert lacking_after(data, "small", CUTOFF - 2 * day, [AAPL, MSFT]) == {
+        CUTOFF - day: (MSFT,),
+        CUTOFF + day: (MSFT,),
+    }

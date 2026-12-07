@@ -14,7 +14,8 @@ nothing, even if the membership file has changed since. Schema 1:
     symbols   the members at the instant, sorted
 
 The ID depends only on the name and the symbols, so every instant with the
-same members shares it, and a change of members gives a new one.
+same members shares it, and a change of members gives a new one; `resolutions`
+lists every answer with an ID.
 """
 
 from __future__ import annotations
@@ -28,7 +29,14 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.ids import content_id
 from stockpicker.core.timeutil import format_instant, parse_instant, require_utc
 from stockpicker.core.types import Symbol, parse_symbol
-from stockpicker.ledger.filed import UNIVERSES, FiledRecord, Match, file_once, find_filed
+from stockpicker.ledger.filed import (
+    UNIVERSES,
+    FiledRecord,
+    Match,
+    file_once,
+    find_filed,
+    find_where,
+)
 from stockpicker.universe.definition import UniverseDefinition
 from stockpicker.universe.membership import Membership, UniverseError
 
@@ -107,6 +115,13 @@ def find_resolved(data: DataDir, name: str, instant: datetime) -> ResolvedUniver
     """The saved answer for a universe at an instant, if it was resolved."""
     found = find_filed(data, UNIVERSES, require_utc(instant, "instant"), _key(name, instant))
     return None if found is None else _resolved(found)
+
+
+def resolutions(data: DataDir, universe_id: str) -> tuple[ResolvedUniverse, ...]:
+    """Every saved answer with this universe ID, by instant: the same members at
+    each of their instants."""
+    found = (_resolved(f) for f in find_where(data, UNIVERSES, "id", universe_id))
+    return tuple(sorted(found, key=lambda resolved: resolved.instant))
 
 
 def _key(name: str, instant: datetime) -> Match:

@@ -76,6 +76,9 @@ class CaptureReport:
     missing: tuple[Symbol, ...]
     written: Written
     rejected: int
+    answered: tuple[Symbol, ...] = ()
+    """The symbols any batch returned bars for, whether or not the expected one: a
+    symbol absent here got nothing back, such as in an outage."""
 
     def record(self) -> dict[str, Any]:
         """The report as a `captures/` record."""
@@ -99,6 +102,7 @@ class _Progress:
     written: Written = field(default_factory=Written)
     rejected: int = 0
     expected: datetime | None = None
+    answered: set[Symbol] = field(default_factory=set)
 
 
 class Capture:
@@ -141,6 +145,7 @@ class Capture:
             missing=tuple(pending),
             written=progress.written,
             rejected=progress.rejected,
+            answered=tuple(s for s in dict.fromkeys(symbols) if s in progress.answered),
         )
         append_jsonl(self._store.data.partition_path("captures", report.finished), report.record())
         return report
@@ -155,6 +160,7 @@ class Capture:
         fetch_time = self._pacing.now()
         progress.written += self._store.write(fetched, fetch_time, self._source.name)
         progress.rejected += sum(history.rejected for history in fetched.values())
+        progress.answered |= {symbol for symbol, history in fetched.items() if history.bars}
         expected = latest_close(self._calendar, fetch_time)
         progress.expected = expected if expected is not None and expected >= start else None
         return [s for s in symbols if not _covers(fetched.get(s), progress.expected, fetch_time)]

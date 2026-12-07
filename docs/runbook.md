@@ -1,6 +1,6 @@
 # Operator runbook
 
-> **Owns:** operating the harness: capturing data, creating runs, scheduling ticks, and reading state, ticks and the report. **Not here:** how the parts fit (`architecture.md`), changing the code (`AGENTS.md`).
+> **Owns:** operating the harness: capturing data, creating runs, scheduling ticks, and reading state, ticks, universes, packages and the report. **Not here:** how the parts fit (`architecture.md`), changing the code (`AGENTS.md`).
 
 ## Before you start
 
@@ -130,6 +130,19 @@ lists its picker runs and baselines, then one table per report metric:
 
 An experiment that recorded neither a picker session nor a dossier refresh
 has no tokens table.
+
+## Inspect a universe or package
+
+```sh
+uv run sp universe show starter-3f2a91c0   # a resolved universe, by ID
+uv run sp package show starter-1a2b3c4d    # a package, by ID
+```
+
+`sp universe show` prints the members and every instant resolved with them.
+`sp package show` prints the package's universe, its price set's held and
+missing symbols, its research set's withheld symbols and gaps with their
+reasons, and its fill prices, or "not saved yet". Neither changes a record;
+an unknown ID exits 1.
 
 ## When something looks wrong
 
