@@ -349,8 +349,8 @@ def test_a_second_loss_of_more_than_half_records_the_output_as_rejected_and_serv
     assert len(record["sessions"]) == 4
     assert not feed.saved
     assert subjects(claude).count("AAPL ticker feed") == 2
-    # The gap does not block the package: the rest is saved, and the file is written for
-    # the rejected feed has no flag and the symbol no file.
+    # The gap does not block the package: the rest is saved, and AAPL's file is written
+    # because it has none.
     assert products.tickers[MSFT].saved
     assert products.company_files[AAPL].record["trigger"] == NO_FILE
     calls = len(claude.research_calls()) + len(claude.review_calls())

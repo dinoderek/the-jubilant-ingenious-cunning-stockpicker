@@ -8,7 +8,7 @@ before its first session, in one, or before a retry it had left, stores no
 output, so a later collection runs it; the transcripts of its sessions are
 kept. Schema 2:
 
-    schema       1
+    schema       2
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for

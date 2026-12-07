@@ -48,15 +48,16 @@ module's docstring.
   ticks the caller names, up to `feed_lookback` of them, and each symbol's
   current company file (`research.md`, "Storage and reuse"). The caller takes
   the earlier ticks' instants, newest first, from the universe's cadence, so a
-  set never depends on which ticks were collected. A feed of an earlier tick
-  is the newest saved one for that instant, whatever settings wrote it.
+  set never depends on which ticks were collected. A feed of any covered tick, this one
+  included, is the newest saved one for that instant, whatever settings wrote it.
 - **Universe symbols only.** A dropped symbol a run still holds gets prices
   and no research.
 - **Withheld.** A symbol with no company file at all is listed in `withheld`,
   and none of its research is served until it has one.
 - **Gaps and drops.** Every output with nothing to serve, whether `failed`,
   `refused`, `rejected` or never filed, is a gap with its reason, a company
-  file written at the instant included. Every item dropped from an output
+  file written at the instant included, naming its output so its drops can be read.
+  Every item dropped from an output
   served is recorded.
 - **The ID** is `content_id` of the universe's name over the universe ID, the
   instant, the research settings' digest and what is served. A set is found by

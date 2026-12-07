@@ -37,7 +37,8 @@ in `researchsets/`, filed in the partition of its instant:
     company_files  a pointer per served symbol
     withheld       the symbols with no company file, sorted
     gaps           each output with nothing to serve: {instant, product, subject,
-                   outcome, reason}; `outcome` is the output's, or `missing`
+                   outcome, reason, output}; `outcome` is the output's, or `missing`,
+                   and `output` its pointer, or null if none was filed
     drops          each item dropped from an output served: {instant, product,
                    subject, section, text, reason}
 
@@ -93,6 +94,9 @@ class Gap:
     subject: str
     outcome: str
     reason: str
+    output: str | None = None
+    """The pointer to the output that holds nothing to serve, with its drops and why; None
+    when none was filed."""
 
 
 @dataclass(frozen=True)
@@ -196,6 +200,7 @@ class _Gathered:
                 "subject": subject,
                 "outcome": outcome,
                 "reason": reason,
+                "output": None if found is None else found.pointer,
             }
         )
 
@@ -348,6 +353,7 @@ def _gap(row: Mapping[str, Any]) -> Gap:
         str(row["subject"]),
         str(row["outcome"]),
         str(row["reason"]),
+        None if row["output"] is None else str(row["output"]),
     )
 
 

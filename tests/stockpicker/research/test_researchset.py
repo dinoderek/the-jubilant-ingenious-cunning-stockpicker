@@ -154,13 +154,13 @@ def test_a_symbol_with_no_company_file_at_all_is_withheld_with_all_its_research(
     Store(data).put(CUTOFF - 3 * DAY, COMPANY_FILE, AAPL)
     # A file from after the instant, a failed one and another universe's are no file.
     Store(data).put(CUTOFF + DAY, COMPANY_FILE, MSFT)
-    Store(data).put(CUTOFF, COMPANY_FILE, MSFT, fail=(FAILED, "boom"))
+    failed = Store(data).put(CUTOFF, COMPANY_FILE, MSFT, fail=(FAILED, "boom"))
     built = build_research_set(data, universe(), SETTINGS, [])
     assert built.withheld == (MSFT,)
     assert sorted(built.company_files) == [AAPL]
     assert sorted(built.feeds[0].tickers) == [AAPL]
     assert [g for g in built.gaps if g.product == TICKER_FEED] == []
-    assert built.gaps == (Gap(CUTOFF, COMPANY_FILE, "MSFT", FAILED, "boom"),)
+    assert built.gaps == (Gap(CUTOFF, COMPANY_FILE, "MSFT", FAILED, "boom", failed.pointer),)
 
 
 def test_every_output_with_nothing_to_serve_is_a_gap_and_every_drop_of_one_served_is_kept(
@@ -168,26 +168,30 @@ def test_every_output_with_nothing_to_serve_is_a_gap_and_every_drop_of_one_serve
 ) -> None:
     data = DataDir(tmp_path)
     old, older = CUTOFF - DAY, CUTOFF - 2 * DAY
-    Store(data).put(CUTOFF, MARKET_FEED, MARKET, fail=(REJECTED, "lost most of it"))
+    rejected = Store(data).put(CUTOFF, MARKET_FEED, MARKET, fail=(REJECTED, "lost most of it"))
     Store(data).put(CUTOFF, TICKER_FEED, AAPL, drops=2)
-    Store(data).put(CUTOFF, TICKER_FEED, MSFT, fail=(REFUSED, "refused by the cutoff guard: x"))
+    refused = Store(data).put(
+        CUTOFF, TICKER_FEED, MSFT, fail=(REFUSED, "refused by the cutoff guard: x")
+    )
     Store(data).put(old, MARKET_FEED, MARKET)
-    Store(data).put(old, TICKER_FEED, AAPL, fail=(FAILED, "no heading"))
+    failed = Store(data).put(old, TICKER_FEED, AAPL, fail=(FAILED, "no heading"))
     # Nothing at all was filed for MSFT at `old`, nor anything at `older`.
     Store(data).put(CUTOFF - 9 * DAY, COMPANY_FILE, AAPL, drops=1)
     Store(data).put(CUTOFF - 9 * DAY, COMPANY_FILE, MSFT)
     # This tick's rewrite of AAPL's file was rejected: the older version is served.
-    Store(data).put(CUTOFF, COMPANY_FILE, AAPL, fail=(REJECTED, "lost half and more"))
+    file = Store(data).put(CUTOFF, COMPANY_FILE, AAPL, fail=(REJECTED, "lost half and more"))
     built = build_research_set(data, universe(), SETTINGS, [old, older])
     assert built.gaps == (
-        Gap(CUTOFF, MARKET_FEED, MARKET, REJECTED, "lost most of it"),
-        Gap(CUTOFF, TICKER_FEED, "MSFT", REFUSED, "refused by the cutoff guard: x"),
-        Gap(old, TICKER_FEED, "AAPL", FAILED, "no heading"),
+        Gap(CUTOFF, MARKET_FEED, MARKET, REJECTED, "lost most of it", rejected.pointer),
+        Gap(
+            CUTOFF, TICKER_FEED, "MSFT", REFUSED, "refused by the cutoff guard: x", refused.pointer
+        ),
+        Gap(old, TICKER_FEED, "AAPL", FAILED, "no heading", failed.pointer),
         Gap(old, TICKER_FEED, "MSFT", MISSING, NOT_FILED),
         Gap(older, MARKET_FEED, MARKET, MISSING, NOT_FILED),
         Gap(older, TICKER_FEED, "AAPL", MISSING, NOT_FILED),
         Gap(older, TICKER_FEED, "MSFT", MISSING, NOT_FILED),
-        Gap(CUTOFF, COMPANY_FILE, "AAPL", REJECTED, "lost half and more"),
+        Gap(CUTOFF, COMPANY_FILE, "AAPL", REJECTED, "lost half and more", file.pointer),
     )
     assert [feeds.market is None for feeds in built.feeds] == [True, False, True]
     assert sorted(built.feeds[0].tickers) == [AAPL]
@@ -347,15 +351,18 @@ def test_a_set_is_built_end_to_end_from_collected_products_with_a_rejected_outpu
     assert this.market is None
     assert last.market is not None
     assert sorted(this.tickers) == sorted(last.tickers) == [AAPL, MSFT]
-    assert built.gaps == (
-        Gap(
-            CUTOFF,
-            MARKET_FEED,
-            MARKET,
-            REJECTED,
-            "it lost 5 of the 5 items it wrote, more than half",
-        ),
+    (gap,) = built.gaps
+    assert gap.output is not None
+    assert gap == Gap(
+        CUTOFF,
+        MARKET_FEED,
+        MARKET,
+        REJECTED,
+        "it lost 5 of the 5 items it wrote, more than half",
+        gap.output,
     )
+    # The rejected output keeps its drops, reachable from the gap.
+    assert len(read_output(data, gap.output).record["drops"]) == 5
     # The files were written at the earlier tick and kept at this one.
     assert sorted(built.company_files) == [AAPL, MSFT]
     assert built.withheld == ()
