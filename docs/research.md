@@ -78,6 +78,15 @@ Judged at a tick, a file assembled before the symbol's latest earnings date
 at or before the cutoff (Yahoo's, from `earnings_as_of`) is below the bar. A
 symbol whose earnings dates were never fetched is judged on its sections.
 
+A ticker-feed session of a symbol with a company file is given the newest
+one assembled strictly before the cutoff: its instant and its "Material
+events since the last quarter" section as served (`covering` in
+`src/stockpicker/research/products.py`). It flags only material news
+published after that instant or not covered in the file; a story the file
+already covers is `Update: no.`, unless it has a new development since. The
+feed's record names the file given. A symbol with no file flags on the news
+alone.
+
 A file is rewritten when the symbol has none, its ticker feed flags it, or
 the current one is below the bar; otherwise the current version is served
 until a newer one supersedes it. A new file is saved even below the bar,

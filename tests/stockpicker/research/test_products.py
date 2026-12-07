@@ -12,11 +12,13 @@ from stockpicker.research.products import (
     KIND_TEXT,
     MARKET,
     MARKET_PRODUCT,
+    MATERIAL_EVENTS,
     NO_FIGURES,
     PRODUCTS,
     TICKER_PRODUCT,
     Flag,
     Product,
+    covering,
     prompt,
     read_flag,
     structure,
@@ -71,6 +73,38 @@ def test_each_template_has_the_headings_the_check_expects(product: Product) -> N
     assert f"Assembled for {format_instant(CUTOFF)}." in filled
     assert structure(product, subject, filled) == ()
     assert [s.heading for s in sections(filled)][: len(product.sections)] == list(product.sections)
+
+
+def test_a_ticker_feed_with_a_company_file_is_told_what_it_covers_and_the_flags_rule() -> None:
+    assembled = CUTOFF - timedelta(days=3)
+    events = (
+        "- A deal was agreed. [source: news 2026-11-20 https://example.com/deal]\n"
+        "- A new chief. [source: company 2026-11-21 https://example.com/chief]"
+    )
+    told = covering(TICKER_PRODUCT, assembled, events)
+    text = prompt(told, "AAPL", (SINCE, CUTOFF), ALL, BUDGET)
+    assert events in text
+    flat = " ".join(text.split())
+    assert f"a standing deep dive, assembled for {format_instant(assembled)}." in flat
+    assert f'Its "{MATERIAL_EVENTS}" section reads:' in flat
+    assert (
+        "write `Update: yes. <why>` only for material news published after"
+        f" {format_instant(assembled)} or not covered in the deep dive. A story it already"
+        " covers is `Update: no.`" in flat
+    )
+    # The template still ends the prompt, with its title the first `#` line.
+    assert text.endswith(template(TICKER_PRODUCT, "AAPL", CUTOFF))
+    assert next(line for line in text.splitlines() if line.startswith("# ")) == (
+        "# AAPL ticker feed"
+    )
+
+
+def test_a_ticker_feed_without_a_company_file_is_told_nothing_about_one() -> None:
+    text = " ".join(prompt(TICKER_PRODUCT, "AAPL", (SINCE, CUTOFF), ALL, BUDGET).split())
+    assert "deep dive, assembled for" not in text
+    assert MATERIAL_EVENTS not in text
+    assert "<company_file_events>" not in text
+    assert "not covered in" not in text
 
 
 def test_the_company_file_sections_are_the_bars() -> None:
