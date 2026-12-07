@@ -129,3 +129,13 @@ def test_a_failed_output_has_no_flag() -> None:
     output = Output("research/x:1", {**key().head(), **record(outcome=FAILED)})
     assert output.flag() is None
     assert not output.saved
+
+
+def test_of_two_company_files_at_one_instant_the_one_filed_last_is_current(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    file_output(data, key(), record())
+    other = OutputKey("small", CUTOFF, CUTOFF, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "x"})
+    later = file_output(data, other, record())
+    assert current_company_file(data, "small", "AAPL", CUTOFF) == later

@@ -17,7 +17,7 @@ mechanical check (`stockpicker.research.citations.check`) then drops the
 items without an allowed source dated by the cutoff, and each output is filed
 with its drops (`stockpicker.research.outputs`) as soon as it and every
 earlier job of its stage have finished, so the files' order never depends on
-timing. An output already filed for the instant and settings is
+timing. An output already filed for the instant, window and settings is
 reused, so a repeat runs no session and writes nothing.
 """
 

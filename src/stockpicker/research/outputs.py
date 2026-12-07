@@ -61,6 +61,7 @@ SELECT partition, line, body FROM records
 WHERE kind = 'research' AND json_extract(body, '$.product') = 'company_file'
 AND json_extract(body, '$.universe') = ? AND json_extract(body, '$.subject') = ?
 AND json_extract(body, '$.outcome') = 'saved'
+ORDER BY partition, line
 """
 
 
@@ -161,7 +162,8 @@ def file_output(data: DataDir, key: OutputKey, record: Mapping[str, Any]) -> Out
 def current_company_file(
     data: DataDir, universe: str, subject: str, instant: datetime
 ) -> Output | None:
-    """The symbol's newest saved company file assembled at or before the instant."""
+    """The symbol's newest saved company file assembled at or before the instant; of two
+    at one instant, the one filed last."""
     connection = sqlite3.connect(current_index(data))
     try:
         rows = connection.execute(_COMPANY_FILES, (universe, subject)).fetchall()
@@ -171,7 +173,7 @@ def current_company_file(
     for partition, line, body in rows:
         name = data.partition_file(RESEARCH, int(partition)).name
         found = _output(FiledRecord(f"{RESEARCH}/{name}:{line}", json.loads(body)))
-        if found.instant <= instant and (best is None or found.instant > best.instant):
+        if found.instant <= instant and (best is None or found.instant >= best.instant):
             best = found
     return best
 
