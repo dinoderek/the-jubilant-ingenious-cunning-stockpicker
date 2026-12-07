@@ -9,10 +9,12 @@ cutoff, and:
 3. resolves the universe (`stockpicker.universe.builder.resolve`);
 4. fixes the price set over the members plus every symbol an earlier package of the
    universe priced (`held_before`), so a position in a dropped symbol can still be
-   valued and sold. It captures their bars first; a member the capture could not
-   fetch and the store has no bar for, for the last session closing by the cutoff,
-   fails the collection before anything but the resolved universe is saved, so an
-   outage is never frozen into the package;
+   valued and sold. It captures their bars first. A member whose bar for the last
+   session closing by the cutoff the price set would not serve fails the collection
+   before the price set is saved, when the store holds that bar fetched too late or
+   the capture could not fetch it, so neither a late capture nor an outage is frozen
+   into the package; a member the source answered without that bar, such as one
+   halted, is served without it;
 5. refreshes the members' earnings dates, collects the tick's research products and
    builds the research set over this tick and the earlier ticks of the cadence;
 6. files the package (`stockpicker.collector.package`);
@@ -20,10 +22,11 @@ cutoff, and:
 
 Today and the past take one path. An instant is past once the session it fills at
 has opened: its price set counts bars whatever their fetch time, and its opening
-prices are known at once. For the current instant, the price set counts only bars
-fetched by the cutoff, and the fill prices are `NotYet` until the open has printed;
-`Collector.fills` collects them later. The collector's own capture runs after the
-cutoff, so a current instant needs the members and held symbols captured before it.
+prices are known at once, or once the open has settled (`stockpicker.data.fills`).
+For the current instant, the price set counts only bars fetched by the cutoff, and the
+fill prices are `NotYet` until the open has printed; `Collector.fills` collects them
+later. The collector's own capture runs after the cutoff, so a current instant needs
+the members and held symbols captured before it.
 Every step looks its record up before computing, so a repeat runs no session and
 writes nothing.
 
@@ -126,7 +129,10 @@ class Collector:
     def collect(self, instant: datetime) -> Collected:
         """The package at the instant and its fill prices, collecting what is not saved
         (module docstring). Raises CollectError for an instant that is not one of the
-        cadence's ticks, is after now, or, with no package saved, is beyond the window."""
+        cadence's ticks, is after now, or, with no package saved, is beyond the window,
+        or for members with no bar to serve. Fill prices that cannot be saved after the
+        open has settled raise ServedError, a failed fetch SourceError, and a research
+        set or universe that cannot be built their own errors."""
         now = self._pacing.now()
         tick = self._tick(instant, now)
         settings = self._universe.research.digest()
@@ -140,15 +146,16 @@ class Collector:
     def fills(self, instant: datetime) -> FillPrices | NotYet:
         """The fill prices at the instant, collecting them if the open has printed.
 
-        Raises CollectError if no price set is saved at the instant.
+        Raises CollectError if no price set is saved at the instant, and otherwise as
+        `collect` does for fill prices.
         """
         now = self._pacing.now()
         tick = self._tick(instant, now)
         prices = find_price_set(self._data, self._universe.name, tick.instant)
         if prices is None:
             raise CollectError(
-                f"universe {self._universe.name} has no package at"
-                f" {format_instant(tick.instant)}; collect it first"
+                f"universe {self._universe.name} has no price set at"
+                f" {format_instant(tick.instant)}; collect its package first"
             )
         return self._fills(tick, prices.symbols, now)
 
@@ -201,12 +208,13 @@ class Collector:
         held = held_before(self._data, universe.universe, tick.instant)
         symbols = tuple(sorted({*universe.symbols, *held}))
         missing = self._capture(store, symbols, tick.instant, now)
-        unfetched = [s for s in universe.symbols if s in missing and not _covered(store, s, tick)]
-        if unfetched:
+        unserved = [s for s in universe.symbols if _unserved(store, s, tick, s in missing)]
+        if unserved:
             raise CollectError(
-                f"the capture could not fetch {', '.join(unfetched)} and the store has no bar"
-                f" for their last session closing by {format_instant(tick.instant)}; nothing"
-                " was saved, collect again once the source answers"
+                f"no bar of {', '.join(unserved)} for the last session closing by"
+                f" {format_instant(tick.instant)} would be served: the capture could not fetch"
+                " it, or fetched it after the cutoff; nothing was saved, collect again once"
+                " the source answers, or after the open"
             )
         return save_price_set(store, universe, symbols, past=tick.past)
 
@@ -244,9 +252,18 @@ class Collector:
             return NotYet(next_open(tick.calendar, tick.instant), str(error))
 
 
-def _covered(store: MarketStore, symbol: Symbol, tick: _Tick) -> bool:
-    """Whether the store holds the symbol's bar for the last session closing by the
-    cutoff, as the price set reads it."""
+def _unserved(store: MarketStore, symbol: Symbol, tick: _Tick, unfetched: bool) -> bool:
+    """Whether the price set would lack the symbol's bar for the last session closing by
+    the cutoff, though the store holds it fetched too late or the capture could not fetch
+    it."""
     expected = latest_close(tick.calendar, tick.instant)
-    bars = store.bars(symbol, tick.instant, Adjustment.SPLITS, ignore_fetch_time=tick.past)
-    return expected is None or (bool(bars) and bars[-1].event_time >= expected)
+    if expected is None or _has(store, symbol, tick.instant, expected, tick.past):
+        return False
+    return unfetched or _has(store, symbol, tick.instant, expected, True)
+
+
+def _has(store: MarketStore, symbol: Symbol, at: datetime, close: datetime, late: bool) -> bool:
+    """Whether the store's bars as of `at` reach the session closing at `close`; `late`
+    counts bars whenever they were fetched."""
+    bars = store.bars(symbol, at, Adjustment.SPLITS, ignore_fetch_time=late)
+    return bool(bars) and bars[-1].event_time >= close

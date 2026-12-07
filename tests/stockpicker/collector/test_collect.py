@@ -268,8 +268,8 @@ def test_a_member_the_capture_cannot_fetch_fails_and_saves_no_price_set_or_packa
     collected, _ = collector(data, universe(tmp_path), source, FRIDAY_OPEN)
     with pytest.raises(
         CollectError,
-        match=r"could not fetch AAPL, MSFT and the store has no bar for their last session"
-        r" closing by 2026-12-01T13:30:00Z",
+        match=r"no bar of AAPL, MSFT for the last session"
+        r" closing by 2026-12-01T13:30:00Z would be served",
     ):
         collected.collect(TUESDAY)
     assert not list(data.root.glob("prices/*"))
@@ -282,6 +282,39 @@ def test_a_member_the_capture_cannot_fetch_fails_and_saves_no_price_set_or_packa
     assert prices is not None
     assert prices.missing == ()
     assert got.package.price_set == prices.id
+
+
+def test_a_current_instant_with_a_member_captured_only_after_its_cutoff_fails(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    MarketStore(data).write({AAPL: source.bars.histories[AAPL]}, THURSDAY - HOUR, "fake")
+    collected, time = collector(data, universe(tmp_path), source, THURSDAY + timedelta(minutes=5))
+    with pytest.raises(CollectError, match=r"no bar of MSFT for the last session closing by"):
+        collected.collect(THURSDAY)
+    assert not list(data.root.glob("prices/*"))
+    assert sessions(claude) == 0
+
+    # Once the session has opened, the instant is past and the late capture counts.
+    time.current = opening(THURSDAY) + timedelta(minutes=20)
+    got = collected.collect(THURSDAY)
+    prices = find_price_set(data, "small", THURSDAY)
+    assert prices is not None
+    assert prices.bars[MSFT][-1].event_time == datetime(2026, 12, 2, 21, tzinfo=UTC)
+    assert isinstance(got.fills, FillPrices)
+
+
+def test_a_member_the_source_has_no_bar_for_is_served_without_it(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    halted = datetime(2026, 11, 30, 21, tzinfo=UTC)
+    msft = source.bars.histories[MSFT]
+    source.bars.histories[MSFT] = history(*(b for b in msft.bars if b.event_time != halted))
+    collector(data, universe(tmp_path), source, FRIDAY_OPEN)[0].collect(TUESDAY)
+    prices = find_price_set(data, "small", TUESDAY)
+    assert prices is not None
+    assert prices.bars[MSFT][-1].event_time == datetime(2026, 11, 27, 18, tzinfo=UTC)
 
 
 def test_a_held_symbol_the_source_no_longer_serves_does_not_fail_the_collection(
@@ -337,6 +370,8 @@ def test_an_instant_that_is_not_a_tick_or_not_yet_come_is_refused(
         collected.collect(TUESDAY + timedelta(minutes=1))
     with pytest.raises(CollectError, match="2026-12-07T14:30:00Z has not come yet"):
         collected.collect(datetime(2026, 12, 7, 14, 30, tzinfo=UTC))
-    with pytest.raises(CollectError, match="no package at 2026-12-01T13:30:00Z; collect it first"):
+    with pytest.raises(
+        CollectError, match="no price set at 2026-12-01T13:30:00Z; collect its package first"
+    ):
         collected.fills(TUESDAY)
     assert sizes(data) == {}

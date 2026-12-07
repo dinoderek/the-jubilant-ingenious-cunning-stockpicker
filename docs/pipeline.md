@@ -75,20 +75,21 @@ for other symbols than the saved record's is refused.
 ## Packages and the collector
 
 `Collector` in `src/stockpicker/collector/collect.py` collects a universe's
-package at a tick instant by one path for today and the past. A package (`src/stockpicker/collector/package.py`) names the
-resolved universe, price set and research set; its ID is `content_id` of the
-universe's name over their IDs, and it is found by universe, instant and
-research settings' digest.
+package at a tick instant by one path for today and the past. Each record's
+schema is in its module's docstring. A package
+(`src/stockpicker/collector/package.py`) names the resolved universe, price set
+and research set; its ID is `content_id` of the universe's name over theirs.
+It is found by universe, instant and research settings' digest.
 
 - **Held symbols.** Price sets and fill prices also cover every symbol an
   earlier saved package of the universe priced, so a dropped symbol stays
-  valued and sellable; it gets no research. So collect instants oldest first.
-- **The window.** With no package saved, an instant before now minus
+  valued and sellable, unresearched. So collect instants oldest first.
+- **The window.** Unless saved, an instant before now minus
   `collection_window` is refused, as is a future or off-cadence one.
-- **No frozen outage.** A member the capture could not fetch, lacking its last
-  bar by the cutoff, fails the collection.
+- **Nothing frozen too early.** A member whose last bar by the cutoff the
+  price set would lack, though captured late or unfetched, fails it.
 - **Past or current.** An instant is past once the session it fills in has
-  opened: its price set ignores fetch time and its fill prices come at once.
+  opened: its price set ignores fetch time; fill prices come once settled.
   The current one counts only bars fetched by the cutoff, so capture members
   and held symbols before it; its fill prices are `NotYet`, with the open,
   until they can be saved, and `Collector.fills` collects them then.
