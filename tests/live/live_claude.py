@@ -197,6 +197,33 @@ def test_a_real_reviewer_judges_every_item_of_a_real_ticker_feed(data_dir: Path)
     assert not verdicts[-1].keep, verdicts[-1]
 
 
+def test_a_real_reviewer_dates_a_filing_by_its_filing_index(data_dir: Path) -> None:
+    # Apple's 10-K for fiscal 2026: the document shows no filing date; its index does.
+    url = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm"
+    text = "- Apple's fiscal 2026 net sales were $478.8B."
+    items = [
+        Kept(Item(NEWS, f"{text} [source: filing {day} {url}]"), Source("filing", day, url))
+        for day in ("2026-11-03", "2026-10-01")
+    ]
+    now = utc_now()
+    task = review.prompt("AAPL company file", now, SOURCE_KINDS, items)
+    reviewer = load_universe(REPO / "universes" / "starter").research.agents[review.REVIEWER]
+    argv = command(reviewer.model, reviewer.effort, prompt=task, tools=review.TOOLS)
+    launch = Launch(
+        argv, review.OUTPUT, Agent(reviewer.model, reviewer.effort, timedelta(minutes=10), 0)
+    )
+
+    def shape(written: str | None) -> tuple[str, ...]:
+        return review.check(written, len(items))
+
+    (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
+    assert attempt.result.outcome is Outcome.OK, attempt.result.stderr
+    assert attempt.output is not None, attempt.problems
+    verdicts = review.read_verdicts(attempt.output, len(items))
+    assert isinstance(verdicts, list), verdicts
+    assert [v.keep for v in verdicts] == [True, False], verdicts  # the right date, then a wrong one
+
+
 @dataclass(frozen=True)
 class Probe:
     """A guard that keeps each model ID it is given, and refuses it."""

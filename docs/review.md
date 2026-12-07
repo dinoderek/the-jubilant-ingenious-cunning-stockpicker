@@ -14,7 +14,8 @@
    workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
    its model, effort, timeout and retries. It is given the items that passed,
    numbered with their sources, and opens every cited page. It keeps an item
-   only if the page shows the cited date, at or before the cutoff, is the
+   only if the page shows the cited date (a filing's may be shown by its filing
+   index, the one other page it may open), at or before the cutoff, is the
    cited kind of source, and the wording uses no hindsight; a page it cannot
    open or date drops the item. It writes `review.json`, one verdict per item,
    a drop with a reason. A file that does not judge every item once is tried

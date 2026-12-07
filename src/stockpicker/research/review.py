@@ -4,8 +4,8 @@ A reviewer session is the researcher's lean launch (`stockpicker.pickers.session
 with its own tools, `TOOLS`: web fetch and file tools only, past the cutoff guard,
 in a fresh, empty workspace. Its whole task is the print prompt (`prompt`): the
 items the mechanical check kept, numbered, each with its cited source. It opens
-every cited page, confirms that the page shows the cited publication date, at or
-before the cutoff, and is the cited kind of source, and flags wording that
+every cited page, confirms that the page, or a filing's index, shows the cited
+publication date, at or before the cutoff, and is the cited kind of source, and flags wording that
 could only come from after the cutoff. It writes `review.json`, one verdict per
 item (`read_verdicts`):
 
@@ -28,7 +28,7 @@ from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import Checked, Drop, Kept
 from stockpicker.research.products import KIND_TEXT
 
-REVIEW_VERSION = 1
+REVIEW_VERSION = 2
 REVIEWER = "reviewer"
 """The name of the reviewer's session settings in a universe's research settings."""
 TOOLS = ("WebFetch", "Read", "Write")
@@ -50,7 +50,11 @@ Below are the items of that product, each with the source it cites as `kind`,
 its cited page with web fetch, then check:
 
 1. The page opens and shows its publication date, and that date is the cited
-   date, at or before the cutoff.
+   date, at or before the cutoff. A filing's document often shows no date; its
+   filing index then counts as showing it, on the filing date the index lists.
+   For an SEC EDGAR document, `https://www.sec.gov/Archives/edgar/data/<cik>/<folder>/<file>`
+   with an 18-digit folder `AAAAAAAAAABBCCCCCC`, the index is
+   `https://www.sec.gov/Archives/edgar/data/<cik>/<folder>/AAAAAAAAAA-BB-CCCCCC-index.htm`.
 2. The source is of the cited kind, one of:
 {kinds}
 3. The item's wording uses no hindsight: nothing that could only be known
@@ -58,7 +62,8 @@ its cited page with web fetch, then check:
 
 Keep an item only if all three hold. Drop one that fails any, or whose page
 cannot be opened or shows no date: when in doubt, drop. Do not search the web,
-do not look at any page the items do not cite, and do not rewrite an item.
+do not look at any page the items do not cite but a cited filing's index, and do
+not rewrite an item.
 
 Write the file `{output}` in the current directory, once, then stop. It is JSON
 holding every item's id exactly once, in this shape, with a short reason for each

@@ -66,6 +66,13 @@ def test_the_prompt_numbers_the_items_the_mechanical_check_kept_with_their_sourc
     assert listed[0]["text"].startswith("- First.")
 
 
+def test_the_prompt_lets_a_filing_be_dated_by_its_filing_index_and_no_other_page() -> None:
+    task = prompt("AAPL company file", CUTOFF, ("filing",), items_of(checked()))
+    assert "its\n   filing index then counts as showing it" in task
+    assert "AAAAAAAAAA-BB-CCCCCC-index.htm" in task
+    assert "any page the items do not cite but a cited filing's index" in task
+
+
 def verdicts(*rows: object) -> str:
     return json.dumps({"items": list(rows)})
 
