@@ -3,18 +3,27 @@
 A reviewer session is the researcher's lean launch (`stockpicker.pickers.session`)
 with its own tools, `TOOLS`: web fetch and file tools only, past the cutoff guard,
 in a fresh, empty workspace. Its whole task is the print prompt (`prompt`): the
-items the mechanical check kept, numbered, each with its cited source. It opens
-every cited page, confirms that the page, or a filing's index, shows the cited
-publication date, at or before the cutoff, and is the cited kind of source, and flags wording that
-could only come from after the cutoff. It writes `review.json`, one verdict per
-item (`read_verdicts`):
+items the mechanical check kept, numbered, each with its cited source and, as
+`recorded`, what the research session's own web fetch of that URL returned
+(`stockpicker.research.evidence`), or null. It confirms each item's source: that
+the page, or a filing's index, shows the cited publication date, at or before
+the cutoff, and is the cited kind of source. It judges that on the record when
+the record shows the date and the kind, and opens the page with web fetch only
+when there is no record or it falls short. It flags wording that could only
+come from after the cutoff. It writes `review.json`, one verdict per item
+(`read_verdicts`):
 
-    {"items": [{"id": 1, "verdict": "keep"},
-               {"id": 2, "verdict": "drop", "reason": "<one sentence>"}]}
+    {"items": [{"id": 1, "source": "confirmed", "checked": "record", "verdict": "keep"},
+               {"id": 2, "source": "unconfirmed", "checked": "fetch",
+                "verdict": "drop", "reason": "<one sentence>"}]}
 
-Every id appears exactly once, and a drop gives a reason. An item whose page cannot
-be opened is dropped. `apply` removes the flagged items from a checked product and
-records each as a drop. `REVIEW_VERSION` versions the prompt; change it with its text.
+Every id appears exactly once. `source` says whether the source was confirmed,
+whatever the wording; `checked` whether it was judged on the record alone or on a
+page the reviewer opened, and only an item given a record may be judged on it. A
+drop gives a reason, and a kept item's source is confirmed. An item whose page
+cannot be opened is dropped. `apply` removes the flagged items from a checked
+product and records each as a drop. `REVIEW_VERSION` versions the prompt; change
+it with its text.
 """
 
 from __future__ import annotations
@@ -23,17 +32,21 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import Checked, Drop, Kept
+from stockpicker.research.evidence import Records
 from stockpicker.research.products import KIND_TEXT
 
-REVIEW_VERSION = 2
+REVIEW_VERSION = 3
 REVIEWER = "reviewer"
 """The name of the reviewer's session settings in a universe's research settings."""
 TOOLS = ("WebFetch", "Read", "Write")
 OUTPUT = "review.json"
 KEEP, DROP = "keep", "drop"
+CONFIRMED, UNCONFIRMED = "confirmed", "unconfirmed"
+RECORD, FETCH = "record", "fetch"
 FLAGGED = "the reviewer flagged it: "
 ITEMS_MARKER = "Items:"
 PRODUCT_MARKER = "Product: "
@@ -46,30 +59,40 @@ published at or before it, and must never reflect anything that happened later.
 {product}{title}
 
 Below are the items of that product, each with the source it cites as `kind`,
-`published` (the publication date it claims) and `url`. For every item, open
-its cited page with web fetch, then check:
+`published` (the publication date it claims) and `url`, and `recorded`: what
+the researcher's own web fetch of that url returned, written by the fetch tool,
+not the researcher, or null if it has none. For every item, check its source:
 
-1. The page opens and shows its publication date, and that date is the cited
-   date, at or before the cutoff. A filing's document often shows no date; its
-   filing index then counts as showing it, on the filing date the index lists.
+1. The page shows its publication date, and that date is the cited date, at or
+   before the cutoff. A filing's document often shows no date; its filing index
+   then counts as showing it, on the filing date the index lists.
    For an SEC EDGAR document, `https://www.sec.gov/Archives/edgar/data/<cik>/<folder>/<file>`
    with an 18-digit folder `AAAAAAAAAABBCCCCCC`, the index is
    `https://www.sec.gov/Archives/edgar/data/<cik>/<folder>/AAAAAAAAAA-BB-CCCCCC-index.htm`.
 2. The source is of the cited kind, one of:
 {kinds}
-3. The item's wording uses no hindsight: nothing that could only be known
-   after the cutoff, such as a later outcome, a later event or a later price.
 
-Keep an item only if all three hold. Drop one that fails any, or whose page
-cannot be opened or shows no date: when in doubt, drop. Do not search the web,
-do not look at any page the items do not cite but a cited filing's index, and do
-not rewrite an item.
+Judge both on `recorded` when it shows the page's publication date and enough
+of the page to tell its kind. Only when `recorded` is null, or does not show
+them, open the cited page with web fetch, or a cited filing's index, and judge
+on what the page shows; a page that cannot be opened or shows no date fails.
+The source is `confirmed` if both hold, else `unconfirmed`. Say how you checked
+it: `record` if on `recorded` alone, `fetch` if you opened a page.
+
+3. Then check the item's wording: it uses no hindsight, nothing that could
+   only be known after the cutoff, such as a later outcome, a later event or a
+   later price.
+
+Keep an item only if its source is confirmed and its wording passes; drop any
+other, and when in doubt, drop. Do not search the web, do not look at any page
+the items do not cite but a cited filing's index, and do not rewrite an item.
 
 Write the file `{output}` in the current directory, once, then stop. It is JSON
 holding every item's id exactly once, in this shape, with a short reason for each
 drop:
 
-{{"items": [{{"id": 1, "verdict": "keep"}}, {{"id": 2, "verdict": "drop", "reason": "..."}}]}}
+{{"items": [{{"id": 1, "source": "confirmed", "checked": "record", "verdict": "keep"}}, \
+{{"id": 2, "source": "unconfirmed", "checked": "fetch", "verdict": "drop", "reason": "..."}}]}}
 
 {marker}
 {items}
@@ -78,10 +101,22 @@ drop:
 
 @dataclass(frozen=True)
 class Verdict:
-    """The reviewer's verdict on one item: kept, or dropped with a reason."""
+    """The reviewer's verdict on one item: whether it is kept, with a reason if not;
+    whether its source was confirmed; and whether that was checked on the record or by
+    a fetch."""
 
     keep: bool
+    confirmed: bool
+    checked: str
     reason: str | None = None
+
+    def to_data(self) -> dict[str, str]:
+        """The source verdict, as record data."""
+        return {
+            "source": CONFIRMED if self.confirmed else UNCONFIRMED,
+            "checked": self.checked,
+            "verdict": KEEP if self.keep else DROP,
+        }
 
 
 def items_of(checked: Checked) -> list[Kept]:
@@ -90,15 +125,22 @@ def items_of(checked: Checked) -> list[Kept]:
     return [kept for _, items in checked.kept for kept in items]
 
 
-def prompt(title: str, cutoff: datetime, allowed: Sequence[str], items: Sequence[Kept]) -> str:
+def prompt(
+    title: str,
+    cutoff: datetime,
+    allowed: Sequence[str],
+    items: Sequence[Kept],
+    records: Records,
+) -> str:
     """The session's whole task: review `items` of the product titled `title`, cited
-    against `allowed` source kinds, as of `cutoff`."""
+    against `allowed` source kinds, as of `cutoff`, each with its source's record."""
     listed = [
         {
             "id": number,
             "section": kept.item.section,
             "text": kept.item.text,
             **kept.source.to_data(),
+            "recorded": records.of(kept.source.url),
         }
         for number, kept in enumerate(items, start=1)
     ]
@@ -113,9 +155,14 @@ def prompt(title: str, cutoff: datetime, allowed: Sequence[str], items: Sequence
     )
 
 
-def read_verdicts(text: str | None, count: int) -> list[Verdict] | str:
-    """The verdicts of a `review.json` over `count` items, in item order, or what is wrong
-    with it."""
+def given_records(items: Sequence[Kept], records: Records) -> list[bool]:
+    """Whether each item was given a record of its source, in item order."""
+    return [records.of(kept.source.url) is not None for kept in items]
+
+
+def read_verdicts(text: str | None, given: Sequence[bool]) -> list[Verdict] | str:
+    """The verdicts of a `review.json` over items that were each `given` a record or
+    not, in item order, or what is wrong with it."""
     if text is None or not text.strip():
         return f"{OUTPUT} is missing or not UTF-8 text"
     try:
@@ -134,18 +181,22 @@ def read_verdicts(text: str | None, count: int) -> list[Verdict] | str:
         if number in found:
             return f"{OUTPUT} judges item {number} twice"
         found[number] = parsed
+    count = len(given)
     missing = [n for n in range(1, count + 1) if n not in found]
     extra = sorted(n for n in found if not 1 <= n <= count)
     if missing or extra:
         return (
             f"{OUTPUT} must judge each of the items 1 to {count} once: {_mismatch(missing, extra)}"
         )
+    unrecorded = [n for n in range(1, count + 1) if found[n].checked == RECORD and not given[n - 1]]
+    if unrecorded:
+        return f"{OUTPUT} judges items {unrecorded} on a record they were not given"
     return [found[n] for n in range(1, count + 1)]
 
 
-def check(text: str | None, count: int) -> tuple[str, ...]:
+def check(text: str | None, given: Sequence[bool]) -> tuple[str, ...]:
     """The problems with a written `review.json`: none if it judges every item once."""
-    verdicts = read_verdicts(text, count)
+    verdicts = read_verdicts(text, given)
     return (verdicts,) if isinstance(verdicts, str) else ()
 
 
@@ -170,16 +221,34 @@ def apply(checked: Checked, verdicts: Sequence[Verdict]) -> Checked:
 def _verdict(row: object) -> tuple[int, Verdict] | str:
     if not isinstance(row, dict):
         return f"{OUTPUT} has an item that is not an object"
-    number, verdict, reason = row.get("id"), row.get("verdict"), row.get("reason")
+    number = row.get("id")
     if not isinstance(number, int) or isinstance(number, bool):
         return f"{OUTPUT} has an item whose id is not a whole number: {number!r}"
+    checks = _source(number, row)
+    if isinstance(checks, str):
+        return checks
+    confirmed, checked = checks
+    verdict, reason = row.get("verdict"), row.get("reason")
     if verdict == KEEP:
-        return number, Verdict(True)
+        if not confirmed:
+            return f"{OUTPUT} keeps item {number} without confirming its source"
+        return number, Verdict(True, confirmed, checked)
     if verdict != DROP:
         return f"{OUTPUT} item {number} has the verdict {verdict!r}, not {KEEP!r} or {DROP!r}"
     if not isinstance(reason, str) or not reason.strip():
         return f"{OUTPUT} drops item {number} without a reason"
-    return number, Verdict(False, reason.strip())
+    return number, Verdict(False, confirmed, checked, reason.strip())
+
+
+def _source(number: int, row: dict[Any, Any]) -> tuple[bool, str] | str:
+    """Whether an item's source was confirmed, and how it was checked."""
+    source, checked = row.get("source"), row.get("checked")
+    if source not in (CONFIRMED, UNCONFIRMED):
+        wanted = f"{CONFIRMED!r} or {UNCONFIRMED!r}"
+        return f"{OUTPUT} item {number} has the source {source!r}, not {wanted}"
+    if not isinstance(checked, str) or checked not in (RECORD, FETCH):
+        return f"{OUTPUT} item {number} was checked by {checked!r}, not {RECORD!r} or {FETCH!r}"
+    return source == CONFIRMED, checked
 
 
 def _mismatch(missing: Sequence[int], extra: Sequence[int]) -> str:

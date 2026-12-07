@@ -6,12 +6,16 @@ from datetime import UTC, datetime
 import pytest
 
 from stockpicker.research.citations import Checked, check, sections
+from stockpicker.research.evidence import Records
 from stockpicker.research.products import NEWS
 from stockpicker.research.review import (
+    FETCH,
     OUTPUT,
+    RECORD,
     TOOLS,
     Verdict,
     apply,
+    given_records,
     items_of,
     prompt,
     read_verdicts,
@@ -46,10 +50,18 @@ def test_the_reviewers_tools_are_web_fetch_and_file_tools_only() -> None:
     assert "WebSearch" not in TOOLS
 
 
+RECORDS = Records(
+    [
+        {"url": "https://www.example.com/a/", "text": "Published 2026-11-30 by Example News."},
+        {"url": "https://example.com/d", "text": "A company release of 2026-11-28 10:00 UTC."},
+    ]
+)
+
+
 def test_the_prompt_numbers_the_items_the_mechanical_check_kept_with_their_sources() -> None:
     items = items_of(checked())
     assert [k.item.text.split(" ")[1] for k in items] == ["First.", "Second.", "Fourth."]
-    task = prompt("AAPL ticker feed", CUTOFF, ("filing", "news"), items)
+    task = prompt("AAPL ticker feed", CUTOFF, ("filing", "news"), items, RECORDS)
     assert "The cutoff is\n2026-12-01T13:30:00Z" in task
     assert "Product: AAPL ticker feed" in task
     assert "`filing`: a company filing" in task
@@ -66,25 +78,59 @@ def test_the_prompt_numbers_the_items_the_mechanical_check_kept_with_their_sourc
     assert listed[0]["text"].startswith("- First.")
 
 
+def test_the_prompt_gives_each_item_its_sources_record_or_says_it_has_none() -> None:
+    items = items_of(checked())
+    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, RECORDS)
+    listed = json.loads(task.split("\nItems:\n", 1)[1])
+    assert [row["recorded"] for row in listed] == [
+        "Published 2026-11-30 by Example News.",
+        None,
+        "A company release of 2026-11-28 10:00 UTC.",
+    ]
+    assert given_records(items, RECORDS) == [True, False, True]
+    assert given_records(items, Records()) == [False] * 3
+    words = " ".join(task.split())
+    assert "or null if it has none" in words
+    assert "Only when `recorded` is null, or does not show them, open the cited page" in words
+    assert "`record` if on `recorded` alone, `fetch` if you opened a page" in words
+
+
 def test_the_prompt_lets_a_filing_be_dated_by_its_filing_index_and_no_other_page() -> None:
-    task = " ".join(prompt("AAPL company file", CUTOFF, ("filing",), items_of(checked())).split())
-    assert "its filing index then counts as showing it" in task
-    assert "AAAAAAAAAA-BB-CCCCCC-index.htm" in task
-    assert "any page the items do not cite but a cited filing's index" in task
+    task = prompt("AAPL company file", CUTOFF, ("filing",), items_of(checked()), Records())
+    words = " ".join(task.split())
+    assert "its filing index then counts as showing it" in words
+    assert "AAAAAAAAAA-BB-CCCCCC-index.htm" in words
+    assert "any page the items do not cite but a cited filing's index" in words
 
 
 def verdicts(*rows: object) -> str:
     return json.dumps({"items": list(rows)})
 
 
-def test_a_review_judges_every_item_once() -> None:
+def row(number: object, verdict: object = "keep", **extra: object) -> dict[str, object]:
+    return {"id": number, "source": "confirmed", "checked": "fetch", "verdict": verdict, **extra}
+
+
+def test_a_review_judges_every_item_once_with_its_source_verdict() -> None:
     text = verdicts(
-        {"id": 2, "verdict": "drop", "reason": " hindsight "},
-        {"id": 1, "verdict": "keep"},
-        {"id": 3, "verdict": "keep", "reason": "ignored"},
+        row(2, "drop", reason=" hindsight ", checked="record"),
+        row(1),
+        row(3, reason="ignored"),
     )
-    assert read_verdicts(text, 3) == [Verdict(True), Verdict(False, "hindsight"), Verdict(True)]
-    assert check_review(text, 3) == ()
+    given = [False, True, False]
+    assert read_verdicts(text, given) == [
+        Verdict(True, True, FETCH),
+        Verdict(False, True, RECORD, "hindsight"),
+        Verdict(True, True, FETCH),
+    ]
+    assert check_review(text, given) == ()
+    unconfirmed = verdicts(row(1, "drop", source="unconfirmed", reason="no date"))
+    assert read_verdicts(unconfirmed, [True]) == [Verdict(False, False, FETCH, "no date")]
+    assert Verdict(False, False, FETCH, "no date").to_data() == {
+        "source": "unconfirmed",
+        "checked": "fetch",
+        "verdict": "drop",
+    }
 
 
 @pytest.mark.parametrize(
@@ -96,50 +142,56 @@ def test_a_review_judges_every_item_once() -> None:
         ("[]", 'review.json is not an object with an "items" list'),
         ('{"items": 1}', 'review.json is not an object with an "items" list'),
         (verdicts(3), "review.json has an item that is not an object"),
+        (verdicts(row("1")), "review.json has an item whose id is not a whole"),
+        (verdicts(row(True)), "review.json has an item whose id is not a whole"),
+        (verdicts(row(1, "maybe")), "review.json item 1 has the verdict 'maybe'"),
+        (verdicts(row(1, "drop")), "review.json drops item 1 without a reason"),
+        (verdicts(row(1, "drop", reason="  ")), "review.json drops item 1 without a reason"),
         (
-            verdicts({"id": "1", "verdict": "keep"}),
-            "review.json has an item whose id is not a whole",
+            verdicts(row(1, source=None)),
+            "review.json item 1 has the source None, not 'confirmed' or 'unconfirmed'",
         ),
         (
-            verdicts({"id": True, "verdict": "keep"}),
-            "review.json has an item whose id is not a whole",
-        ),
-        (verdicts({"id": 1, "verdict": "maybe"}), "review.json item 1 has the verdict 'maybe'"),
-        (verdicts({"id": 1, "verdict": "drop"}), "review.json drops item 1 without a reason"),
-        (
-            verdicts({"id": 1, "verdict": "drop", "reason": "  "}),
-            "review.json drops item 1 without a reason",
+            verdicts(row(1, source="yes")),
+            "review.json item 1 has the source 'yes', not 'confirmed' or 'unconfirmed'",
         ),
         (
-            verdicts({"id": 1, "verdict": "keep"}, {"id": 1, "verdict": "keep"}),
-            "review.json judges item 1 twice",
+            verdicts(row(1, checked="memory")),
+            "review.json item 1 was checked by 'memory', not 'record' or 'fetch'",
         ),
+        (verdicts(row(1, checked=None)), "review.json item 1 was checked by None"),
         (
-            verdicts({"id": 1, "verdict": "keep"}),
+            verdicts(row(1, source="unconfirmed")),
+            "review.json keeps item 1 without confirming its source",
+        ),
+        (verdicts(row(1), row(1)), "review.json judges item 1 twice"),
+        (
+            verdicts(row(1)),
             "review.json must judge each of the items 1 to 2 once: missing [2]",
         ),
         (
-            verdicts(
-                {"id": 1, "verdict": "keep"},
-                {"id": 2, "verdict": "keep"},
-                {"id": 5, "verdict": "keep"},
-            ),
+            verdicts(row(1), row(2), row(5)),
             "review.json must judge each of the items 1 to 2 once: unknown [5]",
+        ),
+        (
+            verdicts(row(1, checked="record"), row(2, checked="record")),
+            "review.json judges items [2] on a record they were not given",
         ),
     ],
 )
 def test_a_review_that_does_not_judge_every_item_once_is_a_problem(
     text: str | None, problem: str
 ) -> None:
-    found = read_verdicts(text, 2)
+    found = read_verdicts(text, [True, False])
     assert isinstance(found, str)
     assert found.startswith(problem)
-    assert check_review(text, 2) == (found,)
+    assert check_review(text, [True, False]) == (found,)
 
 
 def test_applying_a_review_drops_the_flagged_items_after_the_mechanical_drops() -> None:
     first = checked()
-    done = apply(first, [Verdict(True), Verdict(False, "wording"), Verdict(True)])
+    keep, drop = Verdict(True, True, RECORD), Verdict(False, True, FETCH, "wording")
+    done = apply(first, [keep, drop, keep])
     assert [k.item.text.split(" ")[0:2] for k in done.items(NEWS)] == [
         ["-", "First."],
         ["-", "Fourth."],
@@ -148,5 +200,5 @@ def test_applying_a_review_drops_the_flagged_items_after_the_mechanical_drops() 
         ("Third,", "the source is undated"),
         ("Second.", "the reviewer flagged it: wording"),
     ]
-    assert apply(first, [Verdict(True)] * 3).drops == first.drops
-    assert apply(first, [Verdict(False, "a")] * 3).items(NEWS) == ()
+    assert apply(first, [keep] * 3).drops == first.drops
+    assert apply(first, [Verdict(False, False, FETCH, "a")] * 3).items(NEWS) == ()

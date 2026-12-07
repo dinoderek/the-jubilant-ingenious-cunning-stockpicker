@@ -6,10 +6,12 @@ start, the product, the subject and the product's settings (`OutputKey`), so
 a repeat finds it and runs no session. A product the usage limit stopped,
 before its first session, in one, or before a retry it had left, stores no
 output, so a later collection runs it; the transcripts of its sessions are
-kept. Schema 3; a schema 2 record, which lacks the budget settings and each
-session's `searches` and `fetches`, still loads:
+kept. Schema 4; a schema 3 record, which lacks `evidence`, `verdicts` and the
+rounds' `recorded`, `on_record` and `fetched`, still loads, and so does a schema
+2 record, which also lacks the budget settings and each session's `searches` and
+`fetches`:
 
-    schema       3
+    schema       4
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for
@@ -28,8 +30,17 @@ session's `searches` and `fetches`, still loads:
                  items the mechanical check and the reviewer kept, a source as {kind,
                  published, url}; empty unless saved
     drops        each dropped item of the last round: {section, text, reason}
-    rounds       each round that wrote a product: {items, dropped, reviewed}: the items
-                 it wrote, those dropped, and those the reviewer judged
+    rounds       each round that wrote a product: {items, dropped, reviewed, recorded,
+                 on_record, fetched}: the items it wrote, those dropped, and those the
+                 reviewer judged; of those, the ones given a record of their source, and
+                 the ones whose source it checked on the record alone or by a fetch
+    evidence     what the last round's researcher session, the one that wrote the
+                 product, fetched: [{url, text}], one per URL, each the fetch tool's
+                 result, capped (`stockpicker.research.evidence`); empty if it wrote none
+    verdicts     the reviewer's verdict on each item of the last round, in item order:
+                 {section, kind, published, url, source, checked, verdict}: `source`
+                 `confirmed` or `unconfirmed`, `checked` `record` or `fetch`, `verdict`
+                 `keep` or `drop`; empty if no reviewer gave one
     flag         a ticker feed's flag, {update, reason}; else null
     trigger      a company file: why it was written; else null
     bar          a company file: why it is below the minimum bar at its own instant,
@@ -70,8 +81,8 @@ from stockpicker.ledger.filed import (
 from stockpicker.research.citations import NOTHING, Source
 from stockpicker.research.products import PRODUCTS, Flag
 
-SCHEMA = 3
-READABLE = (2, SCHEMA)
+SCHEMA = 4
+READABLE = (2, 3, SCHEMA)
 SAVED, FAILED, REFUSED, REJECTED = "saved", "failed", "refused", "rejected"
 NOTHING_KEPT = "Nothing kept: no item cited an allowed source dated by the cutoff."
 _COMPANY_FILES = """

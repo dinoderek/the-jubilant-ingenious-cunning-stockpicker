@@ -13,16 +13,18 @@
    the researcher's lean launch with web fetch and file tools only, in an empty
    workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
    its model, effort, timeout and retries. It is given the items that passed,
-   numbered with their sources, and opens every cited page. It keeps an item
-   only if the page shows the cited date (a filing's may be shown by its filing
-   index, the one other page it may open), at or before the cutoff, is the
-   cited kind of source, and the wording uses no hindsight; a page it cannot
-   open or date drops the item. It writes `review.json`, one verdict per item,
-   a drop with a reason. A file that does not judge every item once is tried
-   again like any researcher output. `REVIEW_VERSION` versions the prompt;
-   change it with its text.
+   numbered with their sources, each with its source's record (below). It keeps
+   an item only if its source is confirmed: the page shows the cited date (a
+   filing's may be shown by its filing index, the one other page it may open),
+   at or before the cutoff, and is the cited kind of source; and the wording
+   uses no hindsight. A page it cannot open or date drops the item. It writes
+   `review.json`, one verdict per item: the source `confirmed` or not, checked
+   on the `record` or by a `fetch`, and keep or drop, a drop with a reason. A
+   file that does not judge every item once, keeps an unconfirmed source, or
+   claims a record an item was not given is tried again like any researcher
+   output. `REVIEW_VERSION` versions the prompt; change it with its text.
 
-A flagged item is a drop, recorded after the mechanical drops as `the reviewer
+A flagged item is a dropA flagged item is a drop, recorded after the mechanical drops as `the reviewer
 flagged it: <reason>`. A product with nothing left after the mechanical check
 goes to no reviewer.
 
@@ -38,6 +40,26 @@ goes to no reviewer.
   researcher's.
 - **The key** holds the reviewer's model and effort and `REVIEW_VERSION`, so
   another reviewer reviews again.
+
+## Recorded evidence
+
+The reviewer judges a source on what the research session already fetched,
+and fetches only when that falls short.
+
+- **The record** is the fetch tool's own result for a URL, read from the
+  events of the session that wrote the reviewed product, never text the
+  researcher wrote (`src/stockpicker/research/evidence.py`): the last
+  successful fetch of each URL, capped in length. A failed fetch leaves none.
+- **Matching.** A cited URL finds the record of a fetched one that names the
+  same page: scheme, host case, `www.`, a default port, a trailing slash and a
+  fragment are ignored; path and query are not.
+- **When it fetches.** An item with no record, or whose record does not show
+  the cited date and kind, has its page opened as before. Every rule above
+  holds whichever evidence it judged on.
+- **Kept on the output:** the last round's records and the reviewer's verdict
+  on each item, source included, and per round how many items had a record,
+  were judged on it, or needed a fetch; the reviewer's session summary counts
+  its fetches (`research.md`, "Storage and reuse").
 
 ## Research sets
 
