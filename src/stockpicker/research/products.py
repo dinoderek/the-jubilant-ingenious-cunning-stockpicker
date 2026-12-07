@@ -21,7 +21,9 @@ must keep the template's title first and every heading in order
 one line, `Update: yes. <why>` or `Update: no.` (`read_flag`): whether the
 company file needs rewriting. A ticker feed of a symbol with a company file
 is also told (`covering`) the instant that file was assembled for and its
-`MATERIAL_EVENTS` section, and flags only news the file does not cover.
+`MATERIAL_EVENTS` section, and flags only news the file does not cover. A
+company file rewritten on that flag is told its reason (`flagged`), and covers
+that news in its own section, or else under `MATERIAL_EVENTS`.
 `PROMPT_VERSION` versions the prompts and
 templates; change it with their text.
 """
@@ -242,12 +244,14 @@ cutoff flagged news that the previous version does not cover. The feed's reason:
 </flagged_news>
 
 Research that news. If sources dated by the cutoff bear it out, cover it in the
-"{section}" section, so the next ticker feed finds it there."""
+section it belongs to. News since the latest quarter's report that no other
+section holds goes under "{section}", so the next ticker feed finds it there."""
 
 
 def flagged(product: Product, reason: str) -> Product:
     """The company file `product` told why its ticker feed flagged it for a rewrite,
-    `reason`, so that the rewrite covers that news under `MATERIAL_EVENTS`."""
+    `reason`, so that the rewrite covers that news: in its own section, or else under
+    `MATERIAL_EVENTS`."""
     told = FLAGGED.format(reason=reason, section=MATERIAL_EVENTS)
     return replace(product, guide=f"{product.guide}\n\n{told}")
 

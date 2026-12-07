@@ -90,10 +90,11 @@ alone.
 A file is rewritten when the symbol has none, its ticker feed flags it, or
 the current one is below the bar; otherwise the current version is served
 until a newer one supersedes it. A rewrite on the flag is told the flag's
-reason (`flagged`), and covers that news under "Material events since the
-last quarter" if its sources bear it out, so the next feed finds it there. A new file is saved even below the bar,
-with why, and is rewritten at the next tick. A symbol is withheld from pickers
-until one of its files has met the bar.
+reason (`flagged`): if its sources bear the news out, it covers it in its own
+section, or else under "Material events since the last quarter", so the next
+feed finds it there. A new file is saved even below the bar, with why, and is
+rewritten at the next tick. A symbol is withheld from pickers until one of its
+files has met the bar.
 
 ## Storage and reuse
 

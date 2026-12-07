@@ -114,7 +114,8 @@ def test_a_company_file_rewritten_on_its_feeds_flag_is_told_the_reason() -> None
     assert f"<flagged_news>\n{reason}\n</flagged_news>" in text
     flat = " ".join(text.split())
     assert "rewritten because the company's ticker feed for this cutoff flagged news" in flat
-    assert f'cover it in the "{MATERIAL_EVENTS}" section' in flat
+    assert "cover it in the section it belongs to" in flat
+    assert f'no other section holds goes under "{MATERIAL_EVENTS}"' in flat
     assert text.endswith(template(COMPANY_PRODUCT, "AAPL", CUTOFF))
 
 
