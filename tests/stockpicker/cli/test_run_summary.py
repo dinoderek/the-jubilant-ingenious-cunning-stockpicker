@@ -3,7 +3,10 @@
 from datetime import timedelta
 from typing import Any
 
-from stockpicker.cli.run import render_summary
+import pytest
+
+from stockpicker.cli.common import CommandError
+from stockpicker.cli.run import _span, render_summary
 from stockpicker.core.types import Tick
 from stockpicker.runner.orchestrate import Span, Summary
 from stockpicker.runner.tick import Outcome, TickResult
@@ -70,3 +73,11 @@ def test_a_summary_lists_the_packages_it_saved() -> None:
         "packages: 1 collected, 3 reused",
         "  2026-12-01T13:30:00Z sim-1a2b3c4d",
     ]
+
+
+def test_a_range_is_both_ends_or_neither() -> None:
+    assert _span(None, None) is None
+    assert _span(CUTOFF, AFTER_OPEN) == Span(CUTOFF, AFTER_OPEN)
+    for start, end in ((CUTOFF, None), (None, AFTER_OPEN)):
+        with pytest.raises(CommandError, match="go together"):
+            _span(start, end)

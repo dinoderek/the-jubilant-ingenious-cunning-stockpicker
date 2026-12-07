@@ -166,6 +166,8 @@ class _Call:
                 f" not {self._universe.name}"
             )
         now = request.pacing.now()
+        if span is None:
+            self._universe.membership.members_at(now)  # refused before any run is written
         instants = [] if span is None else self._instants(span, now)
         runs, started = self._start_runs(now)
         captured = None

@@ -4,12 +4,12 @@
 
 ## Before you start
 
-Run every command from the repo root, through `uv run sp`. `sp run` reads
-the experiments under `experiments/` and `sp run` and `sp capture` the
-universes under `universes/`, unless `--experiments <dir>` or `--universes
-<dir>` says otherwise; the others read the data directory only. Set `$STOCKPICKER_DATA` to the data
-directory's absolute path, or accept `~/stockpicker-data`. Use the same value
-everywhere, cron included: a command pointed at another directory sees
+Run every command from the repo root, through `uv run sp`. `sp run` reads the
+experiments under `experiments/`, and `sp run` and `sp capture` the universes
+under `universes/`; `--experiments <dir>` and `--universes <dir>` change where.
+The other commands read the data directory only. Set `$STOCKPICKER_DATA` to the
+data directory's absolute path, or accept `~/stockpicker-data`. Use the same
+value everywhere, cron included: a command pointed at another directory sees
 another ledger.
 
 ## Run an experiment

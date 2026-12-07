@@ -23,14 +23,17 @@ from typing import TextIO
 from stockpicker.cli.command import Command
 from stockpicker.cli.common import CommandError, data_dir, instant
 from stockpicker.collector.collect import CollectError, MarketFactory
+from stockpicker.collector.package import PackageError
 from stockpicker.core.clock import ClockError
 from stockpicker.core.config import ExperimentConfig, load_experiment
 from stockpicker.core.records import RecordError
 from stockpicker.core.timeutil import format_instant
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.data.capture import CaptureReport, Pacing
+from stockpicker.data.served import ServedError
 from stockpicker.data.yahoo import YahooSource
 from stockpicker.ledger.events import LedgerError
+from stockpicker.ledger.filed import FiledError
 from stockpicker.runner.orchestrate import Request, Span, Summary, run_experiment
 from stockpicker.runner.tick import Outcome, RunnerError, TickResult
 from stockpicker.universe.definition import UniverseDefinition, load_universe
@@ -44,6 +47,9 @@ _REFUSED = (
     ConfigError,
     LedgerError,
     RecordError,
+    PackageError,
+    ServedError,
+    FiledError,
 )
 """What stops a call, for a reason the operator can act on."""
 
