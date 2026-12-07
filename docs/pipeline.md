@@ -1,6 +1,6 @@
 # Pipeline
 
-> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
+> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the reviewer and research sets (`review.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
 
 ## Content IDs
 
@@ -41,7 +41,7 @@ naming it.
   `company_file` and `reviewer`. `sources` lists the allowed kinds:
   `filing` (company filings), `company` (company press releases and
   investor pages) and `news` (news articles that show a publication date).
-  `feed_lookback` counts ticks. `ResearchSettings.digest` digests the
+  `feed_lookback` counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` digests the
   settings that shape research output, so `concurrency` is left out.
 
 ## Resolved universes
@@ -90,8 +90,8 @@ reported quarter. `None` means the symbol was never fetched.
 ## Cutoff guard
 
 Every Claude session runs through `run_session` in
-`src/stockpicker/pickers/session.py`, which takes a guard; picker and
-researcher sessions pass `CutoffGuard` from
+`src/stockpicker/pickers/session.py`, which takes a guard; picker,
+researcher and reviewer sessions pass `CutoffGuard` from
 `src/stockpicker/pickers/cutoff.py`, at the session's tick instant. The
 guard reads the exact model ID from the CLI's `system` init event, which
 comes before the model is called. The session is paused from when that line

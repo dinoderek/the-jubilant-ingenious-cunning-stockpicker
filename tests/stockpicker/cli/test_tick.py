@@ -17,7 +17,7 @@ from stockpicker.ledger.store import Ledger
 from stockpicker.runner.tick import TICK_LOCK, Report, RunFailure, TickResult
 from tests.stockpicker.cli.simulated_sp import SimulatedSp
 from tests.stockpicker.ledger.scripted import AT, record_script
-from tests.stockpicker.pickers.fake_claude import install
+from tests.stockpicker.pickers.fake_claude_install import install
 from tests.stockpicker.runner.simulated import CLOSES, KO, NO_BASELINES, write_experiment
 
 

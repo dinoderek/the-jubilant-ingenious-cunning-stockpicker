@@ -6,7 +6,7 @@ import pytest
 
 from stockpicker.core.datadir import DataDir
 from stockpicker.ledger.events import LedgerError
-from stockpicker.ledger.filed import RESEARCH, FiledRecord
+from stockpicker.ledger.filed import RESEARCH, FiledError, FiledRecord
 from stockpicker.research.citations import NOTHING, Source
 from stockpicker.research.outputs import (
     FAILED,
@@ -18,6 +18,8 @@ from stockpicker.research.outputs import (
     current_company_file,
     file_output,
     find_output,
+    find_outputs,
+    read_output,
 )
 from stockpicker.research.products import COMPANY_FILE, TICKER_FEED, Flag
 
@@ -67,7 +69,7 @@ def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
     assert find_output(data, key()) is None
     first = file_output(data, key(), record())
     assert first.pointer.startswith(f"{RESEARCH}/")
-    assert first.record["schema"] == 1
+    assert first.record["schema"] == 2
     assert first.record["instant"] == "2026-12-01T13:30:00Z"
     again = file_output(data, key(), record(outcome=FAILED))
     assert again == first
@@ -113,14 +115,14 @@ def test_the_current_company_file_is_the_newest_saved_one_at_or_before_the_insta
 @pytest.mark.parametrize(
     "bad",
     [
-        {"schema": 2},
+        {"schema": 1},
         {"product": "gossip"},
         {"instant": "yesterday"},
         {"sections": [{"heading": "News"}]},
     ],
 )
 def test_a_record_that_is_not_an_output_is_refused(bad: dict[str, Any]) -> None:
-    good = {"schema": 1, **key().head(), **record()}
+    good = {"schema": 2, **key().head(), **record()}
     with pytest.raises(LedgerError, match="not a research output"):
         _output(FiledRecord("research/x:1", {**good, **bad}))
 
@@ -139,3 +141,25 @@ def test_of_two_company_files_at_one_instant_the_one_filed_last_is_current(
     other = OutputKey("small", CUTOFF, CUTOFF, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "x"})
     later = file_output(data, other, record())
     assert current_company_file(data, "small", "AAPL", CUTOFF) == later
+
+
+def test_every_output_of_a_universe_at_an_instant_is_found_in_filing_order(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    first = file_output(data, key(), record())
+    other = OutputKey("small", CUTOFF, CUTOFF, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "x"})
+    second = file_output(data, other, record(outcome=FAILED))
+    feed = file_output(data, key(product=TICKER_FEED), record())
+    file_output(data, key(CUTOFF + timedelta(days=1)), record())
+    file_output(data, key(universe="other"), record())
+    assert find_outputs(data, "small", CUTOFF) == [first, second, feed]
+    assert find_outputs(data, "small", CUTOFF - timedelta(days=30)) == []
+
+
+def test_an_output_is_read_by_its_pointer(tmp_path: Path) -> None:
+    data = DataDir(tmp_path)
+    filed = file_output(data, key(), record())
+    assert read_output(data, filed.pointer) == filed
+    with pytest.raises(FiledError, match="no research record"):
+        read_output(data, "research/00000000.jsonl:9")

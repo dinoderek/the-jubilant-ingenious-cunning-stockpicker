@@ -1,6 +1,7 @@
 """A fake `claude` CLI: scripted sessions for the Claude picker's tests, with no network.
 
-`install` puts a `claude` on `PATH` that runs this file. Each call plays the
+`install` (`tests.stockpicker.pickers.fake_claude_install`) puts a `claude` on `PATH`
+that runs this file. Each call plays the
 next behaviour of its plan, and the last one again once the plan runs out:
 
     ok           writes valid orders.json (equal weights over the priced symbols,
@@ -34,12 +35,26 @@ dossier with none, `product` for a research product, then appends to
     product      fills a research product's template: one item per section citing
                  a news page dated the day before the cutoff; a ticker feed's flag no
     flagged      as product, with the ticker feed's flag yes
-    mixed        as product, plus four items per section the mechanical check drops:
+    pair         as product, two items per section
+    mixed        as pair, plus four items per section the mechanical check drops:
                  no source, undated, dated after the cutoff, a disallowed kind
+    mostly-dropped  as product, plus those four dropped items per section
     stale        as product, every source dated `STALE` before the cutoff
     bad          writes the template's title and no sections
     binary       writes a file that is not UTF-8
     linked       writes a good dossier, but the file is a symlink to it
+    crash, hang, usage-limit   as above
+
+A call whose tools include `WebFetch` but not `WebSearch` is a reviewer session. It
+plays its product's own plan (`review`, in the same form, the product read from the
+prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), judges the
+items listed in its prompt, writes `review.json`, then appends to `review.jsonl`:
+
+    keep         keeps every item
+    drop-first   drops item 1, as hindsight wording
+    drop-all     drops every item
+    partial      judges item 1 only
+    bad          writes text that is not JSON
     crash, hang, usage-limit   as above
 
 With `gather` set, each researcher first waits, up to `GATHER_WAIT` seconds,
@@ -56,14 +71,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    import pytest
+from typing import Any
 
 PLAN = "FAKE_CLAUDE_PLAN"
 STATE = "FAKE_CLAUDE_STATE"
@@ -74,6 +85,7 @@ USAGE = {
     "cache_read_input_tokens": 900,
 }
 RESEARCH = "FAKE_CLAUDE_RESEARCH"
+REVIEW = "FAKE_CLAUDE_REVIEW"
 MODEL = "FAKE_CLAUDE_MODEL"
 CLAIM = "FAKE_CLAUDE_CLAIM"
 CLAIMS = "claims.jsonl"
@@ -87,6 +99,9 @@ GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
 CALLS = "calls.jsonl"
 RESEARCH_CALLS = "research.jsonl"
+REVIEW_CALLS = "review.jsonl"
+PRODUCT_LINE = "Product: "
+ITEMS_LINE = "Items:"
 RUNNING = "running"
 STARTED = "started"
 
@@ -195,8 +210,10 @@ def dossier(argv: list[str]) -> int:
     return finish("wrote the dossier")
 
 
-def fill(argv: list[str], flag: str = "Update: no.", extra: int = 0, age: int = 1) -> int:
-    """Writes a research product: per item section one cited item, and `extra` of the
+def fill(
+    argv: list[str], flag: str = "Update: no.", extra: int = 0, age: int = 1, good: int = 1
+) -> int:
+    """Writes a research product: per item section `good` cited items, and `extra` of the
     items the mechanical check drops; sources dated `age` days before the cutoff."""
     at = cutoff(argv)
     assert at is not None, "not a research product"
@@ -211,7 +228,13 @@ def fill(argv: list[str], flag: str = "Update: no.", extra: int = 0, age: int = 
     for line in template(argv):
         lines.append(flag if line == "Update: no." else line)
         if line.startswith("## ") and line != FLAG_HEADING:
-            lines += ["", f"- fake: a fact [source: news {day} https://example.com/fact]", *dropped]
+            nth = [f"{n + 1}" if n else "" for n in range(good)]
+            facts = [f"- fake: a fact{' ' + k if k else ''} " for k in nth]
+            kept = [
+                f"{t}[source: news {day} https://example.com/fact{k}]"
+                for t, k in zip(facts, nth, strict=True)
+            ]
+            lines += ["", *kept, *dropped]
     output(argv).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return finish("wrote the product")
 
@@ -233,11 +256,58 @@ def linked(argv: list[str]) -> int:
     return 0
 
 
+def review_items(argv: list[str]) -> list[dict[str, Any]]:
+    """The items listed in a reviewer prompt, after its `Items:` line."""
+    text = argv[argv.index("--print") + 1]
+    items: list[dict[str, Any]] = json.loads(text.split(f"\n{ITEMS_LINE}\n", 1)[1])
+    return items
+
+
+def review_subject(argv: list[str]) -> str:
+    """The product a reviewer prompt names, such as `AAPL ticker feed`."""
+    text = argv[argv.index("--print") + 1]
+    return next(
+        line.removeprefix(PRODUCT_LINE)
+        for line in text.splitlines()
+        if line.startswith(PRODUCT_LINE)
+    )
+
+
+def judge(argv: list[str], dropping: Callable[[int], bool], only: int | None = None) -> int:
+    """Writes `review.json`: every item judged, dropping those `dropping` says to."""
+    rows = []
+    for item in review_items(argv)[:only]:
+        drop = dropping(item["id"])
+        row = {"id": item["id"], "verdict": "drop" if drop else "keep"}
+        rows.append({**row, "reason": "fake: hindsight wording"} if drop else row)
+    output(argv).write_text(json.dumps({"items": rows}), encoding="utf-8")
+    return finish("wrote the review")
+
+
+def unreadable(argv: list[str]) -> int:
+    output(argv).write_text("not json", encoding="utf-8")
+    return finish("wrote a bad review")
+
+
+REVIEW_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
+    "keep": lambda argv: judge(argv, lambda n: False),
+    "drop-first": lambda argv: judge(argv, lambda n: n == 1),
+    "drop-all": lambda argv: judge(argv, lambda n: True),
+    "partial": lambda argv: judge(argv, lambda n: False, only=1),
+    "bad": unreadable,
+    "crash": lambda _: crash(),
+    "hang": lambda _: hang(),
+    "usage-limit": lambda _: usage_limit(),
+}
+
+
 RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
     "dossier": dossier,
     "product": fill,
     "flagged": lambda argv: fill(argv, flag="Update: yes. fake: results are out."),
-    "mixed": lambda argv: fill(argv, extra=4),
+    "pair": lambda argv: fill(argv, good=2),
+    "mixed": lambda argv: fill(argv, extra=4, good=4),
+    "mostly-dropped": lambda argv: fill(argv, extra=4),
     "stale": lambda argv: fill(argv, age=STALE),
     "bad": bad,
     "binary": binary,
@@ -345,93 +415,30 @@ def research(state: Path, argv: list[str]) -> int:
         marker.unlink()
 
 
+def review(state: Path, argv: list[str]) -> int:
+    name = review_subject(argv)
+    plan = research_plan(os.environ[REVIEW], name, "keep")
+    behaviour = _next(state / f"review-{name}.count", plan)
+    call = {"subject": name, "behaviour": behaviour, "items": len(review_items(argv)), "argv": argv}
+    with (state / REVIEW_CALLS).open("a", encoding="utf-8") as calls:
+        calls.write(json.dumps(call) + "\n")
+    init(argv)
+    return REVIEW_BEHAVIOURS[behaviour](argv)
+
+
 def main(argv: list[str]) -> int:
     state = Path(os.environ[STATE])
     if not _tools(argv):
         return claim(state, argv)
     if "WebSearch" in _tools(argv):
         return research(state, argv)
+    if "WebFetch" in _tools(argv):
+        return review(state, argv)
     behaviour = _next(state / "count", os.environ[PLAN].split(","))
     with (state / CALLS).open("a", encoding="utf-8") as calls:
         calls.write(json.dumps({"behaviour": behaviour, **_seen(argv)}) + "\n")
     init(argv)
     return BEHAVIOURS[behaviour]()
-
-
-@dataclass(frozen=True)
-class FakeClaude:
-    """An installed fake: its state directory, and what its calls saw."""
-
-    state: Path
-
-    def calls(self) -> list[dict[str, Any]]:
-        path = self.state / CALLS
-        if not path.exists():
-            return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-    def behaviours(self) -> list[str]:
-        return [call["behaviour"] for call in self.calls()]
-
-    def research_calls(self) -> list[dict[str, Any]]:
-        path = self.state / RESEARCH_CALLS
-        if not path.exists():
-            return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-    def researched(self) -> list[tuple[str, str]]:
-        """Each researcher call's subject and behaviour, sorted (they run in parallel)."""
-        return sorted((call["subject"], call["behaviour"]) for call in self.research_calls())
-
-    def claims(self) -> list[str]:
-        """The model each cutoff question asked."""
-        path = self.state / CLAIMS
-        if not path.exists():
-            return []
-        return [json.loads(line)["model"] for line in path.read_text(encoding="utf-8").splitlines()]
-
-    def grandchild(self) -> int:
-        return int((self.state / GRANDCHILD).read_text(encoding="utf-8"))
-
-
-@dataclass(frozen=True)
-class Settings:
-    """How every installed fake session behaves: `gather` (module docstring), the model ID
-    it reports (`model`; empty for the real CLI's), and its answer to the cutoff question."""
-
-    gather: int = 0
-    model: str = ""
-    claim: str = "2026-06"
-
-
-def install(
-    root: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    plan: str,
-    research: str = "",
-    settings: Settings = Settings(),
-) -> FakeClaude:
-    """Puts a fake `claude` first on `PATH`, playing `plan` (comma-separated behaviours)
-    for picker sessions and `research` for researcher sessions, with `settings`."""
-    for behaviour in plan.split(","):
-        assert behaviour in BEHAVIOURS, behaviour
-    for entry in filter(None, research.split(";")):
-        for behaviour in entry.split("=", 1)[1].split(","):
-            assert behaviour in RESEARCH_BEHAVIOURS, behaviour
-    bin_dir, state = root / "fake-bin", root / "fake-state"
-    bin_dir.mkdir()
-    state.mkdir()
-    script = bin_dir / "claude"
-    script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{__file__}" "$@"\n', encoding="utf-8")
-    script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv(PLAN, plan)
-    monkeypatch.setenv(RESEARCH, research)
-    monkeypatch.setenv(GATHER, str(settings.gather))
-    monkeypatch.setenv(MODEL, settings.model)
-    monkeypatch.setenv(CLAIM, settings.claim)
-    monkeypatch.setenv(STATE, str(state))
-    return FakeClaude(state)
 
 
 if __name__ == "__main__":

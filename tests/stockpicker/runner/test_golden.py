@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from stockpicker.ledger.events import FILL, SNAPSHOT
-from tests.stockpicker.pickers.fake_claude import install
+from tests.stockpicker.pickers.fake_claude_install import install
 from tests.stockpicker.runner.golden import CADENCES, TICKS, golden_path, ledger_text, simulate
 
 SUBJECTS = sorted(["market", "AAPL", "MSFT", "KO"])

@@ -26,7 +26,7 @@ from stockpicker.research.researcher import (
     researcher,
     template,
 )
-from tests.stockpicker.pickers.fake_claude import Settings, install
+from tests.stockpicker.pickers.fake_claude_install import Settings, install
 
 NOW = datetime(2026, 12, 1, 21, 16, tzinfo=UTC)
 AGENT = Agent("sonnet", "medium", timedelta(minutes=15), 1)

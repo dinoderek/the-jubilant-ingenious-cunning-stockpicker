@@ -23,7 +23,7 @@ import pytest
 
 from stockpicker.core.records import encode_json
 from stockpicker.ledger.events import Event
-from tests.stockpicker.pickers.fake_claude import install
+from tests.stockpicker.pickers.fake_claude_install import install
 from tests.stockpicker.runner.simulated import (
     INTERVAL,
     SESSION,

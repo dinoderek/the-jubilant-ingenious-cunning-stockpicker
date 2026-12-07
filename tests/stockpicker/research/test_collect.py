@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from stockpicker.core.config import Agent
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Symbol
@@ -18,12 +19,14 @@ from stockpicker.research.collect import (
     ResearchTick,
     _file,
     _job,
+    _Round,
     _Run,
     collect_products,
 )
 from stockpicker.research.outputs import (
     FAILED,
     REFUSED,
+    REJECTED,
     SAVED,
     current_company_file,
     find_output,
@@ -38,7 +41,7 @@ from stockpicker.research.researcher import Attempt
 from stockpicker.universe.builder import ResolvedUniverse
 from stockpicker.universe.definition import load_universe
 from tests.stockpicker.data.fakes import FakeEarnings
-from tests.stockpicker.pickers.fake_claude import FakeClaude, Settings, install
+from tests.stockpicker.pickers.fake_claude_install import FakeClaude, Settings, install
 
 REPO = Path(__file__).resolve().parents[3]
 CUTOFF = datetime(2026, 12, 1, 13, 30, tzinfo=UTC)
@@ -57,9 +60,14 @@ def tick(at: datetime = CUTOFF, concurrency: int = 4) -> ResearchTick:
 
 
 def fake(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, research: str = "", model: str = ""
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    research: str = "",
+    model: str = "",
+    review: str = "",
 ) -> FakeClaude:
-    return install(tmp_path, monkeypatch, "ok", research=research, settings=Settings(model=model))
+    settings = Settings(model=model, review=review)
+    return install(tmp_path, monkeypatch, "ok", research=research, settings=settings)
 
 
 def sizes(data: DataDir) -> dict[str, int]:
@@ -97,31 +105,51 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     assert products.market.render().startswith(
         f"# Market feed\n\nAssembled for {format_instant(CUTOFF)}.\n\n## Indices\n\n- fake: a fact"
     )
-    (session,) = aapl["sessions"]
-    assert (session["model"], session["outcome"]) == ("claude-sonnet-5-5", "ok")
-    transcript = read_transcript(data, session["transcript"])
+    assert aapl["rounds"] == [{"items": 6, "dropped": 0, "reviewed": 6}]
+    researched, reviewed = aapl["sessions"]
+    assert [(s["purpose"], s["round"]) for s in (researched, reviewed)] == [
+        ("research", 1),
+        ("review", 1),
+    ]
+    assert (researched["model"], researched["outcome"]) == ("claude-sonnet-5-5", "ok")
+    transcript = read_transcript(data, researched["transcript"])
     assert (transcript["product"], transcript["subject"]) == ("company_file", "AAPL")
+    assert read_transcript(data, reviewed["transcript"])["purpose"] == "review"
+    assert aapl["settings"]["reviewer"] == {"model": "sonnet", "effort": "medium"}
     for call in claude.research_calls():
         task = call["argv"][call["argv"].index("--print") + 1]
         assert format_instant(CUTOFF) in task
         assert NO_FIGURES in task
         assert call["argv"][call["argv"].index("--tools") + 1] == "WebSearch,WebFetch,Write"
 
-    before, calls = sizes(data), len(claude.research_calls())
+    assert sorted(call["subject"] for call in claude.review_calls()) == sorted(FEEDS + FILES)
+    for call in claude.review_calls():
+        task = call["argv"][call["argv"].index("--print") + 1]
+        assert format_instant(CUTOFF) in task
+        assert call["argv"][call["argv"].index("--tools") + 1] == "WebFetch,Read,Write"
+
+    before, calls = sizes(data), len(claude.research_calls()) + len(claude.review_calls())
     assert collect_products(data, tick()) == products
-    assert len(claude.research_calls()) == calls
+    assert len(claude.research_calls()) + len(claude.review_calls()) == calls
     assert sizes(data) == before
 
 
 def test_the_mechanical_check_records_each_drop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
 ) -> None:
-    fake(tmp_path, monkeypatch, research="AAPL ticker feed=mixed")
+    claude = fake(tmp_path, monkeypatch, research="AAPL ticker feed=mixed")
     products = collect_products(DataDir(data_dir), tick())
     feed = products.tickers[AAPL].record
     assert [item["text"] for item in feed["sections"][0]["items"]] == [
-        "- fake: a fact [source: news 2026-11-30 https://example.com/fact]"
+        f"- fake: a fact{n} [source: news 2026-11-30 https://example.com/fact{k}]"
+        for n, k in [("", ""), (" 2", "2"), (" 3", "3"), (" 4", "4")]
     ]
+    # Half its items lost is not more than half: the output is kept, and only the four
+    # items that passed went to the reviewer.
+    assert feed["outcome"] == SAVED
+    assert feed["rounds"] == [{"items": 8, "dropped": 4, "reviewed": 4}]
+    (review,) = (c for c in claude.review_calls() if c["subject"] == "AAPL ticker feed")
+    assert review["items"] == 4
     reasons = [(d["section"], d["reason"]) for d in feed["drops"]]
     assert reasons == [
         ("News", "no source"),
@@ -243,12 +271,170 @@ def test_a_retry_the_usage_limit_cut_short_files_nothing_but_spent_retries_file_
     halted = _Run(data, at, lambda _: None, lambda: 0.0)
     halted.halted.set()
     # Another job hit the usage limit before this one's retry (`retries = 1`) started.
-    assert _file(halted, job, [crashed]) is None
+    assert _file(halted, job, [_Round([crashed])]) is None
     assert find_output(data, job.key) is None
-    spent = _file(halted, job, [crashed, crashed])
+    spent = _file(halted, job, [_Round([crashed, crashed])])
     assert spent is not None
     assert spent.record["outcome"] == FAILED
     other = _job(at, TICKER_PRODUCT, MSFT)
-    unhalted = _file(_Run(data, at, lambda _: None, lambda: 0.0), other, [crashed])
+    unhalted = _file(_Run(data, at, lambda _: None, lambda: 0.0), other, [_Round([crashed])])
     assert unhalted is not None
     assert unhalted.record["outcome"] == FAILED
+
+
+def test_the_reviewer_drops_what_it_flags_and_a_loss_of_half_or_less_keeps_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(
+        tmp_path,
+        monkeypatch,
+        research="AAPL ticker feed=pair",
+        review="AAPL ticker feed=drop-first",
+    )
+    feed = collect_products(DataDir(data_dir), tick()).tickers[AAPL].record
+    assert feed["outcome"] == SAVED
+    assert [i["text"] for i in feed["sections"][0]["items"]] == [
+        "- fake: a fact 2 [source: news 2026-11-30 https://example.com/fact2]"
+    ]
+    assert feed["drops"] == [
+        {
+            "section": "News",
+            "text": "- fake: a fact [source: news 2026-11-30 https://example.com/fact]",
+            "reason": "the reviewer flagged it: fake: hindsight wording",
+        }
+    ]
+    assert feed["rounds"] == [{"items": 2, "dropped": 1, "reviewed": 2}]
+    assert subjects(claude).count("AAPL ticker feed") == 1
+    reviewed = [call["items"] for call in claude.review_calls() if call["subject"] == FEEDS[1]]
+    assert reviewed == [2]
+
+
+def test_an_output_that_loses_more_than_half_is_run_again_once_from_a_fresh_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch, review="AAPL ticker feed=drop-all,keep")
+    feed = collect_products(DataDir(data_dir), tick()).tickers[AAPL].record
+    assert feed["outcome"] == SAVED
+    assert feed["drops"] == []
+    assert [(s["purpose"], s["round"]) for s in feed["sessions"]] == [
+        ("research", 1),
+        ("review", 1),
+        ("research", 2),
+        ("review", 2),
+    ]
+    assert feed["rounds"] == [
+        {"items": 1, "dropped": 1, "reviewed": 1},
+        {"items": 1, "dropped": 0, "reviewed": 1},
+    ]
+    assert subjects(claude).count("AAPL ticker feed") == 2
+    assert [item["text"] for item in feed["sections"][0]["items"]] == [
+        "- fake: a fact [source: news 2026-11-30 https://example.com/fact]"
+    ]
+
+
+def test_a_second_loss_of_more_than_half_records_the_output_as_rejected_and_serves_no_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch, review="AAPL ticker feed=drop-all")
+    data = DataDir(data_dir)
+    products = collect_products(data, tick())
+    feed = products.tickers[AAPL]
+    record = feed.record
+    assert (record["outcome"], record["sections"], record["flag"]) == (REJECTED, [], None)
+    assert record["error"] == "it lost 1 of the 1 items it wrote, more than half"
+    assert record["text"] is not None
+    assert [d["reason"] for d in record["drops"]] == [
+        "the reviewer flagged it: fake: hindsight wording"
+    ]
+    assert len(record["sessions"]) == 4
+    assert not feed.saved
+    assert subjects(claude).count("AAPL ticker feed") == 2
+    # The gap does not block the package: the rest is saved, and AAPL's file is written
+    # because it has none.
+    assert products.tickers[MSFT].saved
+    assert products.company_files[AAPL].record["trigger"] == NO_FILE
+    calls = len(claude.research_calls()) + len(claude.review_calls())
+    collect_products(data, tick())
+    assert len(claude.research_calls()) + len(claude.review_calls()) == calls
+
+
+def test_a_product_the_mechanical_check_gutted_is_run_again_and_rejected_without_a_reviewer_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch, research="AAPL ticker feed=mostly-dropped")
+    feed = collect_products(DataDir(data_dir), tick()).tickers[AAPL].record
+    assert feed["outcome"] == REJECTED
+    assert feed["error"] == "it lost 4 of the 5 items it wrote, more than half"
+    assert len(feed["drops"]) == 4
+    # Each round's one surviving item still went to the reviewer.
+    assert [c["items"] for c in claude.review_calls() if c["subject"] == "AAPL ticker feed"] == [
+        1,
+        1,
+    ]
+
+
+def test_a_reviewer_that_cannot_judge_every_item_fails_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    fake(
+        tmp_path,
+        monkeypatch,
+        research="AAPL ticker feed=pair",
+        review="AAPL ticker feed=bad,partial",
+    )
+    data = DataDir(data_dir)
+    feed = collect_products(data, tick()).tickers[AAPL].record
+    assert (feed["outcome"], feed["sections"], feed["flag"]) == (FAILED, [], None)
+    assert feed["error"] == (
+        "the reviewer: review.json must judge each of the items 1 to 2 once: missing [2]"
+    )
+    reviews = [s for s in feed["sessions"] if s["purpose"] == "review"]
+    assert [s["problems"] for s in reviews] == [
+        ["review.json is not valid JSON: Expecting value: line 1 column 1 (char 0)"],
+        ["review.json must judge each of the items 1 to 2 once: missing [2]"],
+    ]
+
+
+def test_a_refused_reviewer_refuses_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    fake(tmp_path, monkeypatch)
+    at = tick()
+    agents = {**at.settings.agents, "reviewer": Agent("claude-unknown-1", "low", timedelta(1), 0)}
+    at = replace(at, settings=replace(at.settings, agents=agents))
+    feed = collect_products(DataDir(data_dir), at).tickers[AAPL].record
+    assert feed["outcome"] == REFUSED
+    assert feed["error"].startswith("the reviewer: refused by the cutoff guard: ")
+    assert feed["sections"] == []
+
+
+def test_the_usage_limit_in_a_reviewer_files_nothing_so_a_later_collection_runs_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch, review="Market feed=usage-limit,keep")
+    data = DataDir(data_dir)
+    assert collect_products(data, tick(concurrency=1)) == Products(None, {}, {})
+    assert claude.reviewed() == [("Market feed", "usage-limit")]
+    assert subjects(claude) == ["Market feed"]
+    resumed = collect_products(data, tick(concurrency=1))
+    assert resumed.market is not None
+    assert resumed.market.saved
+    assert sorted(resumed.company_files) == [AAPL, MSFT]
+
+
+def test_another_reviewer_or_prompt_makes_another_output_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch)
+    data = DataDir(data_dir)
+    at = tick()
+    collect_products(data, at)
+    calls = len(claude.review_calls())
+    assert calls == 5
+    agents = {**at.settings.agents, "reviewer": Agent("haiku", "low", timedelta(1), 0)}
+    changed = replace(at, settings=replace(at.settings, agents=agents))
+    again = collect_products(data, changed)
+    # The three feeds run again; the files, kept whatever the settings, do not.
+    assert len(claude.review_calls()) == calls + 3
+    assert again.market is not None
+    assert again.market.record["settings"]["reviewer"] == {"model": "haiku", "effort": "low"}

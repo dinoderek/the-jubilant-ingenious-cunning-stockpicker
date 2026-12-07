@@ -13,6 +13,7 @@ from stockpicker.ledger.filed import (
     UNIVERSES,
     FiledError,
     file_once,
+    find_all,
     find_filed,
     read_filed,
     read_transcript,
@@ -88,3 +89,17 @@ def test_filing_once_keeps_the_index_current(tmp_path: Path) -> None:
     before = data.index_path.stat().st_ino
     current_index(data)
     assert data.index_path.stat().st_ino == before
+
+
+def test_every_matching_record_of_a_partition_is_found_in_filing_order(tmp_path: Path) -> None:
+    data = DataDir(tmp_path)
+
+    def is_a(record: Mapping[str, Any]) -> bool:
+        return record.get("key") == "a"
+
+    assert find_all(data, UNIVERSES, AT, is_a) == []
+    first = file_once(data, UNIVERSES, AT, {"key": "a", "n": 1}, lambda r: r.get("n") == 1)
+    file_once(data, UNIVERSES, AT, {"key": "b"}, lambda r: r.get("key") == "b")
+    second = file_once(data, UNIVERSES, AT, {"key": "a", "n": 2}, lambda r: r.get("n") == 2)
+    assert find_all(data, UNIVERSES, AT, is_a) == [first, second]
+    assert find_all(data, UNIVERSES, AT + timedelta(days=30), is_a) == []

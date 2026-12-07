@@ -35,6 +35,7 @@ KINDS: Mapping[str, str] = {
     "earnings": "jsonl",
     "claims": "jsonl",
     "research": "jsonl",
+    "researchsets": "jsonl",
 }
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 PARTITION_DIGITS = 8
