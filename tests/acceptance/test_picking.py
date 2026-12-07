@@ -145,8 +145,9 @@ def test_a_replay_run_walks_the_saved_packages_and_a_live_run_takes_the_newest(
 @pytest.fixture
 def cutoff_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     """Sets the cutoff table every session's guard loads, for this test, to one listing
-    sonnet's exact ID with the given cutoff month. The picker and researcher guards both
-    load the table by calling `load_table()` with no path, so its default is replaced."""
+    sonnet's exact ID with the given cutoff month. The picker, researcher and reviewer
+    guards all load the table by calling `load_table()` with no path, so its default is
+    replaced."""
 
     def use(cutoff: str) -> None:
         path = tmp_path / "models.toml"
