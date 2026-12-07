@@ -15,6 +15,7 @@ from stockpicker.research.outputs import (
     Output,
     OutputKey,
     _output,
+    company_file_before,
     company_files,
     current_company_file,
     file_output,
@@ -71,7 +72,7 @@ def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
     assert find_output(data, key()) is None
     first = file_output(data, key(), record())
     assert first.pointer.startswith(f"{RESEARCH}/")
-    assert first.record["schema"] == 3
+    assert first.record["schema"] == 4
     assert first.record["instant"] == "2026-12-01T13:30:00Z"
     again = file_output(data, key(), record(outcome=FAILED))
     assert again == first
@@ -130,13 +131,14 @@ def test_a_symbols_company_files_are_listed_oldest_first_each_saying_if_it_met_t
     "bad",
     [
         {"schema": 1},
+        {"schema": 5},
         {"product": "gossip"},
         {"instant": "yesterday"},
         {"sections": [{"heading": "News"}]},
     ],
 )
 def test_a_record_that_is_not_an_output_is_refused(bad: dict[str, Any]) -> None:
-    good = {"schema": 3, **key().head(), **record()}
+    good = {"schema": 4, **key().head(), **record()}
     with pytest.raises(LedgerError, match="not a research output"):
         _output(FiledRecord("research/x:1", {**good, **bad}))
 
@@ -147,6 +149,36 @@ def test_a_schema_2_record_without_budgets_or_session_counts_still_loads() -> No
     output = _output(FiledRecord("research/x:1", old))
     assert output.saved
     assert output.record["sessions"] == [session]
+
+
+def test_a_schema_3_record_without_the_company_file_given_still_loads() -> None:
+    old = {"schema": 3, **key(product=TICKER_FEED).head(), **record()}
+    output = _output(FiledRecord("research/x:1", old))
+    assert output.saved
+    assert "company_file" not in output.record
+
+
+def test_a_sections_body_is_what_the_output_serves_under_it() -> None:
+    output = Output("research/x:1", {**key().head(), **record()})
+    assert output.body("News") == ITEM
+    assert output.body("Quiet") == NOTHING
+    assert output.body("Emptied") == NOTHING_KEPT
+    for heading in ("News", "Quiet", "Emptied"):
+        assert f"## {heading}\n\n{output.body(heading)}\n" in output.render()
+
+
+def test_the_company_file_before_an_instant_leaves_out_one_assembled_at_it(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    assert company_file_before(data, "small", "AAPL", CUTOFF) is None
+    old = file_output(data, key(CUTOFF - timedelta(days=30)), record())
+    newer = file_output(data, key(CUTOFF - timedelta(days=1)), record())
+    file_output(data, key(), record())
+    file_output(data, key(CUTOFF + timedelta(days=1)), record())
+    assert company_file_before(data, "small", "AAPL", CUTOFF) == newer
+    assert company_file_before(data, "small", "AAPL", CUTOFF - timedelta(days=1)) == old
+    assert company_file_before(data, "small", "AAPL", CUTOFF - timedelta(days=30)) is None
 
 
 def test_a_failed_output_has_no_flag() -> None:

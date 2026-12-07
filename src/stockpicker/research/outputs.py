@@ -6,10 +6,11 @@ start, the product, the subject and the product's settings (`OutputKey`), so
 a repeat finds it and runs no session. A product the usage limit stopped,
 before its first session, in one, or before a retry it had left, stores no
 output, so a later collection runs it; the transcripts of its sessions are
-kept. Schema 3; a schema 2 record, which lacks the budget settings and each
-session's `searches` and `fetches`, still loads:
+kept. Schema 4. A schema 3 record, which lacks `company_file`, still loads, as
+does a schema 2 one, which also lacks the budget settings and each session's
+`searches` and `fetches`:
 
-    schema       3
+    schema       4
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for
@@ -31,6 +32,9 @@ session's `searches` and `fetches`, still loads:
     rounds       each round that wrote a product: {items, dropped, reviewed}: the items
                  it wrote, those dropped, and those the reviewer judged
     flag         a ticker feed's flag, {update, reason}; else null
+    company_file a ticker feed: the pointer of the company file its researcher was
+                 given, whatever the outcome; null if the symbol had none, and for
+                 another product
     trigger      a company file: why it was written; else null
     bar          a company file: why it is below the minimum bar at its own instant,
                  empty when it meets it; else null
@@ -42,7 +46,9 @@ session's `searches` and `fetches`, still loads:
 
 A symbol's current company file as of an instant is its newest saved version
 assembled at or before it (`current_company_file`); a newer version supersedes
-it, and none expires. `met_bar` says whether a saved version met the bar.
+it, and none expires. `met_bar` says whether a saved version met the bar. A
+ticker feed is given the newest assembled strictly before its cutoff
+(`company_file_before`), so the file written at its own tick never counts.
 """
 
 from __future__ import annotations
@@ -70,8 +76,8 @@ from stockpicker.ledger.filed import (
 from stockpicker.research.citations import NOTHING, Source
 from stockpicker.research.products import PRODUCTS, Flag
 
-SCHEMA = 3
-READABLE = (2, SCHEMA)
+SCHEMA = 4
+READABLE = (2, 3, SCHEMA)
 SAVED, FAILED, REFUSED, REJECTED = "saved", "failed", "refused", "rejected"
 NOTHING_KEPT = "Nothing kept: no item cited an allowed source dated by the cutoff."
 _COMPANY_FILES = """
@@ -155,14 +161,25 @@ class Output:
         section's kept items."""
         product = PRODUCTS[str(self.record["product"])]
         title = product.headings(str(self.record["subject"]))[0]
-        dropped = {str(d["section"]) for d in self.record["drops"]}
         parts = [title, f"Assembled for {self.record['instant']}."]
         for section in self.record["sections"]:
             heading = str(section["heading"])
-            items = [str(item["text"]) for item in section["items"]]
-            empty = NOTHING_KEPT if heading in dropped else NOTHING
-            parts += [f"## {heading}", "\n".join(items) if items else empty]
+            parts += [f"## {heading}", self.body(heading)]
         return "\n\n".join(parts) + "\n"
+
+    def body(self, heading: str) -> str:
+        """A section's body as served: its kept items, or that none was kept or there is
+        nothing material."""
+        items = [
+            str(item["text"])
+            for section in self.record["sections"]
+            if section["heading"] == heading
+            for item in section["items"]
+        ]
+        if items:
+            return "\n".join(items)
+        dropped = any(d["section"] == heading for d in self.record["drops"])
+        return NOTHING_KEPT if dropped else NOTHING
 
 
 def find_output(data: DataDir, key: OutputKey) -> Output | None:
@@ -199,6 +216,14 @@ def current_company_file(
     at one instant, the one filed last."""
     found = company_files(data, universe, subject, instant)
     return found[-1] if found else None
+
+
+def company_file_before(
+    data: DataDir, universe: str, subject: str, instant: datetime
+) -> Output | None:
+    """The symbol's newest saved company file assembled strictly before the instant."""
+    found = company_files(data, universe, subject, instant)
+    return next((output for output in reversed(found) if output.instant < instant), None)
 
 
 def company_files(data: DataDir, universe: str, subject: str, instant: datetime) -> list[Output]:
