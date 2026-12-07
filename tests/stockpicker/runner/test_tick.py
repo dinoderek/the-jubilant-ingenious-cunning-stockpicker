@@ -11,15 +11,13 @@ from typing import Any
 import pytest
 
 from stockpicker.core.timeutil import format_instant
-from stockpicker.core.types import PriceSnapshot, TargetWeightOrder, Tick
+from stockpicker.core.types import Tick
 from stockpicker.ledger.events import FILL, Event, LedgerError, tick_event
 from stockpicker.ledger.replay import state_at
 from stockpicker.ledger.store import Ledger
-from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, PickerError, PickerSetup, Research
-from stockpicker.pickers.registry import register
 from stockpicker.runner.tick import LATE, TICK_LOCK, Outcome, RunnerError, run_due
 from tests.stockpicker.pickers.fake_claude_install import install
+from tests.stockpicker.runner.kinds import CALLS, SLOW, WEDGED
 from tests.stockpicker.runner.simulated import (
     AAPL,
     HOUR,
@@ -35,7 +33,6 @@ from tests.stockpicker.runner.simulated import (
 
 STEPS = ["tick", "package", "snapshot", "valuation", "briefing", "orders"]
 OPEN_1 = TICKS[0] + HOUR
-CALLS: list[tuple[str, int]] = []
 
 
 def steps(events: list[Event]) -> list[str]:
@@ -52,53 +49,22 @@ def only(root: Path, kind: str, settings: str = "") -> Path:
     return write_experiment(root / "experiments", pickers=NO_PICKERS, baselines=baseline)
 
 
-@register("test-undecided")
-class Undecided:
-    """Buys AAPL at its first tick, then cannot decide, keeping its notes."""
-
-    def __init__(self, setup: PickerSetup):
-        setup.picker.table().done()
-
-    def decide(
-        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
-    ) -> Decision:
-        CALLS.append((briefing.run, briefing.tick))
-        if briefing.tick == 1:
-            return Decision((TargetWeightOrder(AAPL, Decimal("0.5"), "a hunch"),), "remember AAPL")
-        raise PickerError(f"no answer; my notes said {notes!r}")
-
-
-@register("test-sessions")
-class WithSessions:
-    """Reports model sessions: deciding at its first tick, failing at its second."""
-
-    def __init__(self, setup: PickerSetup):
-        setup.picker.table().done()
-
-    def decide(
-        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
-    ) -> Decision:
-        if briefing.tick > 1:
-            raise PickerError("limit", session={"outcome": "usage-limit", "attempts": 1})
-        orders = (TargetWeightOrder(AAPL, Decimal("0.5"), "a hunch"),)
-        return Decision(orders, "n", session={"outcome": "orders", "attempts": 2})
-
-
-WEDGED: list[bool] = []
-
-
-@register("test-wedged")
-class Wedged:
-    """Cannot be built while `WEDGED` holds anything; holds otherwise."""
-
-    def __init__(self, setup: PickerSetup):
-        if WEDGED:
-            raise setup.picker.table().fail("kind", "wedged")
-
-    def decide(
-        self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
-    ) -> Decision:
-        return Decision((), notes)
+def test_a_slow_run_does_not_make_the_runs_after_it_late(tmp_path: Path, data_dir: Path) -> None:
+    experiment = write_experiment(
+        tmp_path / "experiments",
+        pickers=NO_PICKERS,
+        baselines='\n[baselines.aslow]\nkind = "test-slow"\n\n[baselines.index]\n'
+        'kind = "buy-and-hold-index"\n',
+    )
+    sim = Simulation(tmp_path, data_dir, experiment)
+    slow, index = sim.runs
+    assert sorted(sim.runs) == [slow, index]  # the slow run ticks first
+    SLOW[:] = [sim]
+    try:
+        decided = sim.decide(TICKS[0])
+    finally:
+        SLOW.clear()
+    assert outcomes(decided) == [(slow, 1, Outcome.UNFILLED), (index, 1, Outcome.UNFILLED)]
 
 
 def test_a_live_tick_decides_at_the_cutoff_and_fills_at_the_open(

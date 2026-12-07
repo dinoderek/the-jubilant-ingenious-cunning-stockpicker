@@ -38,7 +38,8 @@ universe's cadence. Its module docstring lists the steps each tick records.
 - **Live or replay.** A live run consumes the newest package: a tick whose
   decision window passed is recorded as skipped. A replay run, created at a
   past start, walks every saved package from there in order, ignoring the
-  window, and stops at the first tick without a package or fill prices.
+  window, and stops at the first tick without a package, or, once decided,
+  without fill prices.
   Its `run` event and every tick's `package` event say `replay`.
 - **Every tick names its inputs.** The `package` event records the package,
   universe, price set and research set IDs, the picker configuration's ID and

@@ -1,10 +1,11 @@
 """The tick runner: every due tick of every active run, on saved packages, safe to repeat.
 
 `run_due` takes its clock (`Inputs.now`) as an input, so tests drive it with a fake
-clock. It never fetches prices or runs research: each tick reads the package the
-collector saved for its universe, instant and research settings
-(`stockpicker.collector`), and fills at the opening prices the collector saved for
-that instant. A run's ticks are its universe's cadence instants from its start
+clock, and reads it once per call: every run is ticked as of that instant, however
+long the runs before it took. It never fetches prices or runs research: each tick
+reads the package the collector saved for its universe, instant and research
+settings (`stockpicker.collector`), and fills at the opening prices the collector
+saved for that instant. A run's ticks are its universe's cadence instants from its start
 (`stockpicker.runner.runs`).
 
 - **A live run** consumes the newest package: a tick past its decision window is
@@ -161,6 +162,8 @@ def run_due(inputs: Inputs) -> Report:
 
     Raises RunnerError for an experiment whose universe is not given."""
     with _exclusive(inputs.data):
+        # One instant for the whole call: a slow run never makes the next one late.
+        now = inputs.now()
         ledger = Ledger(inputs.data)
         report = Report([], [])
         seen: set[str] = set()
@@ -175,7 +178,7 @@ def run_due(inputs: Inputs) -> Report:
             for run in active_runs(ledger, config, universe):
                 if run.run not in seen:
                     seen.add(run.run)
-                    runner.advance(run, inputs.now(), report)
+                    runner.advance(run, now, report)
         return report
 
 
