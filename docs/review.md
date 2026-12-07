@@ -14,16 +14,16 @@
    workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
    its model, effort, timeout and retries. It is given the items that passed,
    numbered with their sources, each with its source's record or as verified
-(below). It keeps
-   an item only if its source is confirmed: the page shows the cited date (a
-   filing's may be shown by its filing index, the one other page it may open),
-   at or before the cutoff, and is the cited kind of source; and the wording
-   uses no hindsight. A page it cannot open or date drops the item. It writes
-   `review.json`, one verdict per item: the source `confirmed` or not, checked
-   on the `record`, by a `fetch`, or taken as `verified`, and keep or drop, a
-   drop with a reason. A file that does not judge every item once, keeps an
-   unconfirmed source, or claims a record or verification an item was not
-   given is tried again like any researcher output. `REVIEW_VERSION` versions the prompt; change it with its text.
+   (below). It keeps an item only if its source is confirmed: the page shows
+   the cited date (a filing's may be shown by its filing index, the one other
+   page it may open), at or before the cutoff, and is the cited kind of
+   source; and the wording uses no hindsight. A page it cannot open or date
+   drops the item. It writes `review.json`, one verdict per item: the source
+   `confirmed` or not, checked on the `record`, by a `fetch`, or taken as
+   `verified`, and keep or drop, a drop with a reason. A file that does not
+   judge every item once, keeps an unconfirmed source, or claims a record or
+   verification an item was not given is tried again like any researcher
+   output. `REVIEW_VERSION` versions the prompt; change it with its text.
 
 A flagged item is a drop, recorded after the mechanical drops as `the reviewer
 flagged it: <reason>`. A product with nothing left after the mechanical check
@@ -80,9 +80,9 @@ but never judges it on a record.
 - **Same reviewer settings:** the same universe's reviews under the same
   `REVIEW_VERSION`, reviewer model and effort.
 - **Which reviews count:** those at earlier instants, and at this instant
-  those of an earlier stage of the same collection: the feeds', for a company
-  file. Never another job of the same stage, so no review depends on
-  another's timing and a replay is repeatable.
+  those of the products of an earlier stage: the feeds', for a company file.
+  Never another product of the same stage, so no review depends on another's
+  timing and a replay is repeatable.
 
 ## Research sets
 

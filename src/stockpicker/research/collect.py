@@ -24,14 +24,13 @@ source dated by the cutoff; the reviewer (`stockpicker.research.review`), a
 fresh session of its own with web fetch and file tools only, is given each of
 the rest with what the researcher session that wrote it fetched from its cited
 URL (`stockpicker.research.evidence`), fetches a cited page only when that
-record falls short, and drops the items it flags. An item whose source an earlier
-review confirmed (`stockpicker.research.verified`: one at an earlier instant, or a
-feed's at this one for a company file) is given as verified instead, and its source
-is not checked again. A round that loses more than
-half its items, to both steps together, is run once more from a fresh
-researcher session; losing more than half again records the output as rejected,
-with no items served. A reviewer that cannot give a verdict on every item fails
-the output.
+record falls short, and drops the items it flags. An item whose source an
+earlier review confirmed (`stockpicker.research.verified`: one at an earlier
+instant, or a feed's at this one for a company file) is given as verified instead,
+and its source is not checked again. A round that loses more than half its items,
+to both steps together, is run once more from a fresh researcher session; losing
+more than half again records the output as rejected, with no items served. A
+reviewer that cannot give a verdict on every item fails the output.
 
 Each output is filed with its drops, its last round's evidence and source
 verdicts, and each session's web searches and fetches

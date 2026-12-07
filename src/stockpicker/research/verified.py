@@ -12,10 +12,10 @@ again. A confirmation counts when it was:
 - the source's own verdict, `confirmed`, judged on a record or by a fetch, whatever
   the item's wording verdict; a review that was itself told the source was verified
   confirms nothing new;
-- in an output at an earlier instant, or at this instant in one of the products
-  `Scope.earlier` names, an earlier stage of the same collection; never another job
-  of the same stage, so concurrent sessions never depend on each other's timing and a
-  replay is repeatable.
+- in an output at an earlier instant, or at this instant in an output of one of the
+  products `Scope.earlier` names, those of the collection's earlier stages, whatever
+  settings wrote it; never another product of the same stage, so concurrent sessions
+  never depend on each other's timing and a replay is repeatable.
 
 A source matches when its URL names the same page (`stockpicker.research.evidence`
 `normalise`), and its date as written and its kind are equal.

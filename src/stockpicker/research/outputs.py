@@ -12,7 +12,7 @@ kept. Schema 6. A schema 5 record, which lacks the rounds' and verdicts'
 one, which also lacks `company_file`, and a schema 2 one, which also lacks the
 budget settings and each session's `searches` and `fetches`:
 
-    schema       5
+    schema       6
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for
