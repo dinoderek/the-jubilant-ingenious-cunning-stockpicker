@@ -14,7 +14,8 @@
    workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
    its model, effort, timeout and retries. It is given the items that passed,
    numbered with their sources, and opens every cited page. It keeps an item
-   only if the page shows the cited date, at or before the cutoff, is the
+   only if the page shows the cited date (a filing's may be shown by its filing
+   index, the one other page it may open), at or before the cutoff, is the
    cited kind of source, and the wording uses no hindsight; a page it cannot
    open or date drops the item. It writes `review.json`, one verdict per item,
    a drop with a reason. A file that does not judge every item once is tried
@@ -52,8 +53,10 @@ module's docstring.
   included, is the newest saved one for that instant, whatever settings wrote it.
 - **Universe symbols only.** A dropped symbol a run still holds gets prices
   and no research.
-- **Withheld.** A symbol with no company file at all is listed in `withheld`,
-  and none of its research is served until it has one.
+- **Withheld.** A symbol none of whose company files has met the bar
+  (`met_bar` in `src/stockpicker/research/outputs.py`) is listed in `withheld`,
+  and none of its research is served until one has. From then on its newest
+  file is served, even one below the bar, until it is rewritten.
 - **Gaps and drops.** Every output with nothing to serve, whether `failed`,
   `refused`, `rejected` or never filed, is a gap with its reason, a company
   file written at the instant included, naming its output so its drops can be read.

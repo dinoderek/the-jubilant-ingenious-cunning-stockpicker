@@ -57,9 +57,11 @@ def universe(at: datetime = CUTOFF, symbols: tuple[Symbol, ...] = (AAPL, MSFT)) 
 
 @dataclass(frozen=True)
 class Store:
-    """Files research outputs by hand into a data directory."""
+    """Files research outputs by hand into a data directory; with `below`, each company
+    file is below the bar for those reasons, else it meets it."""
 
     data: DataDir
+    below: tuple[str, ...] = ()
 
     def put(
         self,
@@ -94,7 +96,7 @@ class Store:
             "drops": lost,
             "flag": None,
             "trigger": None,
-            "bar": None,
+            "bar": list(self.below) if product == COMPANY_FILE else None,
             "rounds": [],
             "sessions": [],
         }
@@ -161,6 +163,31 @@ def test_a_symbol_with_no_company_file_at_all_is_withheld_with_all_its_research(
     assert sorted(built.feeds[0].tickers) == [AAPL]
     assert [g for g in built.gaps if g.product == TICKER_FEED] == []
     assert built.gaps == (Gap(CUTOFF, COMPANY_FILE, "MSFT", FAILED, "boom", failed.pointer),)
+
+
+def test_a_symbol_is_withheld_until_one_of_its_company_files_meets_the_bar(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    store, stale = Store(data), Store(data, ("'Business profile' is older than 400 days",))
+    for at in (CUTOFF - 2 * DAY, CUTOFF - DAY, CUTOFF):
+        tick_of(data, at)
+    store.put(CUTOFF - 2 * DAY, COMPANY_FILE, AAPL)
+    stale.put(CUTOFF - 2 * DAY, COMPANY_FILE, MSFT)
+    first = build_research_set(data, universe(CUTOFF - 2 * DAY), SETTINGS, [])
+    assert first.withheld == (MSFT,)
+    assert sorted(first.company_files) == [AAPL]
+    assert sorted(first.feeds[0].tickers) == [AAPL]
+
+    # Once a version has met the bar, the newest is served, even one below it.
+    met = store.put(CUTOFF - DAY, COMPANY_FILE, MSFT)
+    second = build_research_set(data, universe(CUTOFF - DAY), SETTINGS, [])
+    assert second.withheld == ()
+    assert second.company_files[MSFT] == met.pointer
+    newest = stale.put(CUTOFF, COMPANY_FILE, MSFT)
+    third = build_research_set(data, universe(), SETTINGS, [])
+    assert third.withheld == ()
+    assert third.company_files[MSFT] == newest.pointer
 
 
 def test_every_output_with_nothing_to_serve_is_a_gap_and_every_drop_of_one_served_is_kept(

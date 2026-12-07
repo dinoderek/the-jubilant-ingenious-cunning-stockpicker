@@ -8,12 +8,14 @@ A research set is what every picker at a universe's instant is served.
   caller names, the `feed_lookback` latest of them: the previous ticks' instants,
   newest first, which the caller takes from the universe's cadence, so a set never
   depends on which ticks happen to have been collected;
-- each symbol's current company file as of the instant.
+- each symbol's current company file as of the instant, once one of its versions has
+  met the minimum bar.
 
 A feed of an earlier tick is the newest saved one filed for that instant, whatever
 settings wrote it. Only the universe's symbols are covered: a symbol dropped since
-gets prices, not research. A symbol with no company file at all is withheld: it
-is listed in `withheld` with none of its research served, until it has one. Every
+gets prices, not research. A symbol none of whose company files has met the bar is
+withheld: it is listed in `withheld` with none of its research served, until one has.
+Once one has, its newest file is served even below the bar, until it is rewritten. Every
 output that holds nothing to serve at a tick the set covers is a gap, whether it
 failed, was refused by the cutoff guard, was rejected for losing more than half its
 items, or was never filed; every other picker sees the same gap. Every item the
@@ -35,7 +37,7 @@ in `researchsets/`, filed in the partition of its instant:
     feeds          per tick, newest first: {instant, market, tickers}, the market
                    feed's pointer or null, and a pointer per served symbol
     company_files  a pointer per served symbol
-    withheld       the symbols with no company file, sorted
+    withheld       the symbols no company file of which has met the bar, sorted
     gaps           each output with nothing to serve: {instant, product, subject,
                    outcome, reason, output}; `outcome` is the output's, or `missing`,
                    and `output` its pointer, or null if none was filed
@@ -60,8 +62,9 @@ from stockpicker.core.types import Symbol, parse_symbol
 from stockpicker.ledger.filed import RESEARCH_SETS, FiledRecord, Match, file_once, find_filed
 from stockpicker.research.outputs import (
     Output,
-    current_company_file,
+    company_files,
     find_outputs,
+    met_bar,
 )
 from stockpicker.research.products import COMPANY_FILE, MARKET, MARKET_FEED, TICKER_FEED
 from stockpicker.universe.builder import ResolvedUniverse
@@ -216,9 +219,9 @@ def _gather(
 ) -> dict[str, Any]:
     files: dict[Symbol, Output] = {}
     for symbol in universe.symbols:
-        current = current_company_file(data, universe.universe, symbol, universe.instant)
-        if current is not None:
-            files[symbol] = current
+        found = company_files(data, universe.universe, symbol, universe.instant)
+        if any(met_bar(output) for output in found):
+            files[symbol] = found[-1]
     withheld = [s for s in universe.symbols if s not in files]
     served = [s for s in universe.symbols if s in files]
     gathered = _Gathered([], [], [], [])

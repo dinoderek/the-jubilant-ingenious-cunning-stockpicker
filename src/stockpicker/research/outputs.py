@@ -39,7 +39,7 @@ kept. Schema 2:
 
 A symbol's current company file as of an instant is its newest saved version
 assembled at or before it (`current_company_file`); a newer version supersedes
-it, and none expires.
+it, and none expires. `met_bar` says whether a saved version met the bar.
 """
 
 from __future__ import annotations
@@ -193,18 +193,31 @@ def current_company_file(
 ) -> Output | None:
     """The symbol's newest saved company file assembled at or before the instant; of two
     at one instant, the one filed last."""
+    found = company_files(data, universe, subject, instant)
+    return found[-1] if found else None
+
+
+def company_files(data: DataDir, universe: str, subject: str, instant: datetime) -> list[Output]:
+    """The symbol's saved company files assembled at or before the instant, oldest first;
+    of two at one instant, the one filed last comes last."""
     connection = sqlite3.connect(current_index(data))
     try:
         rows = connection.execute(_COMPANY_FILES, (universe, subject)).fetchall()
     finally:
         connection.close()
-    best: Output | None = None
+    found: list[Output] = []
     for partition, line, body in rows:
         name = data.partition_file(RESEARCH, int(partition)).name
-        found = _output(FiledRecord(f"{RESEARCH}/{name}:{line}", json.loads(body)))
-        if found.instant <= instant and (best is None or found.instant >= best.instant):
-            best = found
-    return best
+        output = _output(FiledRecord(f"{RESEARCH}/{name}:{line}", json.loads(body)))
+        if output.instant <= instant:
+            found.append(output)
+    return sorted(found, key=lambda output: output.instant)
+
+
+def met_bar(output: Output) -> bool:
+    """Whether a saved company file met the minimum bar at its own instant."""
+    bar = output.record["bar"]
+    return isinstance(bar, list) and not bar
 
 
 def _output(filed: FiledRecord) -> Output:

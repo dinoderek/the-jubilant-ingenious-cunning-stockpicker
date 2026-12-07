@@ -15,10 +15,12 @@ from stockpicker.research.outputs import (
     Output,
     OutputKey,
     _output,
+    company_files,
     current_company_file,
     file_output,
     find_output,
     find_outputs,
+    met_bar,
     read_output,
 )
 from stockpicker.research.products import COMPANY_FILE, TICKER_FEED, Flag
@@ -110,6 +112,18 @@ def test_the_current_company_file_is_the_newest_saved_one_at_or_before_the_insta
     assert current_company_file(data, "small", "AAPL", CUTOFF - timedelta(days=20)) == old
     assert current_company_file(data, "small", "AAPL", CUTOFF - timedelta(days=31)) is None
     assert current_company_file(data, "small", "MSFT", CUTOFF) is None
+
+
+def test_a_symbols_company_files_are_listed_oldest_first_each_saying_if_it_met_the_bar(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    newer = file_output(data, key(CUTOFF - timedelta(days=1)), record(bar=["stale"]))
+    old = file_output(data, key(CUTOFF - timedelta(days=5)), record(bar=[]))
+    file_output(data, key(CUTOFF + timedelta(days=1)), record(bar=[]))
+    assert company_files(data, "small", "AAPL", CUTOFF) == [old, newer]
+    assert [met_bar(output) for output in (old, newer)] == [True, False]
+    assert company_files(data, "small", "AAPL", CUTOFF - timedelta(days=6)) == []
 
 
 @pytest.mark.parametrize(

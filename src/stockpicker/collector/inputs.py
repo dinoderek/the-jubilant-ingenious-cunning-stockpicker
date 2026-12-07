@@ -7,7 +7,7 @@ by them. The result is a function of the package alone: two runs at one package,
 whatever portfolios and notes, are served the same bytes. No fill price is read, so none
 can reach a picker.
 
-A symbol the research set withholds, a universe symbol with no company file yet, is left
+A symbol the research set withholds, a member none of whose company files met the bar, is left
 out of every file and of `symbols`, and so is every research gap that concerns it.
 `symbols` holds the rest of the price set's symbols, the held ones included: a run may
 sell a dropped symbol it holds, though it is no longer researched.

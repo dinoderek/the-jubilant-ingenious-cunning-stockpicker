@@ -3,117 +3,29 @@
 from __future__ import annotations
 
 import fcntl
-import io
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from stockpicker.cli import main
-from stockpicker.cli.run import run_command
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import Symbol
-from stockpicker.data.capture import Pacing
-from stockpicker.data.fills import SETTLE
 from stockpicker.data.source import SourceError, SymbolHistory
 from stockpicker.ledger.events import Event
 from stockpicker.ledger.store import Ledger
 from stockpicker.runner.tick import TICK_LOCK
-from tests.stockpicker.data.fakes import FakeMarket, FakeOpens, FakeSource, FakeTime
-from tests.stockpicker.pickers.fake_claude_install import FakeClaude, install
-from tests.stockpicker.runner.simulated import (
-    HISTORIES,
-    HOUR,
-    OPENS,
-    TICKS,
-    untimed,
-    write_experiment,
-    write_universe,
+from tests.stockpicker.cli.run_harness import (
+    AFTER_CUTOFF,
+    AFTER_OPEN,
+    BEFORE_CUTOFF,
+    LATER,
+    REPLAY,
+    Harness,
+    Setup,
 )
-
-CUTOFF = TICKS[0]
-OPEN = CUTOFF + HOUR
-BEFORE_CUTOFF = CUTOFF - timedelta(minutes=30)
-AFTER_CUTOFF = CUTOFF + timedelta(minutes=1)
-AFTER_OPEN = OPEN + SETTLE + timedelta(minutes=1)
-REPLAY = ("--from", "2026-12-01T00:00:00Z", "--to", "2026-12-03T13:30:00Z")
-LATER = datetime.fromisoformat("2026-12-07T16:00:00+00:00")
-
-
-@dataclass
-class Result:
-    code: int
-    out: list[str]
-    err: list[str]
-
-
-class Harness:
-    """`sp run` on the `sim` experiment and universe, wired to a fake market and clock."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        data: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        market: FakeMarket | None = None,
-    ):
-        self.root = tmp_path
-        self.data = data
-        self.capsys = capsys
-        self.experiment = write_experiment(tmp_path / "experiments")
-        write_universe(tmp_path / "universes")
-        self.clock = FakeTime(BEFORE_CUTOFF)
-        self.market = market or FakeMarket(FakeSource(HISTORIES), FakeOpens(OPENS))
-        (tmp_path / "claude").mkdir()
-        self.claude: FakeClaude = install(tmp_path / "claude", monkeypatch, "ok")
-
-    def at(self, now: datetime) -> Harness:
-        self.clock.current = now
-        return self
-
-    def run(self, *args: str, experiment: str = "sim") -> Result:
-        pacing = Pacing(self.clock.now, self.clock.sleep)
-        command = run_command(lambda calendar: self.market, pacing)
-        out = io.StringIO()
-        argv = [
-            "run",
-            experiment,
-            "--experiments",
-            str(self.root / "experiments"),
-            "--universes",
-            str(self.root / "universes"),
-            *args,
-        ]
-        self.capsys.readouterr()
-        code = main(argv, commands=(command,), out=out)
-        return Result(code, out.getvalue().splitlines(), self.capsys.readouterr().err.splitlines())
-
-    def sessions(self) -> tuple[int, ...]:
-        """How many picker, researcher, reviewer and cutoff-guard sessions have started."""
-        claude = self.claude
-        return (
-            len(claude.calls()),
-            len(claude.research_calls()),
-            len(claude.review_calls()),
-            len(claude.claims()),
-        )
-
-    def files(self) -> dict[str, bytes]:
-        """Every file in the data directory, but the lock and the rebuildable index."""
-        return {
-            str(path.relative_to(self.data)): path.read_bytes()
-            for path in sorted(self.data.rglob("*"))
-            if path.is_file() and path.name != TICK_LOCK and path.suffix != ".sqlite"
-        }
-
-    def events(self, run: str) -> list[Event]:
-        return Ledger(DataDir(self.data)).events(run)
-
-    def runs(self) -> list[str]:
-        return Ledger(DataDir(self.data)).runs()
+from tests.stockpicker.data.fakes import FakeMarket, FakeOpens, FakeSource
+from tests.stockpicker.runner.simulated import HISTORIES, OPENS, TICKS, untimed
 
 
 @pytest.fixture
@@ -184,7 +96,7 @@ def test_a_source_that_is_down_before_the_cutoff_costs_the_tick_its_package(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     market = FakeMarket(FakeSource(HISTORIES, fail=[0]), FakeOpens(OPENS))
-    harness = Harness(tmp_path, data_dir, monkeypatch, capsys, market)
+    harness = Harness(tmp_path, data_dir, monkeypatch, capsys, Setup(market=market))
     early = harness.at(BEFORE_CUTOFF).run()
     assert early.code == 1
     assert early.err == [
@@ -380,9 +292,8 @@ def test_a_failed_collection_is_reported_and_the_next_call_completes_it(
             return super().opening_prices(symbols, session_open)
 
     opens = Down()
-    harness = Harness(
-        tmp_path, data_dir, monkeypatch, capsys, FakeMarket(FakeSource(HISTORIES), opens)
-    )
+    market = FakeMarket(FakeSource(HISTORIES), opens)
+    harness = Harness(tmp_path, data_dir, monkeypatch, capsys, Setup(market=market))
     result = harness.at(LATER).run(*REPLAY)
     assert result.code == 1
     assert any("the opening prices are not served" in line for line in result.err)
@@ -431,7 +342,7 @@ def test_a_halted_member_is_reported_once_and_does_not_make_every_call_capture(
     ko = halted[Symbol("KO")]
     halted[Symbol("KO")] = SymbolHistory(ko.bars[:3], ko.actions)
     market = FakeMarket(FakeSource(halted), FakeOpens(OPENS))
-    harness = Harness(tmp_path, data_dir, monkeypatch, capsys, market)
+    harness = Harness(tmp_path, data_dir, monkeypatch, capsys, Setup(market=market))
     first = harness.at(BEFORE_CUTOFF).run()
     assert first.code == 1
     assert first.err == [

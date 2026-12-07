@@ -14,7 +14,7 @@ next behaviour of its plan, and the last one again once the plan runs out:
     usage-limit  reports the usage limit as the CLI does, and exits 1
 
 Each call appends to `calls.jsonl` in its state directory what it saw: its
-argv, its working directory's files, `notes.md`, `CLAUDE.md`, the files of
+argv, its working directory's files, `notes.md`, `CLAUDE.md`, `briefing.json`, the files of
 `research/` and each symbol's price in `prices/summary.csv`. Every behaviour
 first emits the CLI's `system` init event, listing the tools named by
 `--tools` and the model it reports: `model` if set, else the exact ID the
@@ -350,7 +350,8 @@ def claim(state: Path, argv: list[str]) -> int:
 def _seen(argv: list[str]) -> dict[str, Any]:
     here = Path.cwd()
     files = sorted(str(p.relative_to(here)) + ("/" if p.is_dir() else "") for p in here.rglob("*"))
-    texts = {name: (here / name).read_text(encoding="utf-8") for name in ("notes.md", "CLAUDE.md")}
+    named = ("notes.md", "CLAUDE.md", "briefing.json")
+    texts = {name: (here / name).read_text(encoding="utf-8") for name in named}
     research = {p.name: p.read_text(encoding="utf-8") for p in (here / "research").glob("*")}
     summary = (here / "prices" / "summary.csv").read_text(encoding="utf-8").splitlines()[1:]
     prices = {row.split(",")[0]: row.split(",")[1] for row in summary}
