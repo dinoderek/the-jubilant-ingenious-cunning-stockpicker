@@ -82,8 +82,8 @@ and research set; its ID is `content_id` of the universe's name over theirs.
 It is found by universe, instant and research settings' digest.
 
 - **Held symbols.** Price sets and fill prices also cover every symbol an
-  earlier package priced, so a dropped symbol stays valued and sellable,
-  unresearched. An instant pricing a symbol a later package lacks is refused.
+  earlier price set did, so a dropped symbol stays valued and sellable,
+  unresearched. An instant pricing a symbol a later price set lacks is refused.
 - **The window.** Unless saved, an instant before now minus
   `collection_window` is refused, as is a future or off-cadence one.
 - **Nothing frozen early.** A member lacking its last bar by the cutoff fails

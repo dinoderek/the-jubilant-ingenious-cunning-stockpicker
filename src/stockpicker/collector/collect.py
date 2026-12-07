@@ -7,10 +7,10 @@ cutoff, and:
    saved is the answer, and only its fill prices may still be collected;
 2. refuses an instant more than the universe's `collection_window` before now;
 3. resolves the universe (`stockpicker.universe.builder.resolve`);
-4. fixes the price set over the members plus every symbol an earlier package of the
-   universe priced (`held_before`), so a position in a dropped symbol can still be
-   valued and sold. It refuses an instant whose package would price a symbol a later
-   saved package does not, and captures their bars first. A member whose bar for the
+4. fixes the price set over the members plus every symbol an earlier saved price set
+   of the universe covers (`priced_before`), so a position in a dropped symbol can
+   still be valued and sold. It refuses an instant whose price set would cover a
+   symbol a later saved one does not, and captures their bars first. A member whose bar for the
    last session closing by the cutoff the price set would not serve fails the
    collection before the price set is saved, when the store holds that bar fetched
    too late or the source returned nothing for the member, so neither a late capture
@@ -31,10 +31,10 @@ the members and held symbols captured before it.
 Every step looks its record up before computing, so a repeat runs no session and
 writes nothing.
 
-Held symbols are those of the packages saved when the price set is fixed, so a
-universe's instants are collected oldest first: a price set fixed before an earlier
-instant's package lacks the symbols that package alone priced, and the earlier one is
-refused once that would matter.
+Held symbols are those of the price sets saved when the price set is fixed, whether
+or not their packages were filed, so a universe's instants are collected oldest
+first: a price set fixed before an earlier one lacks the symbols that one alone
+covers, and the earlier one is refused once that would matter.
 """
 
 from __future__ import annotations
@@ -45,13 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from stockpicker.collector.package import (
-    Package,
-    file_package,
-    find_package,
-    held_before,
-    lacking_after,
-)
+from stockpicker.collector.package import Package, file_package, find_package
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_duration, format_instant, require_utc
@@ -60,7 +54,13 @@ from stockpicker.data.adjust import Adjustment
 from stockpicker.data.capture import Capture, Pacing, default_start, latest_close
 from stockpicker.data.earnings import refresh_earnings
 from stockpicker.data.fills import FillPriceRecorder, FillPrices, PendingError, next_open
-from stockpicker.data.priceset import PriceSet, find_price_set, save_price_set
+from stockpicker.data.priceset import (
+    PriceSet,
+    find_price_set,
+    lacking_after,
+    priced_before,
+    save_price_set,
+)
 from stockpicker.data.source import EarningsDates, OpeningPrices, Source
 from stockpicker.data.store import MarketStore
 from stockpicker.pickers.session import Clock
@@ -154,18 +154,19 @@ class Collector:
     def fills(self, instant: datetime) -> FillPrices | NotYet:
         """The fill prices at the instant, collecting them if the open has printed.
 
-        Raises CollectError if no price set is saved at the instant, and otherwise as
-        `collect` does for fill prices.
+        Raises CollectError if no package is saved at the instant under the universe's
+        research settings, and otherwise as `collect` does for fill prices.
         """
         now = self._pacing.now()
         tick = self._tick(instant, now)
-        prices = find_price_set(self._data, self._universe.name, tick.instant)
-        if prices is None:
+        settings = self._universe.research.digest()
+        package = find_package(self._data, self._universe.name, tick.instant, settings)
+        if package is None:
             raise CollectError(
-                f"universe {self._universe.name} has no price set at"
-                f" {format_instant(tick.instant)}; collect its package first"
+                f"universe {self._universe.name} has no package at"
+                f" {format_instant(tick.instant)}; collect it first"
             )
-        return self._fills(tick, prices.symbols, now)
+        return self._fills(tick, package.symbols, now)
 
     def _tick(self, instant: datetime, now: datetime) -> _Tick:
         require_utc(instant, "instant")
@@ -213,7 +214,7 @@ class Collector:
         found = find_price_set(self._data, universe.universe, tick.instant)
         if found is not None:
             return found
-        held = held_before(self._data, universe.universe, tick.instant)
+        held = priced_before(self._data, universe.universe, tick.instant)
         symbols = tuple(sorted({*universe.symbols, *held}))
         self._in_order(tick.instant, symbols)
         answered = self._capture(store, universe.symbols, symbols, tick.instant, now)
@@ -228,13 +229,13 @@ class Collector:
         return save_price_set(store, universe, symbols, past=tick.past)
 
     def _in_order(self, instant: datetime, symbols: tuple[Symbol, ...]) -> None:
-        """Refuses an instant whose package would hold a symbol a later saved package of
-        the universe does not price, so a run could buy what it then cannot value."""
+        """Refuses an instant whose price set would cover a symbol a later saved price set
+        of the universe does not, so a run could buy what it then cannot value."""
         lacking = lacking_after(self._data, self._universe.name, instant, symbols)
         if lacking:
             later, gone = min(lacking.items())
             raise CollectError(
-                f"the package at {format_instant(later)}, collected first, does not price"
+                f"the price set at {format_instant(later)}, collected first, does not cover"
                 f" {', '.join(gone)}, which {format_instant(instant)} would; collect a"
                 " universe's instants oldest first"
             )

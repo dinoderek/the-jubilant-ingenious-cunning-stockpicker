@@ -1,4 +1,4 @@
-"""Package manifests: filed once, found by key or ID, and the symbols earlier ones priced."""
+"""Package manifests: filed once, and found by key or ID."""
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -10,7 +10,6 @@ from stockpicker.collector.package import (
     PackageError,
     file_package,
     find_package,
-    held_before,
     package_by_id,
     package_id,
 )
@@ -92,18 +91,6 @@ def test_parts_of_other_universes_or_instants_are_refused(tmp_path: Path) -> Non
         with pytest.raises(PackageError, match="one resolved universe at one instant"):
             file_package(DataDir(tmp_path), *wrong)
     assert sizes(DataDir(tmp_path)) == {}
-
-
-def test_held_symbols_are_those_every_earlier_package_priced(tmp_path: Path) -> None:
-    data = DataDir(tmp_path)
-    day = timedelta(days=1)
-    file_package(data, *parts(AT, (AAPL, MSFT), (AAPL, MSFT)))
-    file_package(data, *parts(AT + day, (AAPL,), (AAPL, KO)))
-    file_package(data, *parts(AT + 3 * day, (Symbol("NVDA"),), (Symbol("NVDA"),)))
-    assert held_before(data, "small", AT) == ()
-    assert held_before(data, "small", AT + day) == (AAPL, MSFT)
-    assert held_before(data, "small", AT + 2 * day) == (AAPL, KO, MSFT)
-    assert held_before(data, "large", AT + 2 * day) == ()
 
 
 def test_a_record_that_is_not_a_package_is_an_error(tmp_path: Path) -> None:

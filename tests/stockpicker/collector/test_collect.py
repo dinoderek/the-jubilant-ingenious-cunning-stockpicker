@@ -9,15 +9,16 @@ from pathlib import Path
 import pytest
 
 from stockpicker.collector.collect import Collected, CollectError, Collector, NotYet
-from stockpicker.collector.package import file_package, find_package, package_id
+from stockpicker.collector.package import find_package, package_id
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import Symbol
 from stockpicker.data.capture import Pacing
 from stockpicker.data.fills import FillPrices, find_fill_prices
-from stockpicker.data.priceset import PriceSet, find_price_set
+from stockpicker.data.priceset import find_price_set, save_price_set
+from stockpicker.data.source import SourceError
 from stockpicker.data.store import MarketStore
-from stockpicker.research.researchset import ResearchSet, find_research_set
+from stockpicker.research.researchset import find_research_set
 from stockpicker.universe.builder import ResolvedUniverse, find_resolved
 from stockpicker.universe.definition import UniverseDefinition, load_universe
 from tests.conftest import write
@@ -246,6 +247,39 @@ def test_an_interrupted_collection_resumes_from_what_it_saved(
     assert (sessions(claude), len(source.bars.calls)) == (ran, fetched)
 
 
+class FailingOnce(FakeEarnings):
+    """Earnings dates whose first fetch fails, as if the collection stopped there."""
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.failed = False
+
+    def earnings_dates(self, symbols: Sequence[Symbol]) -> dict[Symbol, tuple[datetime, ...]]:
+        if not self.failed:
+            self.failed = True
+            raise SourceError("the network is down")
+        return super().earnings_dates(symbols)
+
+
+def test_a_price_set_saved_without_its_package_still_holds_and_orders_symbols(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    source.earnings = FailingOnce()
+    definition = universe(tmp_path, msft_left="2026-12-02T00:00:00Z")
+    collected, _ = collector(data, definition, source, FRIDAY_OPEN)
+    with pytest.raises(SourceError):
+        collected.collect(TUESDAY)
+    assert find_price_set(data, "small", TUESDAY) is not None
+    assert not list(data.root.glob("packages/*"))
+    with pytest.raises(CollectError, match="no package at 2026-12-01T13:30:00Z"):
+        collected.fills(TUESDAY)
+
+    # Tuesday's price set covers MSFT, so Wednesday's does too, package or not.
+    assert collected.collect(WEDNESDAY).package.held == (MSFT,)
+    assert collected.collect(TUESDAY).package.symbols == (AAPL, MSFT)
+
+
 def test_other_research_settings_make_another_package_over_the_same_price_set(
     tmp_path: Path, data_dir: Path, claude: FakeClaude
 ) -> None:
@@ -343,7 +377,7 @@ def test_an_earlier_instant_a_later_package_could_not_value_is_refused(
     collected.collect(WEDNESDAY)
     with pytest.raises(
         CollectError,
-        match=r"the package at 2026-12-02T13:30:00Z, collected first, does not price MSFT,"
+        match=r"the price set at 2026-12-02T13:30:00Z, collected first, does not cover MSFT,"
         r" which 2026-12-01T13:30:00Z would; collect a universe's instants oldest first",
     ):
         collected.collect(TUESDAY)
@@ -365,26 +399,8 @@ def test_a_stale_held_symbol_never_pushes_the_capture_start_back(
     old = datetime(2026, 9, 1, 20, tzinfo=UTC)
     MarketStore(data).write({KO: history(bar(old, "60"))}, old + HOUR, "fake")
     monday = TUESDAY - timedelta(days=1)
-    universe_at = ResolvedUniverse("universes/x:1", "small", monday, "small-11111111", (AAPL,))
-    file_package(
-        data,
-        universe_at,
-        PriceSet("prices/x:1", "small", "small-11111111", monday, "small-2", (AAPL, KO), {}, ()),
-        ResearchSet(
-            "researchsets/x:1",
-            "small",
-            "small-11111111",
-            monday,
-            "s",
-            "small-3",
-            (),
-            (),
-            {},
-            (),
-            (),
-            (),
-        ),
-    )
+    earlier = ResolvedUniverse("universes/x:1", "small", monday, "small-11111111", (AAPL,))
+    save_price_set(MarketStore(data), earlier, [AAPL, KO], past=True)
     collector(data, universe(tmp_path), source, FRIDAY_OPEN)[0].collect(TUESDAY)
     assert source.bars.calls[0] == ([AAPL, KO, MSFT], TUESDAY - timedelta(days=30))
 
@@ -442,8 +458,6 @@ def test_an_instant_that_is_not_a_tick_or_not_yet_come_is_refused(
         collected.collect(TUESDAY + timedelta(minutes=1))
     with pytest.raises(CollectError, match="2026-12-07T14:30:00Z has not come yet"):
         collected.collect(datetime(2026, 12, 7, 14, 30, tzinfo=UTC))
-    with pytest.raises(
-        CollectError, match="no price set at 2026-12-01T13:30:00Z; collect its package first"
-    ):
+    with pytest.raises(CollectError, match="no package at 2026-12-01T13:30:00Z; collect it first"):
         collected.fills(TUESDAY)
     assert sizes(data) == {}
