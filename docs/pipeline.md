@@ -1,6 +1,6 @@
 # Pipeline
 
-> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
+> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
 
 ## Content IDs
 

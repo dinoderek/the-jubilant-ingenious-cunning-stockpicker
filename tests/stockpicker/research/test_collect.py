@@ -11,10 +11,30 @@ from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Symbol
 from stockpicker.data.earnings import refresh_earnings
 from stockpicker.ledger.filed import read_transcript
+from stockpicker.pickers.session import Outcome, SessionResult, Tokens
 from stockpicker.research.bar import NO_FILE
-from stockpicker.research.collect import Products, ResearchTick, collect_products
-from stockpicker.research.outputs import FAILED, REFUSED, SAVED, current_company_file
-from stockpicker.research.products import COMPANY_SECTIONS, MARKET_SECTIONS, NO_FIGURES
+from stockpicker.research.collect import (
+    Products,
+    ResearchTick,
+    _file,
+    _job,
+    _Run,
+    collect_products,
+)
+from stockpicker.research.outputs import (
+    FAILED,
+    REFUSED,
+    SAVED,
+    current_company_file,
+    find_output,
+)
+from stockpicker.research.products import (
+    COMPANY_SECTIONS,
+    MARKET_SECTIONS,
+    NO_FIGURES,
+    TICKER_PRODUCT,
+)
+from stockpicker.research.researcher import Attempt
 from stockpicker.universe.builder import ResolvedUniverse
 from stockpicker.universe.definition import load_universe
 from tests.stockpicker.data.fakes import FakeEarnings
@@ -211,3 +231,23 @@ def test_the_usage_limit_files_nothing_so_a_later_collection_runs_it(
     assert resumed.market is not None
     assert resumed.market.record["outcome"] == SAVED
     assert sorted(resumed.company_files) == [AAPL, MSFT]
+
+
+def test_a_retry_the_usage_limit_cut_short_files_nothing_but_spent_retries_file_failed(
+    data_dir: Path,
+) -> None:
+    data, at = DataDir(data_dir), tick()
+    crashed = Attempt(["claude"], SessionResult(Outcome.CRASH, 3, 0, Tokens()), None, ())
+    job = _job(at, TICKER_PRODUCT, AAPL)
+    halted = _Run(data, at, lambda _: None, lambda: 0.0)
+    halted.halted.set()
+    # Another job hit the usage limit before this one's retry (`retries = 1`) started.
+    assert _file(halted, job, [crashed]) is None
+    assert find_output(data, job.key) is None
+    spent = _file(halted, job, [crashed, crashed])
+    assert spent is not None
+    assert spent.record["outcome"] == FAILED
+    other = _job(at, TICKER_PRODUCT, MSFT)
+    unhalted = _file(_Run(data, at, lambda _: None, lambda: 0.0), other, [crashed])
+    assert unhalted is not None
+    assert unhalted.record["outcome"] == FAILED

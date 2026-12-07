@@ -172,12 +172,12 @@ def _sessions(run: _Run, job: _Job) -> list[Attempt]:
 
 
 def _file(run: _Run, job: _Job, done: Sequence[Attempt]) -> Output | None:
-    """Files the job's transcripts and its output; None when the usage limit stopped it or
-    it never started, so nothing is filed for it."""
+    """Files the job's transcripts and its output; None when the usage limit stopped it,
+    or cut its retries short, or it never started, so nothing is filed for it."""
     sessions = [_transcript(run, job, number, a) for number, a in enumerate(done, start=1)]
-    last = done[-1] if done else None
-    if last is None or last.result.outcome is Outcome.USAGE_LIMIT:
+    if _halted(run, job, done):
         return None
+    last = done[-1]
     record: dict[str, Any] = {
         "universe_id": run.tick.universe.id,
         "outcome": SAVED,
@@ -197,6 +197,19 @@ def _file(run: _Run, job: _Job, done: Sequence[Attempt]) -> Output | None:
     else:
         record.update(_checked(run, job, last.output))
     return file_output(run.data, job.key, record)
+
+
+def _halted(run: _Run, job: _Job, done: Sequence[Attempt]) -> bool:
+    """Whether the usage limit stopped the job before it was done: before its first
+    session, in its last one, or before a retry it had left."""
+    if not done:
+        return True
+    last = done[-1]
+    if last.result.outcome is Outcome.USAGE_LIMIT:
+        return True
+    final = last.output is not None or last.result.outcome is Outcome.REFUSED
+    retries = run.tick.settings.agents[job.product.name].retries
+    return run.halted.is_set() and not final and len(done) < 1 + retries
 
 
 def _checked(run: _Run, job: _Job, text: str) -> dict[str, Any]:

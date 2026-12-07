@@ -42,7 +42,7 @@ The mechanical check (`src/stockpicker/research/citations.py`) drops an item
 with no source, or with any tag that has no URL, no kind, a disallowed kind,
 no date, or a date after the cutoff, and records each drop with its reason;
 a passing tag never rescues a failing one. The kept items stay exactly as
-written. The reviewer's checks come after it.
+written.
 
 ## Company file minimum bar
 
@@ -54,7 +54,7 @@ limit, judged at the file's own instant, so a file never expires by age:
 | Business profile | 400 days |
 | Latest quarter | 120 days, and the day of the latest earnings date at or before the file |
 | Balance sheet and capital return | The same |
-| Coming events | The same: the latest report names the next date |
+| Coming events | The same: no older than the latest report |
 | Standing debates | No limit |
 | Material events since the last quarter | No limit; may hold `Nothing material.` |
 
@@ -79,7 +79,8 @@ company file's trigger and bar.
   settings: prompt version, model, effort and allowed kinds. A repeat at the
   same instant and settings finds the record and runs no session.
 - **A failed or refused output is recorded,** so it is not run again at that
-  instant. A session the usage limit stopped, or one never started, records
-  nothing, so a later collection runs it.
+  instant. A product the usage limit stopped, before its first session, in
+  one, or before a retry it had left, records nothing, so a later collection
+  runs it.
 - **The current company file** as of an instant is the newest saved version
   assembled at or before it, whatever settings wrote it.
