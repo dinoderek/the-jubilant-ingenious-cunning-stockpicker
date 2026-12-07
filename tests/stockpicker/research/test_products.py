@@ -83,6 +83,7 @@ def test_the_structure_check_names_what_is_wrong() -> None:
         ("Update: no.", Flag(False, None)),
         ("update: NO", Flag(False, None)),
         ("Update: yes. Results are out.", Flag(True, "Results are out.")),
+        ("**Update: yes.** Results are out.", Flag(True, "Results are out.")),
         ("- Update: yes — a new CEO", Flag(True, "a new CEO")),
         ("Update: yes.", f"the {FLAG_SECTION!r} flag says yes but gives no reason"),
         (

@@ -27,7 +27,7 @@ ITEM = "- A fact. [source: news 2026-11-30 https://example.com/a]"
 
 
 def key(at: datetime = CUTOFF, product: str = COMPANY_FILE, universe: str = "small") -> OutputKey:
-    return OutputKey(universe, at, product, "AAPL", SETTINGS)
+    return OutputKey(universe, at, at - timedelta(days=1), product, "AAPL", SETTINGS)
 
 
 def record(outcome: str = SAVED, **extra: Any) -> dict[str, Any]:
@@ -72,8 +72,11 @@ def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
     again = file_output(data, key(), record(outcome=FAILED))
     assert again == first
     assert find_output(data, key()) == first
-    other = OutputKey("small", CUTOFF, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "haiku"})
+    since = CUTOFF - timedelta(days=1)
+    other = OutputKey("small", CUTOFF, since, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "haiku"})
     assert find_output(data, other) is None
+    wider = OutputKey("small", CUTOFF, since - timedelta(days=1), COMPANY_FILE, "AAPL", SETTINGS)
+    assert find_output(data, wider) is None
 
 
 def test_an_output_renders_its_kept_items_under_the_instant_it_was_assembled_for(

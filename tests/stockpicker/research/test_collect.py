@@ -91,6 +91,7 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     assert products.tickers[AAPL].record["flag"] == {"update": False, "reason": None}
     aapl = products.company_files[AAPL].record
     assert (aapl["trigger"], aapl["bar"]) == (NO_FILE, [])
+    assert aapl["since"] == format_instant(CUTOFF - timedelta(days=1))
     assert [s["heading"] for s in aapl["sections"]] == list(COMPANY_SECTIONS)
     assert current_company_file(data, "small", "AAPL", CUTOFF) == products.company_files[AAPL]
     assert products.market.render().startswith(

@@ -1,8 +1,9 @@
 """Items, citations and the mechanical check of a research product.
 
 A product is Markdown: a `#` title, then `##` sections. Under a section, each
-bullet (`- `, `* ` or `1. `) is one item, and so is each paragraph of other
-text; indented lines continue the item above. A line reading `Nothing
+bullet (`- `, `* ` or `1. `) or table row is one item, and so is each
+paragraph of other text; indented lines continue the item above. A deeper
+heading and a table's rule line are not items. A line reading `Nothing
 material.`, bulleted or not, says the section has nothing to report and is
 not an item.
 
@@ -34,7 +35,9 @@ from stockpicker.core.timeutil import format_instant
 
 NOTHING = "Nothing material."
 _NOTHING = re.compile(r"(?:[-*] )?nothing material\.?", re.IGNORECASE)
-_BULLET = re.compile(r"(?:[-*]|\d+\.) ")
+_BULLET = re.compile(r"(?:[-*]|\d+\.) |\|")
+_SKIPPED = re.compile(r"#+ .*|\|?[\s:|-]*-[\s:|-]*\|?")
+"""A deeper heading, or a table's rule line."""
 _TAG = re.compile(r"\[source:([^\]]*)\]", re.IGNORECASE)
 _URL = re.compile(r"https?://\S+")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z)?")
@@ -100,16 +103,10 @@ class Drop:
 
 @dataclass(frozen=True)
 class Section:
-    """One `##` section: its heading, its body lines, and whether it says it has nothing
-    material."""
+    """One `##` section: its heading and its body lines."""
 
     heading: str
     lines: tuple[str, ...]
-
-    @property
-    def nothing(self) -> bool:
-        """Whether a line says the section has nothing material."""
-        return any(_NOTHING.fullmatch(line.strip()) for line in self.lines)
 
     def items(self) -> list[Item]:
         """The section's items, in order."""
@@ -118,6 +115,9 @@ class Section:
         for line in self.lines:
             text = line.rstrip()
             if not text.strip() or _NOTHING.fullmatch(text.strip()):
+                previous = ""
+                continue
+            if _SKIPPED.fullmatch(text.strip()):
                 previous = ""
                 continue
             wrapped = bool(previous) and not _BULLET.match(text)

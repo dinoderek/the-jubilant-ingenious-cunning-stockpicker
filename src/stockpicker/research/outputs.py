@@ -1,16 +1,19 @@
 """Research outputs: each research product a tick produced, stored immutably in `research/`.
 
 One record per product and subject at a tick, filed once in the partition of
-the tick's instant and keyed by the universe, the instant, the product, the
-subject and the product's settings (`OutputKey`), so a repeat finds it and runs
-no session. A product the usage limit stopped, before its first session, in
-one, or before a retry it had left, stores no output, so a later collection
-runs it; the transcripts of its sessions are kept. Schema 1:
+the tick's instant and keyed by the universe, the instant, the window's
+start, the product, the subject and the product's settings (`OutputKey`), so
+a repeat finds it and runs no session. A product the usage limit stopped,
+before its first session, in one, or before a retry it had left, stores no
+output, so a later collection runs it; the transcripts of its sessions are
+kept. Schema 1:
 
     schema       1
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for
+    since        the previous cutoff, where the window the session was asked
+                 about starts
     product      `market_feed`, `ticker_feed` or `company_file`
     subject      `market` for the market feed, else the symbol
     settings     {prompt_version, model, effort, sources}
@@ -67,6 +70,7 @@ class OutputKey:
 
     universe: str
     instant: datetime
+    since: datetime
     product: str
     subject: str
     settings: Mapping[str, Any]
@@ -76,6 +80,7 @@ class OutputKey:
         return {
             "universe": self.universe,
             "instant": format_instant(self.instant),
+            "since": format_instant(self.since),
             "product": self.product,
             "subject": self.subject,
             "settings": dict(self.settings),

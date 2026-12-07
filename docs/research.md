@@ -75,8 +75,8 @@ partition of its instant; the schema is in
 kept items with their sources, the drops, and a ticker feed's flag or a
 company file's trigger and bar.
 
-- **Keyed** by universe, instant, product, subject, and the product's
-  settings: prompt version, model, effort and allowed kinds. A repeat at the
+- **Keyed** by universe, instant, the window's start (the previous cutoff),
+  product, subject, and the product's settings: prompt version, model, effort and allowed kinds. A repeat at the
   same instant and settings finds the record and runs no session.
 - **A failed or refused output is recorded,** so it is not run again at that
   instant. A product the usage limit stopped, before its first session, in

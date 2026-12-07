@@ -15,8 +15,9 @@ guard at the cutoff, tried `1 + retries` times until it writes a product of
 the right shape (`stockpicker.research.products.structure`). The
 mechanical check (`stockpicker.research.citations.check`) then drops the
 items without an allowed source dated by the cutoff, and each output is filed
-with its drops (`stockpicker.research.outputs`) once its stage has finished,
-in subject order. An output already filed for the instant and settings is
+with its drops (`stockpicker.research.outputs`) as soon as it and every
+earlier job of its stage have finished, so the files' order never depends on
+timing. An output already filed for the instant and settings is
 reused, so a repeat runs no session and writes nothing.
 """
 
@@ -126,7 +127,9 @@ def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None
         "effort": agent.effort,
         "sources": list(tick.settings.sources),
     }
-    key = OutputKey(tick.universe.universe, tick.cutoff, product.name, subject, settings)
+    key = OutputKey(
+        tick.universe.universe, tick.cutoff, tick.since, product.name, subject, settings
+    )
     return _Job(product, subject, key, trigger)
 
 
