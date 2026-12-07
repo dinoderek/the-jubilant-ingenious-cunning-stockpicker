@@ -65,9 +65,10 @@ def review_fetches(record: dict[str, Any]) -> int:
     return sum(s["fetches"] for s in record["sessions"] if s["purpose"] == "review")
 
 
-def test_the_reviewer_judges_each_source_on_its_recorded_fetch_and_fetches_only_the_sample(
+def test_the_reviewer_judges_each_source_on_its_recorded_fetch_and_fetches_nothing(
     world: World,
 ) -> None:
+    # A sampled item is fetched anyway: the report test in `test_research.py` proves it.
     harness = world()
     result = harness.at(LATER).run(*through(1))
     assert result.code == 0, result.err
@@ -77,19 +78,20 @@ def test_the_reviewer_judges_each_source_on_its_recorded_fetch_and_fetches_only_
     day = (TICKS[0].date() - (TICKS[1] - TICKS[0])).isoformat()
     prompt = reviewed(harness, "AAPL ticker feed", 1)
     [item] = prompt["items"]
-    assert (item["url"], item["published"], item["kind"], item["verified"]) == (
+    assert (item["url"], item["published"], item["kind"], item["verified"], item["sample"]) == (
         "https://example.com/fact",
         day,
         "news",
         None,
+        False,
     )
     record = prompt["records"][item["record"]]
     assert record["url"] == item["url"]
     assert record["text"] == PAGE.format(day=day)
     assert record["asked"] == "fake: the date"
 
-    # Every reviewed item was judged on its record, but those sampled, which were fetched;
-    # the reviewer fetched nothing else.
+    # With the default sample, none of these items is sampled: every one was judged on
+    # its record, or as verified, and the reviewer fetched nothing.
     records = [r for r in outputs(harness) if r["verdicts"]]
     assert {(r["product"], r["subject"]) for r in records} == {
         ("market_feed", "market"),
@@ -97,12 +99,11 @@ def test_the_reviewer_judges_each_source_on_its_recorded_fetch_and_fetches_only_
     }
     for one in records:
         verdicts = one["verdicts"]
-        sampled = [v for v in verdicts if v["agreement"] is not None]
-        assert all(v["checked"] == "fetch" for v in sampled), one["subject"]
-        assert all(v["checked"] in ("record", "verified") for v in verdicts if v not in sampled)
-        assert review_fetches(one) == len(sampled)
+        assert all(v["agreement"] is None for v in verdicts), one["subject"]
+        assert all(v["checked"] in ("record", "verified") for v in verdicts), one["subject"]
+        assert review_fetches(one) == 0
         [tally] = one["rounds"]
-        assert tally["fetched"] == len(sampled)
+        assert (tally["sampled"], tally["fetched"]) == (0, 0)
         assert tally["recorded"] + tally["verified"] == tally["reviewed"] == len(verdicts)
     feed = output(harness, "ticker_feed", "AAPL", 1)
     assert [(v["checked"], v["source"], v["verdict"]) for v in feed["verdicts"]] == [
@@ -168,7 +169,9 @@ def test_each_research_session_states_its_budget_carries_its_turn_limit_and_reco
 
     # The report lists the stopped session's counts beside the retry's.
     report = harness.sp("report").out
-    rows = [line.split() for line in report[report.index("research sessions") + 2 :]]
+    sessions = report.index("research sessions")
+    end = next((n for n in range(sessions, len(report)) if not report[n]), len(report))
+    rows = [line.split() for line in report[sessions + 2 : end]]
     assert [at(TICKS[0]), "ticker_feed", "AAPL", "research", "1", "1", "0"] in rows
     assert [at(TICKS[0]), "ticker_feed", "AAPL", "research", "1", "2", "1"] in rows
 
