@@ -10,7 +10,10 @@ duration before its open, with its decision window; `[capture]` for market
 data; the `collection_window`, how far back a past instant may be collected;
 and `[research]`, a session's settings per research product and for the
 reviewer, how many sessions run at once, the allowed source kinds, and how
-many ticks of feeds a research set serves.
+many ticks of feeds a research set serves. Each research product's session
+also sets its budget (`Budget`): `max_searches` and `max_fetches`, the web
+searches and fetches its prompt allows, and `max_turns`, the turn limit its
+launch sets; each a required whole number of at least 1. The reviewer has none.
 """
 
 from __future__ import annotations
@@ -34,8 +37,24 @@ SETTINGS_FILE = "universe.toml"
 SCHEMA_VERSION = 1
 PRODUCTS = ("market_feed", "ticker_feed", "company_file", "reviewer")
 """The research sessions a universe configures: three research products and the reviewer."""
+BUDGETED = PRODUCTS[:3]
+"""The research sessions that set a budget: the three products, not the reviewer."""
 SOURCE_KINDS = ("filing", "company", "news")
 """Company filings; company press releases and investor pages; dated news articles."""
+
+
+@dataclass(frozen=True)
+class Budget:
+    """A research product's session budget: the web searches and fetches its prompt
+    allows, and the turn limit its launch sets."""
+
+    searches: int
+    fetches: int
+    turns: int
+
+    def to_data(self) -> dict[str, int]:
+        """As settings data, by the keys it is configured with."""
+        return {"max_searches": self.searches, "max_fetches": self.fetches, "max_turns": self.turns}
 
 
 @dataclass(frozen=True)
@@ -47,6 +66,8 @@ class ResearchSettings:
     concurrency: int
     sources: tuple[str, ...]
     feed_lookback: int
+    budgets: Mapping[str, Budget]
+    """One budget per name in `BUDGETED`."""
 
     def to_data(self) -> dict[str, Any]:
         """The settings that shape research output, as plain data with durations as text.
@@ -63,6 +84,7 @@ class ResearchSettings:
                 }
                 for name, agent in self.agents.items()
             },
+            "budgets": {name: budget.to_data() for name, budget in self.budgets.items()},
             "sources": list(self.sources),
             "feed_lookback": self.feed_lookback,
         }
@@ -145,9 +167,12 @@ def _timing(table: Table) -> Timing:
 
 def _research(table: Table) -> ResearchSettings:
     agents: dict[str, Agent] = {}
+    budgets: dict[str, Budget] = {}
     for name in PRODUCTS:
         session = table.table(name)
         agents[name] = read_agent(session)
+        if name in BUDGETED:
+            budgets[name] = _budget(session)
         session.done()
     sources = table.strings("sources")
     unknown = [kind for kind in sources if kind not in SOURCE_KINDS]
@@ -162,6 +187,15 @@ def _research(table: Table) -> ResearchSettings:
         concurrency=table.integer("concurrency", 1),
         sources=sources,
         feed_lookback=table.integer("feed_lookback", 1),
+        budgets=budgets,
     )
     table.done()
     return research
+
+
+def _budget(table: Table) -> Budget:
+    return Budget(
+        searches=table.integer("max_searches", 1),
+        fetches=table.integer("max_fetches", 1),
+        turns=table.integer("max_turns", 1),
+    )

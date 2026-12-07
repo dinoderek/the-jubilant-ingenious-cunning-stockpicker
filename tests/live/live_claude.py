@@ -2,7 +2,7 @@
 `./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts about eleven sessions, two
+the cheapest model tier at low effort; the lane starts about twelve sessions, two
 of them stopped at their init event, before the model is called.
 """
 
@@ -34,7 +34,8 @@ from stockpicker.research import review
 from stockpicker.research.citations import Item, Kept, Source, sections
 from stockpicker.research.citations import check as check_items
 from stockpicker.research.products import NEWS, TICKER_PRODUCT, prompt, structure
-from stockpicker.research.researcher import TOOLS, Launch, attempts
+from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
+from stockpicker.research.toolcalls import FETCH, SEARCH, counts
 from stockpicker.runner import tick as runner
 from stockpicker.runner.briefing import package_briefing
 from stockpicker.runner.runs import create_runs
@@ -143,11 +144,21 @@ def test_a_real_picker_tick_decides_on_a_package_and_fills_at_the_open(
 def real_ticker_feed(data_dir: Path) -> tuple[datetime, str]:
     """A real researcher session's ticker feed for AAPL over the last month, and the
     cutoff it was written for."""
+    now, attempt = real_ticker_attempt(data_dir)
+    assert attempt.output is not None
+    return now, attempt.output
+
+
+def real_ticker_attempt(data_dir: Path) -> tuple[datetime, Attempt]:
+    """A real researcher session writing a ticker feed for AAPL over the last month, on
+    the starter universe's ticker-feed budget and turn limit, and its cutoff."""
     now, symbol, feed = utc_now(), "AAPL", TICKER_PRODUCT
     agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
+    budget = load_universe(REPO / "universes" / "starter").research.budgets[feed.name]
     # A month's window, so the feed surely has news to report.
-    task = prompt(feed, symbol, (now - timedelta(days=30), now), SOURCE_KINDS)
-    launch = Launch(command(MODEL, EFFORT, prompt=task, tools=TOOLS), feed.output, agent)
+    task = prompt(feed, symbol, (now - timedelta(days=30), now), SOURCE_KINDS, budget)
+    argv = command(MODEL, EFFORT, prompt=task, tools=TOOLS, max_turns=budget.turns)
+    launch = Launch(argv, feed.output, agent)
 
     def shape(text: str | None) -> tuple[str, ...]:
         return structure(feed, symbol, text)
@@ -155,11 +166,20 @@ def real_ticker_feed(data_dir: Path) -> tuple[datetime, str]:
     (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
     assert attempt.result.outcome is Outcome.OK, attempt.result.stderr
     assert attempt.output is not None, attempt.problems
-    return now, attempt.output
+    return now, attempt
 
 
-def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Path) -> None:
-    now, text = real_ticker_feed(data_dir)
+def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps_and_counts_its_calls(
+    data_dir: Path,
+) -> None:
+    now, attempt = real_ticker_attempt(data_dir)
+    assert attempt.output is not None
+    text = attempt.output
+    # The counts a session summary records match the calls the session's events show.
+    names = [name for name, _ in tool_calls(attempt.result.events).values()]
+    recorded = counts(attempt.result.events)
+    assert recorded == {"searches": names.count(SEARCH), "fetches": names.count(FETCH)}
+    assert recorded["searches"] > 0, names
     checked = check_items(sections(text), TICKER_PRODUCT.sections, SOURCE_KINDS, now)
     kept = checked.items(NEWS)
     assert kept, (text, checked.drops)
@@ -259,6 +279,24 @@ def test_the_guard_passes_the_real_models_now_by_their_reported_ids_and_claims(
     assert claim.failure is None
     assert claim.month is not None, claim.answer
     assert claim.month <= table.models[model].cutoff, claim.answer
+
+
+def test_the_turn_limit_stops_a_lean_session_and_reads_as_its_outcome(
+    workspace: Path, data_dir: Path
+) -> None:
+    (workspace / "CLAUDE.md").write_text(
+        "# Task\n\nDo these one at a time, each after the last has finished:\n\n"
+        "1. Write the file `one.txt` containing `1`.\n"
+        "2. Read `one.txt`, then write `two.txt` containing its contents plus one.\n"
+        "3. Read `two.txt`, then write `three.txt` containing its contents plus one.\n",
+        encoding="utf-8",
+    )
+    argv = command(MODEL, EFFORT, max_turns=1)
+    result = run_session(argv, workspace, timedelta(minutes=5), guard(data_dir))
+    assert result.outcome is Outcome.TURN_LIMIT, (result.outcome, result.stderr)
+    assert result.model is not None
+    assert sorted(init(result.events)["tools"]) == sorted(FILE_TOOLS)
+    assert not (workspace / "three.txt").exists()
 
 
 def test_a_session_has_no_shell_or_web_tool_and_cannot_read_outside(

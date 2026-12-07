@@ -6,9 +6,10 @@ start, the product, the subject and the product's settings (`OutputKey`), so
 a repeat finds it and runs no session. A product the usage limit stopped,
 before its first session, in one, or before a retry it had left, stores no
 output, so a later collection runs it; the transcripts of its sessions are
-kept. Schema 2:
+kept. Schema 3; a schema 2 record, which lacks the budget settings and each
+session's `searches` and `fetches`, still loads:
 
-    schema       2
+    schema       3
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for
@@ -16,8 +17,8 @@ kept. Schema 2:
                  about starts
     product      `market_feed`, `ticker_feed` or `company_file`
     subject      `market` for the market feed, else the symbol
-    settings     {prompt_version, review_version, model, effort, sources,
-                 reviewer: {model, effort}}
+    settings     {prompt_version, review_version, model, effort, max_searches,
+                 max_fetches, max_turns, sources, reviewer: {model, effort}}
     outcome      `saved`; `failed`, with no output that passed the structure check, or
                  no review; `refused` by the cutoff guard; or `rejected`, having lost
                  more than half its items twice
@@ -34,8 +35,10 @@ kept. Schema 2:
     bar          a company file: why it is below the minimum bar at its own instant,
                  empty when it meets it; else null
     sessions     each session, researcher's and reviewer's, in order: {purpose, round,
-                 model, outcome, exit, duration_ms, tokens, problems, transcript}, a
-                 transcript as the picker's, filed under the instant
+                 model, outcome, exit, duration_ms, tokens, searches, fetches, problems,
+                 transcript}: `searches` and `fetches` count the web searches and
+                 fetches it made, whatever its budget; a transcript is as the picker's,
+                 filed under the instant
 
 A symbol's current company file as of an instant is its newest saved version
 assembled at or before it (`current_company_file`); a newer version supersedes
@@ -67,7 +70,8 @@ from stockpicker.ledger.filed import (
 from stockpicker.research.citations import NOTHING, Source
 from stockpicker.research.products import PRODUCTS, Flag
 
-SCHEMA = 2
+SCHEMA = 3
+READABLE = (2, SCHEMA)
 SAVED, FAILED, REFUSED, REJECTED = "saved", "failed", "refused", "rejected"
 NOTHING_KEPT = "Nothing kept: no item cited an allowed source dated by the cutoff."
 _COMPANY_FILES = """
@@ -223,7 +227,7 @@ def met_bar(output: Output) -> bool:
 def _output(filed: FiledRecord) -> Output:
     record = filed.record
     try:
-        if record["schema"] != SCHEMA:
+        if record["schema"] not in READABLE:
             raise ValueError(f"unknown research schema {record['schema']!r}")
         if record["product"] not in PRODUCTS:
             raise ValueError(f"unknown product {record['product']!r}")

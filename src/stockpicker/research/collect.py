@@ -11,7 +11,8 @@
 
 Every session is a fresh researcher session (`stockpicker.research.researcher`
 `attempts`): web search, web fetch and file writing only, past the cutoff
-guard at the cutoff, tried `1 + retries` times until it writes a product of
+guard at the cutoff, with its product's budget in its prompt and its turn limit
+on its launch, tried `1 + retries` times until it writes a product of
 the right shape (`stockpicker.research.products.structure`). Its product is
 then reviewed in two steps. The mechanical check
 (`stockpicker.research.citations.check`) drops the items without an allowed
@@ -23,7 +24,8 @@ researcher session; losing more than half again records the output as rejected,
 with no items served. A reviewer that cannot give a verdict on every item fails
 the output.
 
-Each output is filed with its drops (`stockpicker.research.outputs`) as soon as
+Each output is filed with its drops and each session's web searches and fetches
+(`stockpicker.research.toolcalls.counts`, `stockpicker.research.outputs`) as soon as
 it and every earlier job of its stage have finished, so the files' order never
 depends on timing. An output already filed for the instant, window and
 settings is reused, so a repeat runs no session and writes nothing.
@@ -71,6 +73,7 @@ from stockpicker.research.products import (
 )
 from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
 from stockpicker.research.review import REVIEWER
+from stockpicker.research.toolcalls import counts
 from stockpicker.universe.builder import ResolvedUniverse
 from stockpicker.universe.definition import ResearchSettings
 
@@ -167,6 +170,7 @@ def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None
         "review_version": review.REVIEW_VERSION,
         "model": agent.model,
         "effort": agent.effort,
+        **tick.settings.budgets[product.name].to_data(),
         "sources": list(tick.settings.sources),
         "reviewer": {"model": reviewer.model, "effort": reviewer.effort},
     }
@@ -233,11 +237,11 @@ def _round(run: _Run, job: _Job) -> _Round:
 
 def _research(run: _Run, job: _Job) -> list[Attempt]:
     tick = run.tick
-    agent = tick.settings.agents[job.product.name]
-    task = prompt(job.product, job.subject, (tick.since, tick.cutoff), tick.settings.sources)
-    launch = Launch(
-        command(agent.model, agent.effort, prompt=task, tools=TOOLS), job.product.output, agent
-    )
+    agent, budget = tick.settings.agents[job.product.name], tick.settings.budgets[job.product.name]
+    window = (tick.since, tick.cutoff)
+    task = prompt(job.product, job.subject, window, tick.settings.sources, budget)
+    argv = command(agent.model, agent.effort, prompt=task, tools=TOOLS, max_turns=budget.turns)
+    launch = Launch(argv, job.product.output, agent)
 
     def shape(text: str | None) -> tuple[str, ...]:
         return structure(job.product, job.subject, text)
@@ -375,6 +379,7 @@ def _transcript(run: _Run, job: _Job, where: _Session, attempt: Attempt) -> dict
         "exit": result.exit,
         "duration_ms": result.duration_ms,
         "tokens": result.tokens.to_data(),
+        **counts(result.events),
         "problems": list(attempt.problems),
     }
     record = {

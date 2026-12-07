@@ -1,6 +1,6 @@
 # Research products
 
-> **Owns:** the three research products, the citation rule, the company file's minimum bar and rewrite triggers, and how research outputs are stored and reused. **Not here:** universes, research settings and the cutoff guard (`pipeline.md`), the reviewer and research sets (`review.md`), where code goes (`project-structure.md`).
+> **Owns:** the three research products, their research budgets, the citation rule, the company file's minimum bar and rewrite triggers, and how research outputs are stored and reused. **Not here:** universes, research settings and the cutoff guard (`pipeline.md`), the reviewer and research sets (`review.md`), where code goes (`project-structure.md`).
 
 ## Products
 
@@ -29,6 +29,21 @@ and sections are in `src/stockpicker/research/products.py`, versioned by
 - **The update flag** is the ticker feed's last section: one line,
   `Update: yes. <why>` or `Update: no.`. A feed without a readable flag
   fails its structure check and is retried.
+
+## Budgets
+
+Each product's `[research.<product>]` settings set `max_searches`,
+`max_fetches` and `max_turns`; the reviewer has none.
+
+- **The prompt states the budget,** a soft one: a session over it still
+  files its output. It asks every web fetch for the page's publication date,
+  its publisher and the passage used, so the fetch's result shows them.
+- **The turn limit** (`--max-turns`) stops a runaway session; it sits well
+  above a session that keeps to its budget. A session it stops is a failed
+  attempt, retried like a crash.
+- **Counts.** Every session of an output, researcher's and reviewer's,
+  records the web searches and fetches it made in the output's session
+  summary.
 
 ## Citation rule
 
@@ -79,7 +94,7 @@ feed's flag or a company file's trigger and bar.
 
 - **Keyed** by universe, instant, the window's start (the previous cutoff),
   product, subject, and the product's settings: prompt version, model,
-  effort and allowed kinds, and the reviewer's version, model and effort. A repeat at the same instant, window and
+  effort, budget and allowed kinds, and the reviewer's version, model and effort. A repeat at the same instant, window and
   settings finds the record and runs no session.
 - **A failed, refused or rejected output is recorded,** so it is not run again at
   that instant. A product the usage limit stopped, before its first session, in

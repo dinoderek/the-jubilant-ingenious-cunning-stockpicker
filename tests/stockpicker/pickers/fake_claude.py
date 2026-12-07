@@ -28,7 +28,9 @@ A call whose tools include `WebSearch` is a researcher session instead. It
 plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
 subject read from the template's title, such as `Market feed` or `AAPL ticker
 feed`), and `product` for a subject with none, then appends to
-`research.jsonl`. Each writes the file the prompt names:
+`research.jsonl`. Each writes the file the prompt names, a behaviour that fills
+a template first making `SEARCHES` web searches and `FETCHES` web fetches, each
+reported as the CLI does, a `tool_use` block and its `tool_result`:
 
     product      fills a research product's template: one item per section citing
                  a news page dated the day before the cutoff; a ticker feed's flag no
@@ -41,12 +43,15 @@ feed`), and `product` for a subject with none, then appends to
     bad          writes the template's title and no sections
     binary       writes a file that is not UTF-8
     linked       writes a good product, but the file is a symlink to it
+    turn-limit   makes one web search, then reports the turn limit as the CLI
+                 does, writing nothing, and exits 1
     crash, hang, usage-limit   as above
 
 A call whose tools include `WebFetch` but not `WebSearch` is a reviewer session. It
 plays its product's own plan (`review`, in the same form, the product read from the
 prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), judges the
-items listed in its prompt, writes `review.json`, then appends to `review.jsonl`:
+items listed in its prompt, making a web fetch for each item it judges, writes
+`review.json`, then appends to `review.jsonl`:
 
     keep         keeps every item
     drop-first   drops item 1, as hindsight wording
@@ -93,6 +98,7 @@ GATHER = "FAKE_CLAUDE_GATHER"
 ASSEMBLED = "Assembled for "
 FLAG_HEADING = "## Company file update"
 STALE = 500
+SEARCHES, FETCHES = 2, 1
 GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
 CALLS = "calls.jsonl"
@@ -123,6 +129,22 @@ def finish(text: str) -> int:
     emit(assistant(text))
     emit(result(result=text))
     return 0
+
+
+def use(name: str, given: dict[str, Any]) -> None:
+    """Reports one tool call and its result, as the CLI does."""
+    key = f"toolu_fake_{name}_{time.monotonic_ns()}"
+    call = {"type": "tool_use", "id": key, "name": name, "input": given}
+    emit({"type": "assistant", "message": {"id": f"msg_{key}", "content": [call]}})
+    answer = {"type": "tool_result", "tool_use_id": key, "content": f"fake: {name} result"}
+    emit({"type": "user", "message": {"role": "user", "content": [answer]}})
+
+
+def searched_and_fetched(searches: int, fetches: int) -> None:
+    for n in range(searches):
+        use("WebSearch", {"query": f"fake query {n}"})
+    for n in range(fetches):
+        use("WebFetch", {"url": f"https://example.com/fact{n}", "prompt": "fake: the date"})
 
 
 def ok() -> int:
@@ -178,6 +200,12 @@ def usage_limit() -> int:
     return 1
 
 
+def turn_limit() -> int:
+    searched_and_fetched(1, 0)
+    emit(result(is_error=True, subtype="error_max_turns", num_turns=2))
+    return 1
+
+
 def template(argv: list[str]) -> list[str]:
     """The researcher prompt's template lines: from its title to the end."""
     lines = argv[argv.index("--print") + 1].splitlines()
@@ -205,6 +233,7 @@ def fill(
 ) -> int:
     """Writes a research product: per item section `good` cited items, and `extra` of the
     items the mechanical check drops; sources dated `age` days before the cutoff."""
+    searched_and_fetched(SEARCHES, FETCHES)
     at = cutoff(argv)
     day, later = (at - timedelta(days=age)).date(), (at + timedelta(days=1)).date()
     dropped = [
@@ -266,6 +295,7 @@ def judge(argv: list[str], dropping: Callable[[int], bool], only: int | None = N
     """Writes `review.json`: every item judged, dropping those `dropping` says to."""
     rows = []
     for item in review_items(argv)[:only]:
+        searched_and_fetched(0, 1)
         drop = dropping(item["id"])
         row = {"id": item["id"], "verdict": "drop" if drop else "keep"}
         rows.append({**row, "reason": "fake: hindsight wording"} if drop else row)
@@ -300,6 +330,7 @@ RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
     "bad": bad,
     "binary": binary,
     "linked": linked,
+    "turn-limit": lambda _: turn_limit(),
     "crash": lambda _: crash(),
     "hang": lambda _: hang(),
     "usage-limit": lambda _: usage_limit(),
