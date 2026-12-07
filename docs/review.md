@@ -50,14 +50,15 @@ and fetches only when that falls short.
   events of the session that wrote the reviewed product, never text the
   researcher wrote (`src/stockpicker/research/evidence.py`): the last
   successful fetch of each URL, capped in length, kept with what the fetch was
-  asked. A failed fetch leaves none. The prompt lists each record once, and
-  each item names its record or none.
+  asked. A URL whose every fetch failed has none. The prompt lists each record
+  once, with its question, and each item names its record or none.
 - **Matching.** A cited URL finds the record of a fetched one that names the
   same page: scheme, host case, `www.`, a default port, a trailing slash and a
   fragment are ignored; path and query are not.
 - **When it fetches.** An item with no record, or whose record does not show
-  the cited date and kind, has its cited page opened, or a filing's index. Every rule above
-  holds whichever evidence it judged on.
+  the cited date and kind, has its cited page opened, or a filing's index. A
+  record that only repeats a date or kind its question supplied does not show
+  it. Every rule above holds whichever evidence it judged on.
 - **Kept on the output:** the last round's records and the reviewer's verdict
   on each item, source included, and per round how many items had a record,
   were judged on it, or needed a fetch; the reviewer's session summary counts

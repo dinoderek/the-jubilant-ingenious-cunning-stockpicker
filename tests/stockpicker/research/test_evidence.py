@@ -79,7 +79,8 @@ def test_a_cited_url_matches_a_fetched_one_that_names_the_same_page(
     cited: str, fetched: str
 ) -> None:
     assert normalise(cited) == normalise(fetched)
-    assert Records([{"url": fetched, "text": PAGE}]).of(cited) == PAGE
+    found = Records([{"url": fetched, "prompt": "The date?", "text": PAGE}])
+    assert (found.of(cited), found.asked(cited)) == (PAGE, "The date?")
 
 
 @pytest.mark.parametrize(
@@ -94,7 +95,8 @@ def test_a_cited_url_matches_a_fetched_one_that_names_the_same_page(
 )
 def test_a_cited_url_never_fetched_has_no_record(cited: str, fetched: str) -> None:
     assert normalise(cited) != normalise(fetched)
-    assert Records([{"url": fetched, "text": PAGE}]).of(cited) is None
+    missing = Records([{"url": fetched, "prompt": "The date?", "text": PAGE}])
+    assert (missing.of(cited), missing.asked(cited)) == (None, "")
 
 
 def test_a_url_that_does_not_parse_is_matched_only_as_written() -> None:

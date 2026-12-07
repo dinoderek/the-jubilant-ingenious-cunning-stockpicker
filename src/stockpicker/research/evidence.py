@@ -54,11 +54,18 @@ class Records:
     """Recorded fetch results, found by the URL an item cites."""
 
     def __init__(self, rows: Sequence[Mapping[str, Any]] = ()) -> None:
-        self._text = {normalise(str(row["url"])): str(row["text"]) for row in rows}
+        self._rows = {normalise(str(row["url"])): row for row in rows}
 
     def of(self, url: str) -> str | None:
         """The recorded result for a cited URL, or None if it has none."""
-        return self._text.get(normalise(url))
+        row = self._rows.get(normalise(url))
+        return None if row is None else str(row["text"])
+
+    def asked(self, url: str) -> str:
+        """What the recorded fetch of a cited URL was asked; empty if it has no record, or
+        the fetch was asked nothing."""
+        row = self._rows.get(normalise(url))
+        return "" if row is None else str(row.get("prompt", ""))
 
 
 def normalise(url: str) -> str:

@@ -5,7 +5,7 @@ with its own tools, `TOOLS`: web fetch and file tools only, past the cutoff guar
 in a fresh, empty workspace. Its whole task is the print prompt (`prompt`): the
 items the mechanical check kept, numbered, each with its cited source and the
 number of its URL's record, or null, and the records, each listed once: what
-the research session's own web fetch of that URL returned
+the research session's own web fetch of that URL was asked and returned
 (`stockpicker.research.evidence`). It confirms each item's source: that
 the page, or a filing's index, shows the cited publication date, at or before
 the cutoff, and is the cited kind of source. It judges that on the record when
@@ -60,9 +60,9 @@ published at or before it, and must never reflect anything that happened later.
 
 {product}{title}
 
-Below are the records of the researcher's own web fetches, each what the
-fetch tool returned for a url, written from the page to answer what the
-researcher asked of it, then the items of that product. Each item has the
+Below are the records of the researcher's own web fetches, each with what the
+researcher `asked` of a url and the `text` the fetch tool returned, written
+from the page to answer it, then the items of that product. Each item has the
 source it cites as `kind`, `published` (the publication date it claims) and
 `url`, and `record`: the number of its url's record, or null if it has none.
 For every item, check its source:
@@ -76,9 +76,10 @@ For every item, check its source:
 2. The source is of the cited kind, one of:
 {kinds}
 
-Judge both on the item's record when it shows the page's publication date and
-enough of the page to tell its kind. Only when its record is null, or does not
-show them, open the cited page with web fetch, or a cited filing's index, and
+Judge both on the item's record when its text shows the page's publication date
+and enough of the page to tell its kind. A text that only repeats a date or kind
+the question supplied does not show it. Only when its record is null, or does
+not show them, open the cited page with web fetch, or a cited filing's index, and
 judge on what the page shows; a page that cannot be opened or shows no date
 fails. The source is `confirmed` if both hold, else `unconfirmed`. Say how you
 checked it: `record` if on its record alone, `fetch` if you opened a page.
@@ -149,7 +150,11 @@ def prompt(
         text, key = records.of(kept.source.url), normalise(kept.source.url)
         if text is not None and key not in numbers:
             numbers[key] = len(numbers) + 1
-            listed_records.append({"record": numbers[key], "url": kept.source.url, "text": text})
+            url = kept.source.url
+            asked = records.asked(url)
+            listed_records.append(
+                {"record": numbers[key], "url": url, "asked": asked, "text": text}
+            )
         item = {"id": number, "section": kept.item.section, "text": kept.item.text}
         listed.append({**item, **kept.source.to_data(), "record": numbers.get(key)})
     return PROMPT.format(

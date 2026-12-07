@@ -252,8 +252,9 @@ def _round(run: _Run, job: _Job) -> _Round:
     items = review.items_of(checked)
     if not items:
         return _Round(done, checked, evidence, final=checked)
-    given = review.given_records(items, Records(evidence))
-    judged = _review(run, job, items, Records(evidence))
+    records = Records(evidence)
+    given = review.given_records(items, records)
+    judged = _review(run, job, items, records, given)
     verdicts = review.read_verdicts(judged[-1].output if judged else None, given)
     if isinstance(verdicts, str):
         return _Round(done, checked, evidence, judged)
@@ -277,13 +278,15 @@ def _research(run: _Run, job: _Job) -> list[Attempt]:
     return attempts(launch, shape, run.halted, run.guard, run.clock)
 
 
-def _review(run: _Run, job: _Job, items: Sequence[Kept], records: Records) -> list[Attempt]:
+def _review(
+    run: _Run, job: _Job, items: Sequence[Kept], records: Records, given: Sequence[bool]
+) -> list[Attempt]:
+    """The reviewer's sessions on `items`, each `given` its source's record or not."""
     tick = run.tick
     agent = tick.settings.agents[REVIEWER]
     title = job.product.headings(job.subject)[0].removeprefix("# ")
     task = review.prompt(title, tick.cutoff, tick.settings.sources, items, records)
     argv = command(agent.model, agent.effort, prompt=task, tools=review.TOOLS)
-    given = review.given_records(items, records)
 
     def shape(text: str | None) -> tuple[str, ...]:
         return review.check(text, given)

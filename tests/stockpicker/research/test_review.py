@@ -53,7 +53,11 @@ def test_the_reviewers_tools_are_web_fetch_and_file_tools_only() -> None:
 
 RECORDS = Records(
     [
-        {"url": "https://www.example.com/a/", "text": "Published 2026-11-30 by Example News."},
+        {
+            "url": "https://www.example.com/a/",
+            "prompt": "Its publication date?",
+            "text": "Published 2026-11-30 by Example News.",
+        },
         {"url": "https://example.com/d", "text": "A company release of 2026-11-28 10:00 UTC."},
     ]
 )
@@ -93,11 +97,13 @@ def test_the_prompt_gives_each_item_its_sources_record_or_says_it_has_none() -> 
         {
             "record": 1,
             "url": "https://example.com/a",
+            "asked": "Its publication date?",
             "text": "Published 2026-11-30 by Example News.",
         },
         {
             "record": 2,
             "url": "https://example.com/d",
+            "asked": "",
             "text": "A company release of 2026-11-28 10:00 UTC.",
         },
     ]
@@ -109,6 +115,7 @@ def test_the_prompt_gives_each_item_its_sources_record_or_says_it_has_none() -> 
     assert "the number of its url's record, or null if it has none" in words
     assert "Only when its record is null, or does not show them, open the cited page" in words
     assert "`record` if on its record alone, `fetch` if you opened a page" in words
+    assert "A text that only repeats a date or kind the question supplied does not show it" in words
 
 
 def test_a_record_cited_by_several_items_is_listed_once_as_written() -> None:
@@ -123,7 +130,7 @@ def test_a_record_cited_by_several_items_is_listed_once_as_written() -> None:
     task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, records)
     listed_records, listed = listed_in(task)
     assert listed_records == [
-        {"record": 1, "url": url, "text": "Société Générale, 30 novembre 2026"}
+        {"record": 1, "url": url, "asked": "", "text": "Société Générale, 30 novembre 2026"}
     ]
     assert [row["record"] for row in listed] == [1, 1]
     assert task.count("Société Générale") == 1

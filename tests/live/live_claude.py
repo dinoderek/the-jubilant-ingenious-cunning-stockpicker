@@ -218,7 +218,7 @@ def test_a_real_reviewer_judges_every_item_of_a_real_ticker_feed_given_its_recor
     assert sorted(init(result.events)["tools"]) == sorted(review.TOOLS)
     calls = tool_calls(result.events)
     # The planted item has no record, so its page had to be fetched.
-    assert any(name == "WebFetch" for name, _ in calls.values()), calls
+    assert any(name == "WebFetch" and not failed for name, failed in calls.values()), calls
     assert not any(name == "WebSearch" for name, _ in calls.values()), calls
     assert (verdicts[-1].keep, verdicts[-1].checked) == (False, review.FETCH), verdicts[-1]
 
