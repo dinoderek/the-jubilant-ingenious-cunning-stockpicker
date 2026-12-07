@@ -38,7 +38,7 @@ from tests.stockpicker.research.test_researchset import (
 
 AAPL, MSFT, KO, GS = Symbol("AAPL"), Symbol("MSFT"), Symbol("KO"), Symbol("GS")
 SESSIONS = [CUTOFF - DAY * n + timedelta(hours=7, minutes=30) for n in (5, 4, 3, 2, 1)]
-OPENS = {AAPL: "123.456789", MSFT: "234.567891", GS: "345.678912"}
+OPENS = {AAPL: "987.654321", MSFT: "876.543219", GS: "765.432198"}
 SESSION_OPEN = CUTOFF + timedelta(hours=1)
 PORTFOLIO: Portfolio = load_experiment(REPO / "experiments" / "mvp").portfolio
 
@@ -129,6 +129,7 @@ def test_no_fill_price_appears_anywhere_in_a_workspace(
     directory = workspace(tmp_path, inputs, run("held", AAPL="10", GS="2"), "")
     everything = b"\n".join(files(directory).values()).decode()
     for price in OPENS.values():
+        assert price not in everything
         assert price[:6] not in everything
 
 
@@ -265,7 +266,7 @@ def test_an_order_for_a_symbol_with_no_open_is_rejected_while_the_others_fill(
     decision = picker("equal-weight", tmp_path).decide(given, inputs.prices, "", inputs.research)
     rules = rules_for(given.constraints.universe, PORTFOLIO)
     executed = execute_at_open(
-        situation.portfolio, {AAPL: Decimal("123.456789")}, SESSION_OPEN, decision.orders, rules
+        situation.portfolio, {AAPL: Decimal("987.654321")}, SESSION_OPEN, decision.orders, rules
     )
     assert [(r.target.symbol, r.reason) for r in executed.rejections] == [
         (MSFT, RejectReason.NO_OPENING_PRICE)

@@ -31,8 +31,8 @@ layer never knows what drives it.
 - **Point in time.** Every stored bar carries its event and fetch times; a
   query as of T returns neither after T. Prices are stored raw with split and
   dividend records, adjusted on read.
-- **Deterministic fills.** Orders fill at one price set, the tick's saved
-  opening prices (for now its snapshot), to at most 8 decimals.
+- **Deterministic fills.** Orders fill at one set of prices, the tick's
+  saved opens (for now its snapshot), to at most 8 decimals.
   Weights are fractions of pre-trade value, costs included; breaking
   targets are rejected with a reason, never scaled.
 - **The ledger is the record.** State is replayed from events; writes are
