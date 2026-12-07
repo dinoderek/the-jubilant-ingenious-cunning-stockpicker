@@ -26,12 +26,10 @@ then appends its model to `claims.jsonl`.
 
 A call whose tools include `WebSearch` is a researcher session instead. It
 plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
-subject read from the template's title: `market` for the overview, else the
-title itself, such as `AAPL` or `AAPL ticker feed`), and `dossier` for a
-dossier with none, `product` for a research product, then appends to
+subject read from the template's title, such as `Market feed` or `AAPL ticker
+feed`), and `product` for a subject with none, then appends to
 `research.jsonl`. Each writes the file the prompt names:
 
-    dossier      fills the dossier template
     product      fills a research product's template: one item per section citing
                  a news page dated the day before the cutoff; a ticker feed's flag no
     flagged      as product, with the ticker feed's flag yes
@@ -42,7 +40,7 @@ dossier with none, `product` for a research product, then appends to
     stale        as product, every source dated `STALE` before the cutoff
     bad          writes the template's title and no sections
     binary       writes a file that is not UTF-8
-    linked       writes a good dossier, but the file is a symlink to it
+    linked       writes a good product, but the file is a symlink to it
     crash, hang, usage-limit   as above
 
 A call whose tools include `WebFetch` but not `WebSearch` is a reviewer session. It
@@ -188,8 +186,7 @@ def template(argv: list[str]) -> list[str]:
 
 
 def subject(argv: list[str]) -> str:
-    title = template(argv)[0].removeprefix("# ")
-    return "market" if title == "Market overview" else title
+    return template(argv)[0].removeprefix("# ")
 
 
 def output(argv: list[str]) -> Path:
@@ -197,20 +194,10 @@ def output(argv: list[str]) -> Path:
     return Path(re.findall(r"the file\s+`([^`]+)`", argv[argv.index("--print") + 1])[0])
 
 
-def cutoff(argv: list[str]) -> datetime | None:
-    """A research product's cutoff, from its template's first line; None for a dossier."""
-    for line in template(argv):
-        if line.startswith(ASSEMBLED):
-            return datetime.fromisoformat(line.removeprefix(ASSEMBLED).rstrip(".").strip())
-    return None
-
-
-def dossier(argv: list[str]) -> int:
-    filled = [
-        line + ("\n\n- fake: a fact" if line.startswith("## ") else "") for line in template(argv)
-    ]
-    output(argv).write_text("\n".join(filled) + "\n", encoding="utf-8")
-    return finish("wrote the dossier")
+def cutoff(argv: list[str]) -> datetime:
+    """A research product's cutoff, from its template's `Assembled for` line."""
+    line = next(line for line in template(argv) if line.startswith(ASSEMBLED))
+    return datetime.fromisoformat(line.removeprefix(ASSEMBLED).rstrip(".").strip())
 
 
 def fill(
@@ -219,7 +206,6 @@ def fill(
     """Writes a research product: per item section `good` cited items, and `extra` of the
     items the mechanical check drops; sources dated `age` days before the cutoff."""
     at = cutoff(argv)
-    assert at is not None, "not a research product"
     day, later = (at - timedelta(days=age)).date(), (at + timedelta(days=1)).date()
     dropped = [
         "- fake: no source",
@@ -253,7 +239,7 @@ def binary(argv: list[str]) -> int:
 
 
 def linked(argv: list[str]) -> int:
-    dossier(argv)
+    fill(argv)
     output(argv).rename("elsewhere.md")
     output(argv).symlink_to(Path("elsewhere.md").resolve())
     return 0
@@ -305,7 +291,6 @@ REVIEW_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
 
 
 RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
-    "dossier": dossier,
     "product": fill,
     "flagged": lambda argv: fill(argv, flag="Update: yes. fake: results are out."),
     "pair": lambda argv: fill(argv, good=2),
@@ -399,8 +384,7 @@ def _gather(state: Path, wanted: int) -> int:
 
 def research(state: Path, argv: list[str]) -> int:
     name = subject(argv)
-    default = "dossier" if cutoff(argv) is None else "product"
-    plan = research_plan(os.environ[RESEARCH], name, default)
+    plan = research_plan(os.environ[RESEARCH], name, "product")
     behaviour = _next(state / f"research-{name}.count", plan)
     marker = state / RUNNING / str(os.getpid())
     for directory in (state / RUNNING, state / STARTED):

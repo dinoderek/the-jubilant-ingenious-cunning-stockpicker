@@ -2,7 +2,7 @@
 `./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts about thirteen sessions, two
+the cheapest model tier at low effort; the lane starts about eleven sessions, two
 of them stopped at their init event, before the model is called.
 """
 
@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -20,10 +20,12 @@ from typing import Any
 import pytest
 
 from stockpicker.collector.inputs import load_inputs
-from stockpicker.core.config import Agent, RunSpec, load_experiment
+from stockpicker.core.config import Agent, load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import utc_now
+from stockpicker.core.types import Symbol
 from stockpicker.ledger.filed import read_transcript
+from stockpicker.ledger.store import Ledger
 from stockpicker.pickers.cutoff import CutoffGuard, ask_claim, cached_claim, load_table
 from stockpicker.pickers.interface import PickerSetup
 from stockpicker.pickers.registry import build_picker
@@ -31,29 +33,27 @@ from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_sessio
 from stockpicker.research import review
 from stockpicker.research.citations import Item, Kept, Source, sections
 from stockpicker.research.citations import check as check_items
-from stockpicker.research.dossiers import store_dossier
 from stockpicker.research.products import NEWS, TICKER_PRODUCT, prompt, structure
-from stockpicker.research.researcher import (
-    TOOLS,
-    Job,
-    Launch,
-    attempts,
-    check,
-    research,
-    researcher,
-)
+from stockpicker.research.researcher import TOOLS, Launch, attempts
+from stockpicker.runner import tick as runner
 from stockpicker.runner.briefing import package_briefing
-from stockpicker.universe.definition import SOURCE_KINDS
-from tests.stockpicker.collector.test_inputs import OPENS, made, run
-from tests.stockpicker.runner.simulated import (
-    NO_BASELINES,
-    START,
-    Simulation,
-    write_experiment,
-)
+from stockpicker.runner.runs import create_runs
+from stockpicker.universe.definition import SOURCE_KINDS, load_universe
+from tests.stockpicker.collector.test_inputs import OPENS, SESSION_OPEN, made, run
+from tests.stockpicker.research.test_researchset import CUTOFF
+from tests.stockpicker.runner.simulated import NO_BASELINES, write_experiment
 
 MODEL, EFFORT = "haiku", "low"
-RUN = "sim.picker.1"
+REPO = Path(__file__).resolve().parents[2]
+CHEAP = f"""
+[pickers.lean]
+prompt = "prompt.md"
+model = "{MODEL}"
+effort = "{EFFORT}"
+timeout = "5m"
+retries = 0
+repeats = 1
+"""
 # An unguessable number, fresh on every request: only a real fetch could know it.
 RANDOM_URL = (
     "https://www.random.org/integers/?num=1&min=1&max=1000000000&col=1&base=10&format=plain&rnd=new"
@@ -92,71 +92,52 @@ def tool_calls(events: list[dict[str, Any]]) -> dict[str, tuple[str, bool]]:
     return {key: (name, failed.get(key, True)) for key, name in names.items()}
 
 
-def cheap_experiment(tmp_path: Path) -> Path:
-    """The simulated experiment with its sessions on the cheapest tier and no retries."""
-    directory = write_experiment(tmp_path, picker="claude", baselines=NO_BASELINES)
-    config = directory / "experiment.toml"
-    text = config.read_text(encoding="utf-8")
-    for agent in ('timeout = "20m"\nretries = 2', 'timeout = "15m"\nretries = 1'):
-        text = text.replace(
-            f'model = "sonnet"\neffort = "medium"\n{agent}',
-            f'model = "{MODEL}"\neffort = "{EFFORT}"\ntimeout = "5m"\nretries = 0',
-        )
-    config.write_text(text, encoding="utf-8")
+def cheap_experiment(tmp_path: Path, prompt: str) -> Path:
+    """An experiment on the `small` universe of `made`'s package: one Claude picker
+    configuration on the cheapest tier with no retries, and no baselines."""
+    directory = write_experiment(tmp_path, universe="small", pickers=CHEAP, baselines=NO_BASELINES)
+    (directory / "prompt.md").write_text(prompt, encoding="utf-8")
     return directory
 
 
-def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
+def test_a_real_picker_tick_decides_on_a_package_and_fills_at_the_open(
     tmp_path: Path, data_dir: Path
 ) -> None:
-    directory = cheap_experiment(tmp_path)
-    (directory / "prompt.md").write_text(
-        "This is a test of the harness: put 30% of the portfolio in each of AAPL, MSFT and KO.\n",
-        encoding="utf-8",
+    config = load_experiment(
+        cheap_experiment(
+            tmp_path,
+            "This is a test of the harness: put 30% of the portfolio in each of AAPL and MSFT.\n",
+        )
     )
-    sim = Simulation(data_dir, directory)
-    # Fresh symbol dossiers, so the tick's only researcher session writes the overview.
-    who = researcher(sim.config.researcher.agent)
-    for symbol in ("AAPL", "MSFT", "KO"):
-        store_dossier(sim.data, symbol, START, who, f"# {symbol}\n\nNothing to report.\n")
-    (result,) = sim.step()
-    events = sim.events(RUN, 1)
+    # The starter universe's settings, named for the package `made` saves under them.
+    small = replace(load_universe(REPO / "universes" / "starter"), name="small")
+    data = DataDir(data_dir)
+    made(data)
+    ((plan, _),) = create_runs(data, config, small, CUTOFF - timedelta(hours=1), replay=True)
+    inputs = runner.Inputs(data, {config.name: config}, {"small": small}, lambda: SESSION_OPEN)
+    report = runner.run_due(inputs)
+    assert report.failures == []
+    (result,) = report.ticks
+    ledger = Ledger(data)
+    events = ledger.events(plan.run, tick=1)
     session = next(e.data for e in events if e.kind == "session")
     orders = next(e.data for e in events if e.kind == "orders")
-    (overview,) = next(e.data for e in events if e.kind == "research-set")["refreshes"]
-    assert (overview["subject"], overview["outcome"]) == ("market", "dossier"), overview
-    assert result.error is None, session
+    assert (result.outcome, result.error) == (runner.Outcome.FILLED, None), session
     assert session["outcome"] == "orders"
-    assert sorted(o["symbol"] for o in orders["orders"]) == ["AAPL", "KO", "MSFT"]
-    assert result.fills == 3
+    assert sorted(o["symbol"] for o in orders["orders"]) == ["AAPL", "MSFT"]
+    assert result.fills == 2
+    fills = {e.data["symbol"]: e.data["price"] for e in events if e.kind == "fill"}
+    assert fills == {symbol: OPENS[Symbol(symbol)] for symbol in ("AAPL", "MSFT")}
     tokens = session["tokens"]
     assert tokens["output"] > 0
     assert tokens["input"] + tokens["cache_creation"] + tokens["cache_read"] > 0
-    transcript = read_transcript(sim.data, session["sessions"][0]["transcript"])
+    transcript = read_transcript(data, session["sessions"][0]["transcript"])
     started = init(transcript["events"])
     assert sorted(started["tools"]) == sorted(FILE_TOOLS)
     assert started["mcp_servers"] == []
     assert started["slash_commands"] == []
     assert MODEL in started["model"]
     assert session["sessions"][0]["model"] == started["model"]
-
-
-def test_a_researcher_session_writes_a_dossier_from_the_web(data_dir: Path) -> None:
-    agent = Agent(MODEL, EFFORT, timedelta(minutes=5), 0)
-    (attempt,) = research(Job("KO", utc_now(), agent), threading.Event(), guard(data_dir))
-    result = attempt.result
-    assert result.outcome is Outcome.OK, result.stderr
-    assert attempt.problems == ()
-    assert attempt.dossier is not None
-    assert check(attempt.dossier, "KO") == ()
-    started = init(result.events)
-    assert sorted(started["tools"]) == sorted(TOOLS)
-    assert started["mcp_servers"] == []
-    assert MODEL in started["model"]
-    calls = tool_calls(result.events)
-    web = [name for name, failed in calls.values() if name in TOOLS[:2] and not failed]
-    assert web, calls
-    assert result.tokens.output > 0
 
 
 def real_ticker_feed(data_dir: Path) -> tuple[datetime, str]:
@@ -341,18 +322,16 @@ def test_the_timeout_kills_the_session_and_everything_it_started(
 def test_a_session_on_a_package_built_workspace_writes_valid_orders_and_reads_nothing_outside_it(
     tmp_path: Path, data_dir: Path
 ) -> None:
-    directory = cheap_experiment(tmp_path)
-    (directory / "prompt.md").write_text(
+    directory = cheap_experiment(
+        tmp_path,
         "This is a test of the harness: read research/contents.md, then put 10% of the"
         " portfolio in each of AAPL and MSFT.\n",
-        encoding="utf-8",
     )
     config = load_experiment(directory)
     data = DataDir(data_dir)
     inputs = load_inputs(data, made(data))
     briefing = package_briefing(inputs, run("picker"), config.portfolio)
-    spec = RunSpec("picker", "claude", 1, False, {}, Path("e.toml"), "picker")
-    picked = build_picker(PickerSetup("picker", config, spec, data))
+    picked = build_picker(PickerSetup("picker", config.pickers[0], config.portfolio, data))
     decision = picked.decide(briefing, inputs.prices, "", inputs.research)
     assert decision.session is not None
     assert decision.session["outcome"] == "orders", decision.session

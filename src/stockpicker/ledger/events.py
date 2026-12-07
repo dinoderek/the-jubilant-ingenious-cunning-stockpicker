@@ -23,9 +23,9 @@ meaning means a new version and a reader for both.
 
 Replay reads `starting_cash`, `prices` and the fill fields, and ignores any
 others. The builders below write the first four; `valuation_event` in
-`stockpicker.ledger.replay` writes `valuation`. Any other kind (`research-set`,
-`orders`, `session`, or a new one) carries the JSON object its writer defines,
-and `sp tick show` shows every kind.
+`stockpicker.ledger.replay` writes `valuation`. Any other kind (`package`,
+`briefing`, `orders`, `session`, `execution`, or a new one) carries the JSON object
+its writer defines, and `sp tick show` shows every kind.
 
 Numbers are decimal strings, and money is `{"amount": "…", "currency": "USD"}`,
 so values survive the round trip exactly.
@@ -51,7 +51,6 @@ MAX_TICK = 2**63  # SQLite's integers are signed 64-bit
 RUN = "run"
 TICK = "tick"
 SNAPSHOT = "snapshot"
-RESEARCH_SET = "research-set"
 ORDERS = "orders"
 FILL = "fill"
 VALUATION = "valuation"

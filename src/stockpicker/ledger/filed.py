@@ -1,6 +1,6 @@
-"""Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`,
-resolved universes in `universes/`, price sets in `prices/`, fill prices in `fills/`,
-earnings dates in `earnings/`, models' claimed cutoffs in `claims/`
+"""Filed records: session transcripts in `sessions/`, resolved universes in
+`universes/`, price sets in `prices/`, fill prices in `fills/`, earnings dates in
+`earnings/`, models' claimed cutoffs in `claims/`
 (`stockpicker.pickers.cutoff`), research outputs in `research/`
 (`stockpicker.research.outputs`), research sets in `researchsets/`
 (`stockpicker.research.researchset`), and packages in `packages/`
@@ -9,7 +9,7 @@ earnings dates in `earnings/`, models' claimed cutoffs in `claims/`
 A record too big for a ledger event, or shared by many runs, is filed, and an
 event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record
 is appended to the partition of the instant it is filed under (a transcript's
-tick as-of, a dossier's creation, a universe's, price set's, fill prices' or research
+tick as-of, a universe's, price set's, fill prices' or research
 output's, research set's or package's instant, an earnings record's fetch), and added to the
 SQLite index in the same step, so the index stays current. Lines are only ever
 appended, so a pointer never moves.
@@ -34,7 +34,6 @@ from stockpicker.core.index import current_index, index_lock, index_record
 from stockpicker.core.records import append_jsonl, read_jsonl
 
 SESSIONS = "sessions"
-DOSSIERS = "dossiers"
 UNIVERSES = "universes"
 PRICES = "prices"
 FILLS = "fills"

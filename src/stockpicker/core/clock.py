@@ -1,4 +1,4 @@
-"""The clock: ticks from a cadence and an exchange calendar.
+"""The clock: ticks from a universe's cadence and its exchange calendar.
 
 A tick is a sequence number plus an as-of instant. The clock never reads the
 wall clock: callers pass `now`, so a fake clock is just another `now`. Ticks
@@ -15,50 +15,6 @@ from datetime import datetime, timedelta
 from stockpicker.core.calendar import Session, TradingCalendar
 from stockpicker.core.timeutil import require_utc
 from stockpicker.core.types import Tick
-
-
-@dataclass(frozen=True)
-class SessionCadence:
-    """One tick per trading session, a duration after its close."""
-
-    after_close: timedelta
-
-    def __post_init__(self) -> None:
-        if not timedelta(0) <= self.after_close < timedelta(days=1):
-            raise ValueError("after_close must be at least zero and under one day")
-
-    def instants(self, session: Session) -> Iterator[datetime]:
-        """The session's tick instants."""
-        yield session.close + self.after_close
-
-    def lookback(self) -> timedelta:
-        """How far before an instant a session may close and still tick after it."""
-        return self.after_close
-
-
-@dataclass(frozen=True)
-class IntervalCadence:
-    """A tick every duration through each trading session, after its open, up to its close.
-
-    A session's midday break, on exchanges that have one, is not skipped.
-    """
-
-    every: timedelta
-
-    def __post_init__(self) -> None:
-        if not timedelta(0) < self.every < timedelta(days=1):
-            raise ValueError("every must be positive and under one day")
-
-    def instants(self, session: Session) -> Iterator[datetime]:
-        """The session's tick instants."""
-        instant = session.open + self.every
-        while instant <= session.close:
-            yield instant
-            instant += self.every
-
-    def lookback(self) -> timedelta:
-        """How far before an instant a session may close and still tick after it."""
-        return timedelta(0)
 
 
 @dataclass(frozen=True)
@@ -79,13 +35,6 @@ class BeforeOpenCadence:
         """The session's tick instants."""
         yield session.open - self.before_open
 
-    def lookback(self) -> timedelta:
-        """How far before an instant a session may close and still tick after it."""
-        return timedelta(0)
-
-
-Cadence = SessionCadence | IntervalCadence | BeforeOpenCadence
-
 
 @dataclass(frozen=True)
 class DueTick:
@@ -105,7 +54,7 @@ class Clock:
     def __init__(
         self,
         calendar: TradingCalendar,
-        cadence: Cadence,
+        cadence: BeforeOpenCadence,
         decision_window: timedelta,
         start: datetime,
     ):
@@ -148,7 +97,7 @@ class Clock:
     def _instants(self, after: datetime | None) -> Iterator[datetime]:
         """Tick instants at or after the start, and strictly after `after` if given."""
         # A microsecond of slack: the sessions are a superset, and the filter below is exact.
-        horizon = (after or self._start) - self._cadence.lookback() - timedelta.resolution
+        horizon = (after or self._start) - timedelta.resolution
         for session in self._calendar.sessions_closing_after(horizon):
             for instant in self._cadence.instants(session):
                 if instant >= self._start and (after is None or instant > after):

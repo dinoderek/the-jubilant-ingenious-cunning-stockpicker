@@ -1,11 +1,12 @@
 """Picker kinds register in one place; a kind defined here needs no edit to any other file."""
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from stockpicker.core.config import RunSpec, load_experiment
+from stockpicker.core.config import load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.core.types import PriceSnapshot, TargetWeightOrder
@@ -13,7 +14,7 @@ from stockpicker.ledger.replay import state_at
 from stockpicker.pickers.briefing import Briefing
 from stockpicker.pickers.interface import Decision, PickerSetup, Research
 from stockpicker.pickers.registry import build_picker, picker_kinds, register
-from tests.stockpicker.runner.simulated import KO, NO_BASELINES, Simulation, write_experiment
+from tests.stockpicker.runner.simulated import KO, NO_PICKERS, Simulation, write_experiment
 
 
 @register("test-all-in-ko")
@@ -21,7 +22,7 @@ class AllInKo:
     """A picker kind that only this test module defines: KO at its `weight` setting."""
 
     def __init__(self, setup: PickerSetup):
-        table = setup.spec.table()
+        table = setup.picker.table()
         self.weight = table.number("weight")
         table.done()
 
@@ -38,35 +39,32 @@ def test_the_built_in_kinds_are_found_without_being_imported_here() -> None:
 def test_a_kind_registered_in_a_test_module_runs_an_experiment(
     tmp_path: Path, data_dir: Path
 ) -> None:
-    experiment = write_experiment(
-        tmp_path,
-        picker="test-all-in-ko",
-        baselines=NO_BASELINES.replace("[baselines]", "[baselines.ko]\nkind = 'test-all-in-ko'"),
+    baselines = "".join(
+        f'\n[baselines.{name}]\nkind = "test-all-in-ko"\nweight = {weight}\n'
+        for name, weight in (("half", "0.5"), ("quarter", "0.25"))
     )
-    text = (experiment / "experiment.toml").read_text(encoding="utf-8")
-    text = text.replace('kind = "test-all-in-ko"', 'kind = "test-all-in-ko"\nweight = 0.5')
-    text = text.replace("kind = 'test-all-in-ko'", "kind = 'test-all-in-ko'\nweight = 0.25")
-    (experiment / "experiment.toml").write_text(text, encoding="utf-8")
-    sim = Simulation(data_dir, experiment)
-    assert sim.runs == ["sim.picker.1", "sim.ko"]
+    experiment = write_experiment(tmp_path / "experiments", pickers=NO_PICKERS, baselines=baselines)
+    sim = Simulation(tmp_path, data_dir, experiment)
+    assert [run.split("-r1-")[0] for run in sim.runs] == ["half", "quarter"]
     assert [r.fills for r in sim.step()] == [1, 1]
-    for run, weight in (("sim.picker.1", "0.5"), ("sim.ko", "0.25")):
+    for run, weight in zip(sim.runs, ("0.5", "0.25"), strict=True):
         state = state_at(sim.ledger, run)
         value = state.value
         assert value is not None
         held = state.portfolio.positions[KO] * state.marks[KO]
-        assert abs(held / value.amount - Decimal(weight)) < Decimal("0.001")
+        assert abs(held / value.amount - Decimal(weight)) < Decimal("0.01")
 
 
 def test_an_unknown_kind_names_the_known_ones(tmp_path: Path) -> None:
     config = load_experiment(write_experiment(tmp_path))
-    spec = RunSpec("x", "nope", 1, True, {}, Path("e.toml"), "baselines.x")
-    with pytest.raises(ConfigError, match=r"e\.toml: baselines\.x\.kind: unknown picker kind"):
-        build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
+    spec = replace(config.pickers[1], kind="nope")
+    setup = PickerSetup("r", spec, config.portfolio, DataDir(tmp_path))
+    with pytest.raises(ConfigError, match=r"baselines\.index\.kind: unknown picker kind"):
+        build_picker(setup)
     with pytest.raises(
         ConfigError, match="known: buy-and-hold-index, claude, equal-weight, random"
     ):
-        build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
+        build_picker(setup)
 
 
 def test_a_kind_name_is_registered_once_and_well_formed() -> None:

@@ -9,7 +9,7 @@
 | `dev` | The developer script: starts `devtools` on the pinned Python |
 | `devtools/` | The `./dev` verbs, the lane runner, baselines and the gate checks (`devtools/checks/`) |
 | `src/stockpicker/` | The harness |
-| `experiments/` | One directory per experiment: `experiment.toml` and its prompt |
+| `experiments/` | One directory per experiment: `experiment.toml` and its prompts |
 | `universes/` | One directory per universe: `universe.toml` and `members.toml` |
 | `tests/` | Tests, mirroring the code |
 | `typings/` | Type stubs for untyped dependencies |

@@ -15,15 +15,13 @@ from stockpicker.cli.capture import capture_command
 from stockpicker.cli.command import Command
 from stockpicker.cli.package import PACKAGE
 from stockpicker.cli.report import REPORT
-from stockpicker.cli.run import run_command
 from stockpicker.cli.state import STATE
-from stockpicker.cli.tick import tick_command
+from stockpicker.cli.tick import TICK
 from stockpicker.cli.universe import UNIVERSE
 
 COMMANDS: tuple[Command, ...] = (
     capture_command(),
-    run_command(),
-    tick_command(),
+    TICK,
     STATE,
     REPORT,
     UNIVERSE,

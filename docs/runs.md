@@ -1,0 +1,45 @@
+# Runs and ticks
+
+> **Owns:** how experiments become runs, how the tick runner serves them packages and fills them, replay, and the IDs each tick records. **Not here:** packages, fill prices and the collector (`pipeline.md`), what a picker is served (`picker-inputs.md`), the `sp` commands (`runbook.md`).
+
+## Picker configurations and runs
+
+An experiment names one universe and lists picker configurations and
+baselines (`src/stockpicker/core/config.py`). Each has a content ID over what
+changes its decisions: a Claude configuration's prompt, model and effort, a
+baseline's kind and settings, and the portfolio rules. Timeout, retries and
+repeats are left out.
+
+A run is one repeat of one configuration on one universe and research setting,
+from one start (`src/stockpicker/runner/runs.py`); its ID is a content ID over
+those. So:
+
+- **An edit makes new runs.** The old runs stop being ticked and keep their
+  results; nothing migrates.
+- **Runs are shared.** Experiments listing the same configuration on the same
+  universe from the same start share its runs; the report groups a run by the
+  experiment in its `run` event.
+- **Baselines are runs** like any other, with one repeat.
+
+## The tick runner
+
+`run_due` in `src/stockpicker/runner/tick.py` ticks every active run on its
+universe's cadence. Its module docstring lists the steps each tick records.
+
+- **It never collects.** It reads the package the collector saved for the
+  tick's universe, instant and research settings, and the fill prices saved
+  for that instant. A tick with no package does not run and records nothing.
+- **Decide at the cutoff, fill at the open.** A run is valued at the
+  package's last closes, the prices its picker sees, then decides. Its orders
+  fill at the saved opens of the next session; until those are saved the
+  tick waits, decided but unfilled, and holds back the run's later ticks. A
+  later call fills it from the recorded decision, never deciding again.
+- **Live or replay.** A live run consumes the newest package: a tick whose
+  decision window passed is recorded as skipped. A replay run, created at a
+  past start, walks every saved package from there in order, ignoring the
+  window, and stops at the first tick without a package or fill prices.
+  Its `run` event and every tick's `package` event say `replay`.
+- **Every tick names its inputs.** The `package` event records the package,
+  universe, price set and research set IDs, the picker configuration's ID and
+  the repeat, so a result traces back to exactly what was served.
+- **One runner at a time** per data directory, under a lock.

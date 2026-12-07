@@ -335,7 +335,10 @@ def _kill_group(group: int) -> None:
 
 
 def _signal_group(group: int, number: signal.Signals) -> None:
-    with contextlib.suppress(ProcessLookupError):
+    """Signals the session's group, if any of it is alive. The leader is our unreaped
+    child, so the group's ID is ours: macOS answers EPERM, not ESRCH, when every process
+    left in it has exited and awaits reaping."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(group, number)
 
 

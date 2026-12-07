@@ -8,10 +8,9 @@
     orders.json     the output, which the harness reads back with `notes.md`
 
 Everything is written fresh, never linked, so nothing the agent writes reaches
-the data directory. A tick whose inputs come from a package (`Research.prices` is set)
-serves that package's price and research files as given, under the package protocol
-(`PACKAGE_PROTOCOL`), which says orders fill at the next open; the workspace holds no
-fill price either way. A repair session's workspace also holds the invalid
+the data directory. The package's price and research files are served as given,
+under the protocol (`PROTOCOL`), which says orders fill at the next open; the
+workspace holds no fill price. A repair session's workspace also holds the invalid
 `orders.json` it is to fix, and its `CLAUDE.md` lists the validator's problems.
 """
 
@@ -22,11 +21,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from stockpicker.core.types import PriceSnapshot
-from stockpicker.data.store import MarketStore
 from stockpicker.pickers.briefing import Briefing
 from stockpicker.pickers.interface import Research
-from stockpicker.pickers.pricefiles import write_prices
 
 INSTRUCTIONS = "CLAUDE.md"
 BRIEFING = "briefing.json"
@@ -51,20 +47,7 @@ then stop. Nothing else you write is read.
 - `notes.md`: the notes you left at your last tick.
 """
 
-_SNAPSHOT_FILES = """\
-- `prices/summary.csv`: one row per symbol you may trade: `price` is what an
-  order fills at this tick, then statistics over recent bars (one bar per
-  trading session): `return_<n>` is the change over the last n bars,
-  `volatility_20` the spread of the last 20 one-bar returns, `sma_<n>` the
-  mean close of the last n bars, `high_60` and `low_60` the range of the last
-  60 bars. A blank means too few bars.
-- `prices/<SYMBOL>.csv`: each bar up to now, oldest first, split-adjusted.
-- `research/contents.md`: the research fixed for this tick: a market
-  overview and a dossier per symbol, each with when it was written and its
-  age. The files it names are beside it.
-"""
-
-_PACKAGE_FILES = """\
+_FILES = """\
 - `prices/summary.csv`: one row per priced symbol, which may include symbols
   outside the briefing's universe, which you cannot trade: `last_close` is the
   close of its latest bar, then statistics over recent bars (one bar per
@@ -102,15 +85,7 @@ _WRITE = """\
 
 """
 
-_SNAPSHOT_FILLS = """\
-Orders fill at once, at the `price` in `prices/summary.csv`. A file of the
-wrong shape, or an order that breaks these rules, gets one chance to be
-fixed. After that, a file of the wrong shape holds the run this tick, and an
-order that breaks a rule is refused while the rest fill.
-
-"""
-
-_PACKAGE_FILLS = """\
+_FILLS = """\
 Orders fill at the next market open, at opening prices that are not in this
 directory: `last_close` is only a guide to where they may be, and a weight is a
 fraction of the portfolio's value at the open, before trading. A file of the
@@ -129,8 +104,7 @@ need to remember; you will see nothing else from this tick.
 
 """
 
-PROTOCOL = _INTRO + _SNAPSHOT_FILES + _WRITE + _SNAPSHOT_FILLS + _NOTES
-PACKAGE_PROTOCOL = _INTRO + _PACKAGE_FILES + _WRITE + _PACKAGE_FILLS + _NOTES
+PROTOCOL = _INTRO + _FILES + _WRITE + _FILLS + _NOTES
 
 REPAIR = """
 ## Fix your orders
@@ -160,39 +134,27 @@ class WorkspaceInputs:
 
     prompt: str
     briefing: Briefing
-    prices: PriceSnapshot
     notes: str
-    store: MarketStore
     research: Research
     repair: Repair | None = None
-
-    @property
-    def packaged(self) -> bool:
-        """Whether the tick's inputs come from a package."""
-        return self.research.prices is not None
 
 
 def build_workspace(directory: Path, inputs: WorkspaceInputs) -> None:
     """Fills `directory`, which must be empty."""
     if any(directory.iterdir()):
         raise ValueError(f"{directory} is not empty")
-    briefing = inputs.briefing
-    _write(directory / INSTRUCTIONS, instructions(inputs.prompt, inputs.repair, inputs.packaged))
-    _write(directory / BRIEFING, json.dumps(briefing.to_data(), indent=2) + "\n")
+    _write(directory / INSTRUCTIONS, instructions(inputs.prompt, inputs.repair))
+    _write(directory / BRIEFING, json.dumps(inputs.briefing.to_data(), indent=2) + "\n")
     _write(directory / NOTES, inputs.notes)
-    if inputs.research.prices is None:
-        write_prices(directory / PRICES, inputs.store, briefing.constraints.universe, inputs.prices)
-    else:
-        _write_files(directory / PRICES, inputs.research.prices, "price")
+    _write_files(directory / PRICES, inputs.research.prices, "price")
     _write_files(directory / RESEARCH, inputs.research.files, "research")
     if inputs.repair is not None and inputs.repair.orders is not None:
         _write(directory / ORDERS, inputs.repair.orders)
 
 
-def instructions(prompt: str, repair: Repair | None = None, packaged: bool = False) -> str:
-    """The workspace's `CLAUDE.md`: the protocol (the package's if `packaged`), the prompt,
-    and any repair."""
-    text = (PACKAGE_PROTOCOL if packaged else PROTOCOL) + prompt.rstrip("\n") + "\n"
+def instructions(prompt: str, repair: Repair | None = None) -> str:
+    """The workspace's `CLAUDE.md`: the protocol, the prompt, and any repair."""
+    text = PROTOCOL + prompt.rstrip("\n") + "\n"
     if repair is not None:
         text += REPAIR.format(problems=_bullets(repair.problems))
     return text

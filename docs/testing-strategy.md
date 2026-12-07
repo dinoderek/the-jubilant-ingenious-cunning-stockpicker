@@ -22,12 +22,12 @@ claim in the cheapest layer that can prove it.
 - **Every gate check has a failing case.** A fixture that breaks the rule
   makes the check fail, and a clean one passes.
 - **Fakes.** Fixture bars and the fake source are in
-  `tests/stockpicker/data/fakes.py`; a simulated experiment on a fake clock in
-  `tests/stockpicker/runner/simulated.py`; the fake `claude` in
+  `tests/stockpicker/data/fakes.py`; a simulated experiment, its packages
+  collected on a fake clock, in `tests/stockpicker/runner/simulated.py`; the fake `claude` in
   `tests/stockpicker/pickers/fake_claude.py`, on `PATH` in every non-live test.
-- **Golden ledger.** The simulated experiment's ledger must match the files
-  in `tests/stockpicker/runner/golden/`; regenerate them only on purpose,
-  with `uv run python -m tests.stockpicker.runner.golden`.
+- **Golden ledger.** The simulated experiment's ledger must match
+  `tests/stockpicker/runner/golden/ledger.jsonl`; regenerate it only on
+  purpose, with `uv run python -m tests.stockpicker.runner.golden`.
 - **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
   `$STOCKPICKER_DATA` at a temporary directory; build no other.
 - **Fixtures are built in the test,** under `tmp_path`; one that would trip

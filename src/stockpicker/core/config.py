@@ -1,22 +1,32 @@
 """Experiment config: one self-contained directory per experiment.
 
-`experiments/<name>/experiment.toml` holds every setting; the prompt it names is
-a Markdown file beside it. The directory name is the experiment's name, so a
-new experiment is a new directory and no code change. Loading is strict: a
-missing, mistyped or unknown key raises `ConfigError`.
+`experiments/<name>/experiment.toml` names the universe the experiment runs on,
+its portfolio rules, its picker configurations and its baselines; each picker
+configuration's prompt is a Markdown file beside it. The directory name is the
+experiment's name, so a new experiment is a new directory and no code change.
+Loading is strict: a missing, mistyped or unknown key raises `ConfigError`.
 
-Runs: `runs` runs of the picker kind `[picker]` names, plus one run per
-`[baselines.<name>]` table, each naming its own kind. A key such a table holds
-beyond those the loader reads is the kind's own setting, which the kind reads.
+    schema_version = 2
+    universe = "<name>"              a directory under `universes/`
+    [portfolio]                      the rules every run of the experiment trades under
+    [pickers.<name>]                 a Claude picker configuration: prompt, model,
+                                     effort, timeout, retries, and repeats, its runs
+    [baselines.<name>]               a baseline: its picker `kind`, and any key the kind
+                                     reads as its own setting; one run
 
-Versions: `schema_version` is the config format; `fingerprint` identifies the
-content (config and prompt bytes), so the ledger can record which config each
-of a run's decisions used.
+Picker configurations and baselines share one namespace of names. Each has a
+content ID (`PickerConfig.id`, `stockpicker.core.ids`): a Claude picker's from its
+prompt, model and effort, a baseline's from its kind and settings, both with the
+portfolio rules. An edit makes a new configuration, and so new runs; timeout,
+retries and repeats change no decision, so they are not part of it.
+
+The universe, cadence, capture and research settings are the universe's
+(`stockpicker.universe.definition`); `Agent`, `CaptureSettings` and `Timing` are
+shared with it.
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
 import tomllib
 from collections.abc import Mapping
@@ -26,33 +36,28 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from stockpicker.core.calendar import calendar_names
-from stockpicker.core.clock import Cadence, IntervalCadence, SessionCadence
+from stockpicker.core.clock import BeforeOpenCadence
+from stockpicker.core.ids import content_id
 from stockpicker.core.tomltable import ConfigError, Table
-from stockpicker.core.types import Money, Symbol, parse_symbol
+from stockpicker.core.types import Money
 
 CONFIG_FILE = "experiment.toml"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-PICKER = "picker"
+CLAUDE = "claude"
+"""The picker kind of every `[pickers.<name>]` configuration."""
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+MAX_REPEATS = 100
+"""At most this many runs of one picker configuration, so every run ID stays short."""
 PICKER_KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 """A picker kind's name, as configs and the picker registry spell it."""
 
 
 @dataclass(frozen=True)
-class Universe:
-    """The symbols an experiment trades, and the exchange calendar they follow."""
-
-    calendar: str
-    symbols: tuple[Symbol, ...]
-
-
-@dataclass(frozen=True)
 class Timing:
-    """How often ticks happen, and how long after its due time a tick may still run."""
+    """When ticks happen, and how long after its instant a tick may still be decided."""
 
-    cadence: Cadence
+    cadence: BeforeOpenCadence
     decision_window: timedelta
 
 
@@ -77,6 +82,17 @@ class Portfolio:
     long_only: bool
     fractional_shares: bool
 
+    def to_data(self) -> dict[str, Any]:
+        """The rules as plain data, numbers as text."""
+        return {
+            "starting_cash": str(self.starting_cash.amount),
+            "currency": self.starting_cash.currency,
+            "trade_cost_bps": str(self.trade_cost_bps),
+            "max_position_weight": str(self.max_position_weight),
+            "long_only": self.long_only,
+            "fractional_shares": self.fractional_shares,
+        }
+
 
 @dataclass(frozen=True)
 class Agent:
@@ -89,23 +105,18 @@ class Agent:
 
 
 @dataclass(frozen=True)
-class Researcher:
-    """The researcher sessions: an agent, run `concurrency` at a time."""
-
-    agent: Agent
-    concurrency: int
-
-
-@dataclass(frozen=True)
-class RunSpec:
-    """`count` runs of one picker kind. `name` is `picker` for the experiment's picker, else
-    the baseline's table name; `settings` holds the kind's own keys from the `key` table."""
+class PickerConfig:
+    """One picker configuration: a Claude picker (`agent` and `prompt` set) or a baseline
+    (`baseline`, its kind's own keys in `settings`), run `repeats` times, and its ID."""
 
     name: str
     kind: str
-    count: int
     baseline: bool
+    repeats: int
+    agent: Agent | None
+    prompt: str
     settings: Mapping[str, Any]
+    id: str
     source: Path
     key: str
 
@@ -120,54 +131,39 @@ class ExperimentConfig:
 
     name: str
     schema_version: int
-    fingerprint: str
-    prompt_file: str
-    prompt: str
-    runs: int
-    universe: Universe
-    timing: Timing
-    capture: CaptureSettings
+    universe: str
     portfolio: Portfolio
-    dossier_max_age: timedelta
-    picker: Agent
-    researcher: Researcher
-    run_specs: tuple[RunSpec, ...]
-    """The experiment's picker first, then each baseline in file order."""
+    pickers: tuple[PickerConfig, ...]
+    """The picker configurations in file order, then each baseline in file order."""
 
 
 def load_experiment(directory: Path) -> ExperimentConfig:
-    """Loads `directory/experiment.toml` and its prompt; the directory name is the name."""
+    """Loads `directory/experiment.toml` and its prompts; the directory name is the name."""
     source = directory / CONFIG_FILE
     if not source.is_file():
         raise ConfigError(f"{source}: missing; an experiment directory needs {CONFIG_FILE}")
-    raw = source.read_bytes()
     try:
-        data = tomllib.loads(raw.decode("utf-8"))
+        data = tomllib.loads(source.read_bytes().decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise ConfigError(f"{source}: not valid TOML: {error}") from error
     top = Table(data, source)
     version = top.integer("schema_version", 1)
     if version != SCHEMA_VERSION:
         raise top.fail("schema_version", f"expected {SCHEMA_VERSION}, got {version}")
-    prompt_file = top.text("prompt")
-    prompt_bytes = _read_prompt(top, directory, prompt_file)
-    runs = top.integer("runs", 1)
-    picker, picker_spec = _picker(top.table(PICKER), runs)
+    universe = top.text("universe")
+    if not _NAME.fullmatch(universe):
+        raise top.fail("universe", f"not a universe name: {universe!r}")
+    portfolio = _portfolio(top.table("portfolio"))
+    pickers = _pickers(top.table("pickers"), directory, portfolio)
+    baselines = _baselines(top.table("baselines"), portfolio, {p.name for p in pickers})
+    if not pickers and not baselines:
+        raise top.fail("pickers", "an experiment needs a picker configuration or a baseline")
     config = ExperimentConfig(
         name=directory.name,
         schema_version=version,
-        fingerprint=hashlib.sha256(raw + b"\0" + prompt_bytes).hexdigest(),
-        prompt_file=prompt_file,
-        prompt=prompt_bytes.decode("utf-8"),
-        runs=runs,
-        universe=_universe(top.table("universe")),
-        timing=_timing(top.table("cadence")),
-        capture=read_capture(top.table("capture")),
-        portfolio=_portfolio(top.table("portfolio")),
-        dossier_max_age=_dossier_max_age(top.table("research")),
-        picker=picker,
-        researcher=_researcher(top.table("researcher")),
-        run_specs=(picker_spec, *_baselines(top.table("baselines"))),
+        universe=universe,
+        portfolio=portfolio,
+        pickers=(*pickers, *baselines),
     )
     top.done()
     return config
@@ -181,50 +177,20 @@ def load_experiments(root: Path) -> dict[str, ExperimentConfig]:
     return {d.name: load_experiment(d) for d in directories}
 
 
-def _read_prompt(top: Table, directory: Path, name: str) -> bytes:
+def _read_prompt(table: Table, directory: Path) -> str:
+    name = table.text("prompt")
     if Path(name).name != name or not name.endswith(".md"):
-        raise top.fail("prompt", f"expected a Markdown file name beside the config, got {name!r}")
+        raise table.fail("prompt", f"expected a Markdown file name beside the config, got {name!r}")
     path = directory / name
     if not path.is_file():
-        raise top.fail("prompt", f"{name} does not exist in {directory}")
+        raise table.fail("prompt", f"{name} does not exist in {directory}")
     content = path.read_bytes()
     if not content.strip():
-        raise top.fail("prompt", f"{name} is empty")
+        raise table.fail("prompt", f"{name} is empty")
     try:
-        content.decode("utf-8")
+        return content.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise top.fail("prompt", f"{name} is not UTF-8 text") from error
-    return content
-
-
-def _universe(table: Table) -> Universe:
-    calendar = table.text("calendar")
-    if calendar not in calendar_names():
-        raise table.fail("calendar", f"unknown exchange calendar {calendar!r}")
-    names = table.strings("symbols")
-    try:
-        symbols = tuple(parse_symbol(name) for name in names)
-    except ValueError as error:
-        raise table.fail("symbols", str(error)) from error
-    if len(set(symbols)) != len(symbols):
-        raise table.fail("symbols", "symbols must be unique")
-    table.done()
-    return Universe(calendar=calendar, symbols=symbols)
-
-
-def _timing(table: Table) -> Timing:
-    kind = table.choice("kind", ("session", "interval"))
-    key = "after_close" if kind == "session" else "every"
-    span = table.duration(key)
-    try:
-        cadence: Cadence = SessionCadence(span) if kind == "session" else IntervalCadence(span)
-    except ValueError as error:
-        raise table.fail(key, str(error)) from error
-    window = table.duration("decision_window")
-    if window <= timedelta(0):
-        raise table.fail("decision_window", "must be positive")
-    table.done()
-    return Timing(cadence=cadence, decision_window=window)
+        raise table.fail("prompt", f"{name} is not UTF-8 text") from error
 
 
 def read_capture(table: Table) -> CaptureSettings:
@@ -266,34 +232,76 @@ def _portfolio(table: Table) -> Portfolio:
     return portfolio
 
 
-def _dossier_max_age(table: Table) -> timedelta:
-    age = table.duration("dossier_max_age")
-    if age <= timedelta(0):
-        raise table.fail("dossier_max_age", "must be positive")
-    table.done()
-    return age
-
-
-def _picker(table: Table, runs: int) -> tuple[Agent, RunSpec]:
-    kind = _kind(table)
-    agent = read_agent(table)
-    spec = RunSpec(PICKER, kind, runs, False, table.rest(), table.source, PICKER)
-    return agent, spec
-
-
-def _baselines(table: Table) -> list[RunSpec]:
-    specs: list[RunSpec] = []
-    for name in table.rest():
-        if not _NAME.fullmatch(name) or name == PICKER:
+def _named(table: Table, taken: set[str]) -> list[str]:
+    names = list(table.rest())
+    for name in names:
+        if not _NAME.fullmatch(name):
             raise table.fail(
                 name,
-                f"a baseline name is lower-case letters, digits and -, starting with a"
-                f" letter, never {PICKER}",
+                "a picker configuration or baseline name is lower-case letters, digits"
+                " and -, starting with a letter",
             )
-        baseline = table.table(name)
-        kind = _kind(baseline)
-        specs.append(RunSpec(name, kind, 1, True, baseline.rest(), table.source, baseline.path))
-    return specs
+        if name in taken:
+            raise table.fail(name, f"{name!r} names a picker configuration already")
+    return names
+
+
+def _pickers(table: Table, directory: Path, portfolio: Portfolio) -> list[PickerConfig]:
+    pickers: list[PickerConfig] = []
+    for name in _named(table, set()):
+        entry = table.table(name)
+        prompt = _read_prompt(entry, directory)
+        agent = read_agent(entry)
+        repeats = entry.integer("repeats", 1)
+        if repeats > MAX_REPEATS:
+            raise entry.fail("repeats", f"must be at most {MAX_REPEATS}, got {repeats}")
+        entry.done()
+        content = {
+            "kind": CLAUDE,
+            "prompt": prompt,
+            "model": agent.model,
+            "effort": agent.effort,
+            "portfolio": portfolio.to_data(),
+        }
+        pickers.append(
+            PickerConfig(
+                name=name,
+                kind=CLAUDE,
+                baseline=False,
+                repeats=repeats,
+                agent=agent,
+                prompt=prompt,
+                settings={},
+                id=content_id(name, content),
+                source=table.source,
+                key=entry.path,
+            )
+        )
+    return pickers
+
+
+def _baselines(table: Table, portfolio: Portfolio, taken: set[str]) -> list[PickerConfig]:
+    baselines: list[PickerConfig] = []
+    for name in _named(table, taken):
+        entry = table.table(name)
+        kind = _kind(entry)
+        settings = entry.rest()
+        content = {"kind": kind, "settings": settings, "portfolio": portfolio.to_data()}
+        baselines.append(
+            PickerConfig(
+                name=name,
+                kind=kind,
+                baseline=True,
+                repeats=1,
+                agent=None,
+                prompt="",
+                settings=settings,
+                id=content_id(name, content),
+                source=table.source,
+                key=entry.path,
+            )
+        )
+    return baselines
 
 
 def _kind(table: Table) -> str:
@@ -314,10 +322,3 @@ def read_agent(table: Table) -> Agent:
         timeout=timeout,
         retries=table.integer("retries", 0),
     )
-
-
-def _researcher(table: Table) -> Researcher:
-    agent = read_agent(table)
-    researcher = Researcher(agent=agent, concurrency=table.integer("concurrency", 1))
-    table.done()
-    return researcher

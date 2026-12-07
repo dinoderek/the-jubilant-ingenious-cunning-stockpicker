@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from stockpicker.core.config import RunSpec, load_experiment
+from stockpicker.core.config import PickerConfig, load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.core.types import PriceSnapshot, Symbol
@@ -51,8 +51,10 @@ def briefing(tick: int = 1, cap: str = "0.5", **changes: Any) -> Briefing:
 
 def picker(kind: str, tmp_path: Path, **settings: Any) -> Picker:
     config = load_experiment(REPO / "experiments" / "mvp")
-    spec = RunSpec("b", kind, 1, True, settings, Path("exp.toml"), "baselines.b")
-    return build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
+    spec = PickerConfig(
+        "b", kind, True, 1, None, "", settings, "b-00000000", Path("exp.toml"), "baselines.b"
+    )
+    return build_picker(PickerSetup("r", spec, config.portfolio, DataDir(tmp_path)))
 
 
 def weights(picked: Picker, given: Briefing, prices: PriceSnapshot = PRICES) -> dict[str, str]:

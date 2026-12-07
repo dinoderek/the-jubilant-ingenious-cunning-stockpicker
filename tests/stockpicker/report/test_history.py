@@ -16,7 +16,6 @@ from stockpicker.report.history import (
     equity_series,
     load_histories,
     picker_tokens,
-    research_tokens,
 )
 from tests.stockpicker.report.scripted import (
     AT,
@@ -25,7 +24,6 @@ from tests.stockpicker.report.scripted import (
     PICKER,
     START,
     record_script,
-    research_set,
     script,
     usd,
 )
@@ -78,13 +76,6 @@ def test_picker_tokens_per_tick(histories: dict[str, ExperimentHistory]) -> None
     assert picker_tokens(mvp[INDEX]) == {}
 
 
-def test_research_tokens_count_a_shared_set_once(
-    histories: dict[str, ExperimentHistory],
-) -> None:
-    assert research_tokens(histories["mvp"]) == {AT[1]: TokenUse(3, 110, 1100, 10, 5)}
-    assert research_tokens(histories["other"]) == {}
-
-
 def test_token_use_adds_up() -> None:
     assert TokenUse(1, 2, 3, 4, 5) + TokenUse(10, 20, 30, 40, 50) == TokenUse(11, 22, 33, 44, 55)
 
@@ -105,14 +96,6 @@ def test_a_bad_session_count_is_a_ledger_error() -> None:
     run = RunHistory(start.run, (start, Event(start.run, 1, SESSION, SESSION, AT[1], data)))
     with pytest.raises(LedgerError, match="session count"):
         picker_tokens(run)
-
-
-def test_refreshes_must_be_a_list_of_objects() -> None:
-    start = script()[0]
-    bad = research_set(start.run, 1, ["not an object"])
-    experiment = ExperimentHistory("mvp", (RunHistory(start.run, (start, bad)),))
-    with pytest.raises(LedgerError, match="list of objects"):
-        research_tokens(experiment)
 
 
 def test_a_history_begins_with_its_run_event() -> None:

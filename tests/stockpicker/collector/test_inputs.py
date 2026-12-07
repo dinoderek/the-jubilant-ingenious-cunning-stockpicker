@@ -19,7 +19,7 @@ from stockpicker.data.priceset import save_price_set
 from stockpicker.data.served import keyed
 from stockpicker.data.store import MarketStore
 from stockpicker.ledger.filed import FILLS, file_once
-from stockpicker.pickers.workspace import PACKAGE_PROTOCOL, WorkspaceInputs, build_workspace
+from stockpicker.pickers.workspace import PROTOCOL, WorkspaceInputs, build_workspace
 from stockpicker.research.outputs import FAILED
 from stockpicker.research.products import COMPANY_FILE
 from stockpicker.research.researchset import build_research_set
@@ -98,11 +98,7 @@ def workspace(tmp_path: Path, inputs: PackageInputs, situation: RunSituation, no
     directory = tmp_path / situation.run
     directory.mkdir()
     given = package_briefing(inputs, situation, PORTFOLIO)
-    unused = MarketStore(DataDir(tmp_path / "unused"))
-    build_workspace(
-        directory,
-        WorkspaceInputs("Pick well.\n", given, inputs.prices, notes, unused, inputs.research),
-    )
+    build_workspace(directory, WorkspaceInputs("Pick well.\n", given, notes, inputs.research))
     return directory
 
 
@@ -278,6 +274,6 @@ def test_the_packaged_protocol_says_orders_fill_at_the_next_open(
     tmp_path: Path, inputs: PackageInputs
 ) -> None:
     text = (workspace(tmp_path, inputs, run("r"), "") / "CLAUDE.md").read_text(encoding="utf-8")
-    assert text.startswith(PACKAGE_PROTOCOL)
+    assert text.startswith(PROTOCOL)
     assert "fill at the next market open" in text
     assert "fill at once" not in text

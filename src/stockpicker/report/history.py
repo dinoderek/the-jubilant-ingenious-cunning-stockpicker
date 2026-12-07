@@ -6,22 +6,19 @@ experiment is grouped under `UNNAMED`. The report never calls a market-data
 source or a model.
 
 Equity is a run's starting cash at its start, then each `valuation` event's
-total. Picker tokens are each `session` event's `tokens`. Researcher tokens are
-each `research-set` event's refreshes' `tokens`: every run of an experiment
-ticking at one instant records the same set, so a set, told apart by its
-`as_of`, counts once per experiment.
+total. Picker tokens are each `session` event's `tokens`. Research belongs to the
+universe's packages, not to a run, so the ledger holds none of its tokens.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from stockpicker.core.types import Money
 from stockpicker.ledger.events import (
-    RESEARCH_SET,
     RUN,
     SESSION,
     VALUATION,
@@ -157,33 +154,6 @@ def picker_tokens(run: RunHistory) -> dict[datetime, TokenUse]:
         use = TokenUse.read(event.data.get("tokens"), _number(event.data.get("attempts")))
         used[event.at] = used.get(event.at, TokenUse()) + use
     return used
-
-
-def research_tokens(experiment: ExperimentHistory) -> dict[datetime, TokenUse]:
-    """The experiment's researcher sessions and tokens at each tick that refreshed a
-    dossier, each research set counted once."""
-    seen: set[str] = set()
-    used: dict[datetime, TokenUse] = {}
-    sets = sorted(
-        (event for run in experiment.runs for event in run.of_kind(RESEARCH_SET)),
-        key=lambda event: event.at,
-    )
-    for event in sets:
-        fixed = str(event.data.get("as_of"))
-        refreshes = event.data.get("refreshes")
-        if fixed in seen or not refreshes:
-            continue
-        seen.add(fixed)
-        for refresh in _objects(refreshes):
-            use = TokenUse.read(refresh.get("tokens"), len(_objects(refresh.get("sessions"))))
-            used[event.at] = used.get(event.at, TokenUse()) + use
-    return used
-
-
-def _objects(value: Any) -> Sequence[Mapping[str, Any]]:
-    if not isinstance(value, list) or not all(isinstance(item, Mapping) for item in value):
-        raise LedgerError(f"expected a list of objects, got {value!r}")
-    return value
 
 
 def _count(value: Any) -> bool:
