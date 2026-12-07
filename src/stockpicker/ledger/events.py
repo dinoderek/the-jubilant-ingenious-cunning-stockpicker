@@ -198,7 +198,7 @@ def tick_event(run: str, tick: Tick, skipped: bool) -> Event:
 
 
 def snapshot_event(run: str, tick: Tick, snapshot: PriceSnapshot) -> Event:
-    """The tick's price snapshot: the prices the run is marked and filled at."""
+    """The tick's price snapshot: the prices the run is marked at."""
     prices = {symbol: str(price) for symbol, price in sorted(snapshot.prices.items())}
     data = {"as_of": format_instant(snapshot.as_of), "prices": prices}
     return Event(run, tick.sequence, SNAPSHOT, SNAPSHOT, tick.as_of, data)

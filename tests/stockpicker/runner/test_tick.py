@@ -388,8 +388,15 @@ def test_a_run_whose_picker_cannot_be_built_fails_alone(tmp_path: Path, data_dir
 
 def test_an_experiment_on_an_undefined_universe_is_refused(tmp_path: Path, data_dir: Path) -> None:
     sim = Simulation(tmp_path, data_dir)
-    with pytest.raises(RunnerError, match="names universe 'sim', which is not defined"):
-        run_due(replace(sim.inputs, universes={}))
+    sim.capture(TICKS[0] - timedelta(minutes=30))
+    sim.clock.current = TICKS[0] + timedelta(minutes=1)
+    sim.collect(TICKS[0])
+    other = replace(sim.config, name="other", universe="nowhere")
+    # Listed after a runnable experiment, it still stops the call before any run ticks.
+    inputs = replace(sim.inputs, experiments={"sim": sim.config, "other": other})
+    with pytest.raises(RunnerError, match="names universe 'nowhere', which is not defined"):
+        run_due(inputs)
+    assert all([e.tick for e in sim.events(run)] == [0] for run in sim.runs)
 
 
 def test_only_one_tick_runner_works_on_a_data_directory(tmp_path: Path, data_dir: Path) -> None:

@@ -160,20 +160,22 @@ class Report:
 def run_due(inputs: Inputs) -> Report:
     """Runs every due tick of every active run; one call at a time per data directory.
 
-    Raises RunnerError for an experiment whose universe is not given."""
+    Raises RunnerError, before any run ticks, for an experiment whose universe is not
+    given."""
     with _exclusive(inputs.data):
         # One instant for the whole call: a slow run never makes the next one late.
         now = inputs.now()
         ledger = Ledger(inputs.data)
         report = Report([], [])
         seen: set[str] = set()
-        for config in inputs.experiments.values():
-            universe = inputs.universes.get(config.universe)
-            if universe is None:
+        for config in inputs.experiments.values():  # checked before any run ticks
+            if config.universe not in inputs.universes:
                 raise RunnerError(
                     f"experiment {config.name} names universe {config.universe!r}, which is"
                     " not defined"
                 )
+        for config in inputs.experiments.values():
+            universe = inputs.universes[config.universe]
             runner = _Universe(inputs.data, ledger, universe, config.portfolio)
             for run in active_runs(ledger, config, universe):
                 if run.run not in seen:
