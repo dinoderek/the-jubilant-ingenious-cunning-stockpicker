@@ -38,10 +38,9 @@ naming it.
   follows daylight saving and late opens.
 - **Research settings.** `[research.<product>]` sets a session's model,
   effort, timeout and retries for `market_feed`, `ticker_feed`,
-  `company_file` and `reviewer`. `sources` lists the allowed kinds:
-  `filing` (company filings), `company` (company press releases and
-  investor pages) and `news` (news articles that show a publication date).
-  `feed_lookback` counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` digests the
+  `company_file` and `reviewer`. `sources` lists the allowed kinds,
+  `SOURCE_KINDS` in `src/stockpicker/universe/definition.py`. `feed_lookback`
+  counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` digests the
   settings that shape research output, so `concurrency` is left out.
 
 ## Resolved universes
@@ -76,28 +75,30 @@ for other symbols than the saved record's is refused.
 ## Packages and the collector
 
 `Collector` in `src/stockpicker/collector/collect.py` collects a universe's
-package at a tick instant by one path for today and the past; its docstring
-lists the steps. A package (`src/stockpicker/collector/package.py`) names the
+package at a tick instant by one path for today and the past. A package (`src/stockpicker/collector/package.py`) names the
 resolved universe, price set and research set; its ID is `content_id` of the
 universe's name over their IDs, and it is found by universe, instant and
 research settings' digest.
 
 - **Held symbols.** Price sets and fill prices also cover every symbol an
-  earlier package of the universe priced, so a dropped symbol stays valued and
-  sellable. It gets no research.
+  earlier saved package of the universe priced, so a dropped symbol stays
+  valued and sellable; it gets no research. So collect instants oldest first.
 - **The window.** With no package saved, an instant before now minus
   `collection_window` is refused, as is a future or off-cadence one.
+- **No frozen outage.** A member the capture could not fetch, lacking its last
+  bar by the cutoff, fails the collection.
 - **Past or current.** An instant is past once the session it fills in has
   opened: its price set ignores fetch time and its fill prices come at once.
-  The current one counts only bars fetched by the cutoff, so capture the
-  previous session before it; its fill prices are `NotYet`, with the open,
+  The current one counts only bars fetched by the cutoff, so capture members
+  and held symbols before it; its fill prices are `NotYet`, with the open,
   until they can be saved, and `Collector.fills` collects them then.
 
 ## Earnings dates
 
 `src/stockpicker/data/earnings.py` files each symbol's earnings dates as the
-source lists them today. `earnings_as_of` never returns one after the instant;
-they only judge whether a company file covers the latest reported quarter.
+source lists them today, only when they changed. `earnings_as_of` never returns
+one after the instant, and `None` for a symbol never fetched; they only judge
+whether a company file covers the latest reported quarter.
 
 ## Cutoff guard
 
@@ -107,8 +108,7 @@ researcher and reviewer sessions pass `CutoffGuard` from
 `src/stockpicker/pickers/cutoff.py`, at the session's tick instant. The
 guard reads the exact model ID from the CLI's `system` init event, which
 comes before the model is called. The session is paused from when that line
-is read until the guard decides; a refusal kills it, and nothing it wrote is
-used, whenever the refusal lands. The config's alias is never looked up.
+is read until the guard decides; a refusal kills it whenever it lands. The config's alias is never looked up.
 
 - **The table** is `src/stockpicker/pickers/models.toml`: each exact model
   ID with its published cutoff month and the page that publishes it, and the

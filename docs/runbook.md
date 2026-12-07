@@ -141,8 +141,8 @@ uv run sp package show starter-1a2b3c4d    # a package, by ID
 `sp universe show` prints the members and every instant resolved with them.
 `sp package show` prints the package's universe, its price set's held and
 missing symbols, its research set's withheld symbols and gaps with their
-reasons, and its fill prices, or "not saved yet". Both only read the data
-directory; an unknown ID exits 1.
+reasons, and its fill prices, or "not saved yet". Neither changes a record;
+an unknown ID exits 1.
 
 ## When something looks wrong
 

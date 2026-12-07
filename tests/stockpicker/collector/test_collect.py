@@ -1,5 +1,6 @@
 """The collector over a fake market source and the fake `claude`, on the real XNYS calendar."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -11,6 +12,7 @@ from stockpicker.collector.collect import Collected, CollectError, Collector, No
 from stockpicker.collector.package import find_package, package_id
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
+from stockpicker.core.types import Symbol
 from stockpicker.data.capture import Pacing
 from stockpicker.data.fills import FillPrices, find_fill_prices
 from stockpicker.data.priceset import find_price_set
@@ -22,6 +24,7 @@ from tests.conftest import write
 from tests.stockpicker.data.fakes import (
     AAPL,
     MSFT,
+    FakeEarnings,
     FakeMarket,
     FakeOpens,
     FakeSource,
@@ -202,6 +205,31 @@ def test_the_current_instant_has_no_fill_prices_before_the_open_and_gets_them_af
     assert sessions(claude) == ran
 
 
+class SlowEarnings(FakeEarnings):
+    """Earnings dates that move the fake clock on when asked, as if research ran long."""
+
+    def __init__(self, time: FakeTime, then: datetime):
+        super().__init__({})
+        self.time, self.then = time, then
+
+    def earnings_dates(self, symbols: Sequence[Symbol]) -> dict[Symbol, tuple[datetime, ...]]:
+        self.time.current = self.then
+        return super().earnings_dates(symbols)
+
+
+def test_fill_prices_go_by_the_time_after_research_not_before(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    MarketStore(data).write(source.bars.histories, THURSDAY - HOUR, "fake")
+    collected, time = collector(data, universe(tmp_path), source, THURSDAY + timedelta(minutes=5))
+    # Research starts with the earnings refresh and here runs past the open.
+    source.earnings = SlowEarnings(time, opening(THURSDAY) + timedelta(minutes=20))
+    got = collected.collect(THURSDAY)
+    assert isinstance(got.fills, FillPrices)
+    assert got.fills.session_open == opening(THURSDAY)
+
+
 def test_an_interrupted_collection_resumes_from_what_it_saved(
     tmp_path: Path, data_dir: Path, claude: FakeClaude
 ) -> None:
@@ -230,6 +258,45 @@ def test_other_research_settings_make_another_package_over_the_same_price_set(
     assert second.research_set != first.research_set
     assert second.id != first.id
     assert len(source.bars.calls) == fetched
+
+
+def test_a_member_the_capture_cannot_fetch_fails_and_saves_no_price_set_or_package(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    source.bars.fail = {0, 1, 2}  # the first try and both retries
+    collected, _ = collector(data, universe(tmp_path), source, FRIDAY_OPEN)
+    with pytest.raises(
+        CollectError,
+        match=r"could not fetch AAPL, MSFT and the store has no bar for their last session"
+        r" closing by 2026-12-01T13:30:00Z",
+    ):
+        collected.collect(TUESDAY)
+    assert not list(data.root.glob("prices/*"))
+    assert not list(data.root.glob("packages/*"))
+    assert sessions(claude) == 0
+
+    # Once the source answers, the same instant is collected whole.
+    got = collected.collect(TUESDAY)
+    prices = find_price_set(data, "small", TUESDAY)
+    assert prices is not None
+    assert prices.missing == ()
+    assert got.package.price_set == prices.id
+
+
+def test_a_held_symbol_the_source_no_longer_serves_does_not_fail_the_collection(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    definition = universe(tmp_path, msft_left="2026-12-02T00:00:00Z")
+    collected, _ = collector(data, definition, source, FRIDAY_OPEN)
+    collected.collect(TUESDAY)
+    del source.bars.histories[MSFT]
+    got = collected.collect(WEDNESDAY)
+    assert got.package.held == (MSFT,)
+    prices = find_price_set(data, "small", WEDNESDAY)
+    assert prices is not None
+    assert MSFT in prices.bars
 
 
 def test_an_instant_beyond_the_window_fails_and_writes_nothing(

@@ -9,7 +9,10 @@ cutoff, and:
 3. resolves the universe (`stockpicker.universe.builder.resolve`);
 4. fixes the price set over the members plus every symbol an earlier package of the
    universe priced (`held_before`), so a position in a dropped symbol can still be
-   valued and sold, capturing their bars first;
+   valued and sold. It captures their bars first; a member the capture could not
+   fetch and the store has no bar for, for the last session closing by the cutoff,
+   fails the collection before anything but the resolved universe is saved, so an
+   outage is never frozen into the package;
 5. refreshes the members' earnings dates, collects the tick's research products and
    builds the research set over this tick and the earlier ticks of the cadence;
 6. files the package (`stockpicker.collector.package`);
@@ -19,8 +22,14 @@ Today and the past take one path. An instant is past once the session it fills a
 has opened: its price set counts bars whatever their fetch time, and its opening
 prices are known at once. For the current instant, the price set counts only bars
 fetched by the cutoff, and the fill prices are `NotYet` until the open has printed;
-`Collector.fills` collects them later. Every step looks its record up before
-computing, so a repeat runs no session and writes nothing.
+`Collector.fills` collects them later. The collector's own capture runs after the
+cutoff, so a current instant needs the members and held symbols captured before it.
+Every step looks its record up before computing, so a repeat runs no session and
+writes nothing.
+
+Held symbols are those of the packages saved when the price set is fixed, so a
+universe's instants are collected oldest first: a price set fixed before an earlier
+instant's package lacks the symbols that package alone priced.
 """
 
 from __future__ import annotations
@@ -36,7 +45,8 @@ from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_duration, format_instant, require_utc
 from stockpicker.core.types import Symbol
-from stockpicker.data.capture import Capture, Pacing, default_start
+from stockpicker.data.adjust import Adjustment
+from stockpicker.data.capture import Capture, Pacing, default_start, latest_close
 from stockpicker.data.earnings import refresh_earnings
 from stockpicker.data.fills import FillPriceRecorder, FillPrices, PendingError, next_open
 from stockpicker.data.priceset import PriceSet, find_price_set, save_price_set
@@ -62,7 +72,8 @@ MarketFactory = Callable[[TradingCalendar], MarketSource]
 
 
 class CollectError(Exception):
-    """An instant the collector cannot collect: not a tick, not yet come, or too old."""
+    """An instant the collector cannot collect: not a tick, not yet come, too old, or
+    with members whose bars could not be fetched."""
 
 
 @dataclass(frozen=True)
@@ -123,7 +134,8 @@ class Collector:
         if package is None:
             self._within_window(tick.instant, now)
             package = self._package(tick, now)
-        return Collected(package, self._fills(tick, package.symbols, now))
+        # Research can outlast the open: fill prices go by the time they are asked for.
+        return Collected(package, self._fills(tick, package.symbols, self._pacing.now()))
 
     def fills(self, instant: datetime) -> FillPrices | NotYet:
         """The fill prices at the instant, collecting them if the open has printed.
@@ -188,21 +200,29 @@ class Collector:
             return found
         held = held_before(self._data, universe.universe, tick.instant)
         symbols = tuple(sorted({*universe.symbols, *held}))
-        self._capture(store, symbols, tick.instant, now)
+        missing = self._capture(store, symbols, tick.instant, now)
+        unfetched = [s for s in universe.symbols if s in missing and not _covered(store, s, tick)]
+        if unfetched:
+            raise CollectError(
+                f"the capture could not fetch {', '.join(unfetched)} and the store has no bar"
+                f" for their last session closing by {format_instant(tick.instant)}; nothing"
+                " was saved, collect again once the source answers"
+            )
         return save_price_set(store, universe, symbols, past=tick.past)
 
     def _capture(
         self, store: MarketStore, symbols: tuple[Symbol, ...], instant: datetime, now: datetime
-    ) -> None:
+    ) -> tuple[Symbol, ...]:
         """Fetches the symbols' bars from where the store leaves off, or the capture
-        lookback before the instant if that is earlier."""
+        lookback before the instant if that is earlier; returns the symbols it could not
+        fetch a bar of the latest closed session for."""
         settings = self._universe.capture
         start = min(
             default_start(store, symbols, now, settings.lookback), instant - settings.lookback
         )
         calendar = TradingCalendar(self._universe.calendar, start=start - _CALENDAR_MARGIN)
         capture = Capture(self._source(calendar), store, calendar, settings, self._pacing)
-        capture.run(symbols, start)
+        return capture.run(symbols, start).missing
 
     def _research(self, tick: _Tick, universe: ResolvedUniverse, now: datetime) -> ResearchSet:
         settings = self._universe.research
@@ -222,3 +242,11 @@ class Collector:
             return recorder.record(self._universe.name, tick.instant, symbols, now)
         except PendingError as error:
             return NotYet(next_open(tick.calendar, tick.instant), str(error))
+
+
+def _covered(store: MarketStore, symbol: Symbol, tick: _Tick) -> bool:
+    """Whether the store holds the symbol's bar for the last session closing by the
+    cutoff, as the price set reads it."""
+    expected = latest_close(tick.calendar, tick.instant)
+    bars = store.bars(symbol, tick.instant, Adjustment.SPLITS, ignore_fetch_time=tick.past)
+    return expected is None or (bool(bars) and bars[-1].event_time >= expected)
