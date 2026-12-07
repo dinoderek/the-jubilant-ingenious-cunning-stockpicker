@@ -47,6 +47,9 @@ def render_package(data: DataDir, package: Package) -> list[str]:
     research = find_research_set(data, package.universe, package.instant, package.settings)
     if universe is None or prices is None or research is None:
         raise CommandError(f"{package.pointer}: a record the package names is not saved")
+    found = (universe.id, prices.id, research.id)
+    if found != (package.universe_id, package.price_set, package.research_set):
+        raise CommandError(f"{package.pointer}: the saved records are not the ones it names")
     lines = [
         f"package {package.id}: {package.universe} at {at}",
         f"universe {universe.id}: {', '.join(universe.symbols)}",

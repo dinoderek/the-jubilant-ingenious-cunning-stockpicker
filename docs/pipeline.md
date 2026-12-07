@@ -82,17 +82,17 @@ and research set; its ID is `content_id` of the universe's name over theirs.
 It is found by universe, instant and research settings' digest.
 
 - **Held symbols.** Price sets and fill prices also cover every symbol an
-  earlier saved package of the universe priced, so a dropped symbol stays
-  valued and sellable, unresearched. So collect instants oldest first.
+  earlier package priced, so a dropped symbol stays valued and sellable,
+  unresearched. An instant pricing a symbol a later package lacks is refused.
 - **The window.** Unless saved, an instant before now minus
   `collection_window` is refused, as is a future or off-cadence one.
-- **Nothing frozen too early.** A member whose last bar by the cutoff the
-  price set would lack, though captured late or unfetched, fails it.
+- **Nothing frozen early.** A member lacking its last bar by the cutoff fails
+  it, unless the source answered without it (a halt).
 - **Past or current.** An instant is past once the session it fills in has
   opened: its price set ignores fetch time; fill prices come once settled.
   The current one counts only bars fetched by the cutoff, so capture members
-  and held symbols before it; its fill prices are `NotYet`, with the open,
-  until they can be saved, and `Collector.fills` collects them then.
+  and held symbols before it; its fill prices are `NotYet` until they can be
+  saved, when `Collector.fills` collects them.
 
 ## Earnings dates
 

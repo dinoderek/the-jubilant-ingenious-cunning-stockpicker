@@ -104,3 +104,14 @@ def test_a_corrupt_package_is_reported(data_dir: Path, capsys: pytest.CaptureFix
     path.write_text(path.read_text().replace('"schema":1', '"schema":99'), encoding="utf-8")
     assert sp("package", "show", saved.id) == (1, "")
     assert "not a package: unknown package schema 99" in capsys.readouterr().err
+
+
+def test_a_package_naming_other_records_is_reported(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = DataDir(data_dir)
+    saved = package(data)
+    path = data.partition_path("packages", AT)
+    path.write_text(path.read_text().replace(saved.price_set, "other-ffffffff0"), encoding="utf-8")
+    assert sp("package", "show", saved.id) == (1, "")
+    assert "the saved records are not the ones it names" in capsys.readouterr().err

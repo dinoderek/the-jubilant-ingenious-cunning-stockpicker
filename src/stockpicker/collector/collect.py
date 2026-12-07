@@ -9,12 +9,13 @@ cutoff, and:
 3. resolves the universe (`stockpicker.universe.builder.resolve`);
 4. fixes the price set over the members plus every symbol an earlier package of the
    universe priced (`held_before`), so a position in a dropped symbol can still be
-   valued and sold. It captures their bars first. A member whose bar for the last
-   session closing by the cutoff the price set would not serve fails the collection
-   before the price set is saved, when the store holds that bar fetched too late or
-   the capture could not fetch it, so neither a late capture nor an outage is frozen
-   into the package; a member the source answered without that bar, such as one
-   halted, is served without it;
+   valued and sold. It refuses an instant whose package would price a symbol a later
+   saved package does not, and captures their bars first. A member whose bar for the
+   last session closing by the cutoff the price set would not serve fails the
+   collection before the price set is saved, when the store holds that bar fetched
+   too late or the source returned nothing for the member, so neither a late capture
+   nor an outage is frozen into the package; a member the source answered without
+   that bar, such as one halted, is served without it;
 5. refreshes the members' earnings dates, collects the tick's research products and
    builds the research set over this tick and the earlier ticks of the cadence;
 6. files the package (`stockpicker.collector.package`);
@@ -32,7 +33,8 @@ writes nothing.
 
 Held symbols are those of the packages saved when the price set is fixed, so a
 universe's instants are collected oldest first: a price set fixed before an earlier
-instant's package lacks the symbols that package alone priced.
+instant's package lacks the symbols that package alone priced, and the earlier one is
+refused once that would matter.
 """
 
 from __future__ import annotations
@@ -43,7 +45,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from stockpicker.collector.package import Package, file_package, find_package, held_before
+from stockpicker.collector.package import (
+    Package,
+    file_package,
+    find_package,
+    held_before,
+    lacking_after,
+)
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_duration, format_instant, require_utc
@@ -207,30 +215,49 @@ class Collector:
             return found
         held = held_before(self._data, universe.universe, tick.instant)
         symbols = tuple(sorted({*universe.symbols, *held}))
-        missing = self._capture(store, symbols, tick.instant, now)
-        unserved = [s for s in universe.symbols if _unserved(store, s, tick, s in missing)]
+        self._in_order(tick.instant, symbols)
+        answered = self._capture(store, universe.symbols, symbols, tick.instant, now)
+        unserved = [s for s in universe.symbols if _unserved(store, s, tick, s not in answered)]
         if unserved:
             raise CollectError(
                 f"no bar of {', '.join(unserved)} for the last session closing by"
-                f" {format_instant(tick.instant)} would be served: the capture could not fetch"
-                " it, or fetched it after the cutoff; nothing was saved, collect again once"
-                " the source answers, or after the open"
+                f" {format_instant(tick.instant)} would be served: the source returned nothing"
+                " for it, or it was fetched after the cutoff; nothing was saved, collect again"
+                " once the source answers, or after the open"
             )
         return save_price_set(store, universe, symbols, past=tick.past)
 
+    def _in_order(self, instant: datetime, symbols: tuple[Symbol, ...]) -> None:
+        """Refuses an instant whose package would hold a symbol a later saved package of
+        the universe does not price, so a run could buy what it then cannot value."""
+        lacking = lacking_after(self._data, self._universe.name, instant, symbols)
+        if lacking:
+            later, gone = min(lacking.items())
+            raise CollectError(
+                f"the package at {format_instant(later)}, collected first, does not price"
+                f" {', '.join(gone)}, which {format_instant(instant)} would; collect a"
+                " universe's instants oldest first"
+            )
+
     def _capture(
-        self, store: MarketStore, symbols: tuple[Symbol, ...], instant: datetime, now: datetime
+        self,
+        store: MarketStore,
+        members: tuple[Symbol, ...],
+        symbols: tuple[Symbol, ...],
+        instant: datetime,
+        now: datetime,
     ) -> tuple[Symbol, ...]:
-        """Fetches the symbols' bars from where the store leaves off, or the capture
-        lookback before the instant if that is earlier; returns the symbols it could not
-        fetch a bar of the latest closed session for."""
+        """Fetches the symbols' bars from where the store leaves off for the members, or
+        the capture lookback before the instant if that is earlier, so a held symbol the
+        source no longer serves never pushes the start back; returns the symbols the
+        source returned bars for."""
         settings = self._universe.capture
         start = min(
-            default_start(store, symbols, now, settings.lookback), instant - settings.lookback
+            default_start(store, members, now, settings.lookback), instant - settings.lookback
         )
         calendar = TradingCalendar(self._universe.calendar, start=start - _CALENDAR_MARGIN)
         capture = Capture(self._source(calendar), store, calendar, settings, self._pacing)
-        return capture.run(symbols, start).missing
+        return capture.run(symbols, start).answered
 
     def _research(self, tick: _Tick, universe: ResolvedUniverse, now: datetime) -> ResearchSet:
         settings = self._universe.research
@@ -252,14 +279,15 @@ class Collector:
             return NotYet(next_open(tick.calendar, tick.instant), str(error))
 
 
-def _unserved(store: MarketStore, symbol: Symbol, tick: _Tick, unfetched: bool) -> bool:
+def _unserved(store: MarketStore, symbol: Symbol, tick: _Tick, unanswered: bool) -> bool:
     """Whether the price set would lack the symbol's bar for the last session closing by
-    the cutoff, though the store holds it fetched too late or the capture could not fetch
-    it."""
+    the cutoff, though the store holds it fetched too late or the source returned nothing
+    for the symbol. A symbol the source answered without that bar, such as one halted,
+    is served without it."""
     expected = latest_close(tick.calendar, tick.instant)
     if expected is None or _has(store, symbol, tick.instant, expected, tick.past):
         return False
-    return unfetched or _has(store, symbol, tick.instant, expected, True)
+    return unanswered or _has(store, symbol, tick.instant, expected, True)
 
 
 def _has(store: MarketStore, symbol: Symbol, at: datetime, close: datetime, late: bool) -> bool:

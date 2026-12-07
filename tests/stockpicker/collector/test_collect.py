@@ -9,20 +9,21 @@ from pathlib import Path
 import pytest
 
 from stockpicker.collector.collect import Collected, CollectError, Collector, NotYet
-from stockpicker.collector.package import find_package, package_id
+from stockpicker.collector.package import file_package, find_package, package_id
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import Symbol
 from stockpicker.data.capture import Pacing
 from stockpicker.data.fills import FillPrices, find_fill_prices
-from stockpicker.data.priceset import find_price_set
+from stockpicker.data.priceset import PriceSet, find_price_set
 from stockpicker.data.store import MarketStore
-from stockpicker.research.researchset import find_research_set
-from stockpicker.universe.builder import find_resolved
+from stockpicker.research.researchset import ResearchSet, find_research_set
+from stockpicker.universe.builder import ResolvedUniverse, find_resolved
 from stockpicker.universe.definition import UniverseDefinition, load_universe
 from tests.conftest import write
 from tests.stockpicker.data.fakes import (
     AAPL,
+    KO,
     MSFT,
     FakeEarnings,
     FakeMarket,
@@ -315,6 +316,77 @@ def test_a_member_the_source_has_no_bar_for_is_served_without_it(
     prices = find_price_set(data, "small", TUESDAY)
     assert prices is not None
     assert prices.bars[MSFT][-1].event_time == datetime(2026, 11, 27, 18, tzinfo=UTC)
+
+
+def test_a_halted_member_at_the_current_instant_is_served_without_its_last_bar(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    halted = datetime(2026, 12, 2, 21, tzinfo=UTC)
+    msft = source.bars.histories[MSFT]
+    source.bars.histories[MSFT] = history(*(b for b in msft.bars if b.event_time != halted))
+    MarketStore(data).write(source.bars.histories, THURSDAY - HOUR, "fake")
+    collected, _ = collector(data, universe(tmp_path), source, THURSDAY + timedelta(minutes=5))
+    collected.collect(THURSDAY)
+    prices = find_price_set(data, "small", THURSDAY)
+    assert prices is not None
+    assert prices.bars[MSFT][-1].event_time == datetime(2026, 12, 1, 21, tzinfo=UTC)
+    assert prices.bars[AAPL][-1].event_time == halted
+
+
+def test_an_earlier_instant_a_later_package_could_not_value_is_refused(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    definition = universe(tmp_path, msft_left="2026-12-02T00:00:00Z")
+    collected, _ = collector(data, definition, source, FRIDAY_OPEN)
+    collected.collect(WEDNESDAY)
+    with pytest.raises(
+        CollectError,
+        match=r"the package at 2026-12-02T13:30:00Z, collected first, does not price MSFT,"
+        r" which 2026-12-01T13:30:00Z would; collect a universe's instants oldest first",
+    ):
+        collected.collect(TUESDAY)
+    assert find_price_set(data, "small", TUESDAY) is None
+
+
+def test_an_earlier_instant_with_the_same_symbols_may_be_collected_later(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    collected, _ = collector(DataDir(data_dir), universe(tmp_path), market(), FRIDAY_OPEN)
+    collected.collect(WEDNESDAY)
+    assert collected.collect(TUESDAY).package.symbols == (AAPL, MSFT)
+
+
+def test_a_stale_held_symbol_never_pushes_the_capture_start_back(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    old = datetime(2026, 9, 1, 20, tzinfo=UTC)
+    MarketStore(data).write({KO: history(bar(old, "60"))}, old + HOUR, "fake")
+    monday = TUESDAY - timedelta(days=1)
+    universe_at = ResolvedUniverse("universes/x:1", "small", monday, "small-11111111", (AAPL,))
+    file_package(
+        data,
+        universe_at,
+        PriceSet("prices/x:1", "small", "small-11111111", monday, "small-2", (AAPL, KO), {}, ()),
+        ResearchSet(
+            "researchsets/x:1",
+            "small",
+            "small-11111111",
+            monday,
+            "s",
+            "small-3",
+            (),
+            (),
+            {},
+            (),
+            (),
+            (),
+        ),
+    )
+    collector(data, universe(tmp_path), source, FRIDAY_OPEN)[0].collect(TUESDAY)
+    assert source.bars.calls[0] == ([AAPL, KO, MSFT], TUESDAY - timedelta(days=30))
 
 
 def test_a_held_symbol_the_source_no_longer_serves_does_not_fail_the_collection(

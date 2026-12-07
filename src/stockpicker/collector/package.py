@@ -19,7 +19,10 @@ Schema 1, one record in `packages/`, filed in the partition of its instant:
     held          those of them that are not the universe's members, sorted
 
 The price set is found by universe and instant, the research set by universe,
-instant and settings: the manifest holds all three keys.
+instant and settings: the manifest holds all three keys. A package's held symbols are
+those of the packages saved before its price set, so a universe's instants are
+collected oldest first; `lacking_after` finds a later package an earlier instant
+would leave short.
 """
 
 from __future__ import annotations
@@ -115,8 +118,27 @@ def package_by_id(data: DataDir, package: str) -> Package | None:
 
 def held_before(data: DataDir, universe: str, instant: datetime) -> tuple[Symbol, ...]:
     """Every symbol a package of the universe at an earlier instant priced, sorted."""
-    earlier = (_package(f) for f in find_where(data, PACKAGES, "universe", universe))
-    return _union(p.symbols for p in earlier if p.instant < instant)
+    return _union(p.symbols for p in packages_of(data, universe) if p.instant < instant)
+
+
+def lacking_after(
+    data: DataDir, universe: str, instant: datetime, symbols: Iterable[Symbol]
+) -> dict[datetime, tuple[Symbol, ...]]:
+    """Per later package of the universe that prices none of some of `symbols`, those
+    symbols: what a package at `instant` pricing them would leave a later one unable to
+    value."""
+    wanted = set(symbols)
+    lacking: dict[datetime, tuple[Symbol, ...]] = {}
+    for package in packages_of(data, universe):
+        gone = wanted - set(package.symbols)
+        if package.instant > instant and gone:
+            lacking[package.instant] = tuple(sorted(gone))
+    return lacking
+
+
+def packages_of(data: DataDir, universe: str) -> list[Package]:
+    """Every saved package of the universe, in filing order."""
+    return [_package(f) for f in find_where(data, PACKAGES, "universe", universe)]
 
 
 def _union(groups: Iterable[Iterable[Symbol]]) -> tuple[Symbol, ...]:

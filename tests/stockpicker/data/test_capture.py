@@ -107,6 +107,7 @@ def test_dropped_symbols_are_retried_with_a_doubling_backoff_then_reported(
     assert clock.sleeps == [30.0, 60.0]
     assert report.attempts == 3
     assert report.missing == (KO,)
+    assert report.answered == (AAPL, MSFT)
     assert report.written == Written(6, 0)
     (record,) = read_jsonl(store.data.partition_path("captures", NOW))
     assert record["missing"] == ["KO"]
@@ -119,6 +120,7 @@ def test_a_symbol_missing_only_its_latest_bar_counts_as_missing(
     clock = FakeTime(NOW)
     report = capture(FakeSource(lagging), store, calendar, clock).run([AAPL, KO], START)
     assert report.missing == (KO,)
+    assert report.answered == (AAPL, KO)  # answered, though without its latest bar
     assert report.attempts == 3
     assert report.written == Written(5, 0)  # KO's two bars are written once, not per retry
 
