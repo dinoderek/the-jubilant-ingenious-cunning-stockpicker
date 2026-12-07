@@ -8,19 +8,19 @@
 | --- | --- | --- |
 | Unit | One function or module's behaviour | Plain inputs and `tmp_path`; no subprocess unless the code runs one |
 | Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch repos with a local bare remote, fake binaries, fixture data |
+| Acceptance | One behaviour end to end through `sp` | `tests/acceptance/`, via `tests/stockpicker/cli/run_harness.py` |
 | Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, run only by its extra lane |
 
-Unit and integration tests run in the `unit` and `coverage` lanes. Put a
+Unit, integration and acceptance tests run in the `unit` and `coverage` lanes. Put a
 claim in the cheapest layer that can prove it.
 
 ## Rules
 
 - **No network.** The suite runs with sockets blocked (pytest-socket, set in
-  `pyproject.toml`); a test that opens a network socket fails. Subprocesses
-  a test starts must not reach the network either: pass offline flags, such
-  as `UV_OFFLINE`.
-- **Every gate check has a failing case.** A fixture that breaks the rule
-  makes the check fail, and a clean one passes.
+  `pyproject.toml`); a test opening a socket fails. Subprocesses too: pass
+  offline flags, such as `UV_OFFLINE`.
+- **Every gate check has a failing case.** A fixture breaking the rule fails
+  the check; a clean one passes.
 - **Fakes.** Fixture bars and the fake source are in
   `tests/stockpicker/data/fakes.py`; a simulated experiment, its packages
   collected on a fake clock, in `tests/stockpicker/runner/simulated.py`; the fake `claude` in
@@ -31,7 +31,7 @@ claim in the cheapest layer that can prove it.
 - **Data stays temporary.** An autouse fixture in `tests/conftest.py` points
   `$STOCKPICKER_DATA` at a temporary directory; build no other.
 - **Fixtures are built in the test,** under `tmp_path`; one that would trip
-  a repo check itself, such as a tracker reference, is assembled from pieces.
+  a repo check, such as a tracker reference, is assembled from pieces.
 - **Determinism.** No sleeps for ordering, wall-clock assertions or
   test-order dependence; time comes from a fake clock.
 - **Git in tests** uses the identity in `tests/conftest.py`, no user config.
