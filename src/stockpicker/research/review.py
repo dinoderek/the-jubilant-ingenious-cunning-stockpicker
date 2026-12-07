@@ -120,8 +120,8 @@ drop:
 @dataclass(frozen=True)
 class Verdict:
     """The reviewer's verdict on one item: whether it is kept, with a reason if not;
-    whether its source was confirmed; and whether that was checked on the record or by
-    a fetch."""
+    whether its source was confirmed; and whether that was checked on the record, by a
+    fetch, or taken as verified."""
 
     keep: bool
     confirmed: bool

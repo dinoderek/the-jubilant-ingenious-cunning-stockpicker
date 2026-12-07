@@ -14,8 +14,8 @@ again. A confirmation counts when it was:
   confirms nothing new;
 - in an output at an earlier instant, or at this instant in an output of one of the
   products `Scope.earlier` names, those of the collection's earlier stages, whatever
-  settings wrote it; never another product of the same stage, so concurrent sessions
-  never depend on each other's timing and a replay is repeatable.
+  research settings wrote it; never another product of the same stage, so concurrent
+  sessions never depend on each other's timing and a replay is repeatable.
 
 A source matches when its URL names the same page (`stockpicker.research.evidence`
 `normalise`), and its date as written and its kind are equal.
