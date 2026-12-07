@@ -2,10 +2,11 @@
 
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
-from stockpicker.research.citations import Checked, check, sections
+from stockpicker.research.citations import Checked, Item, Kept, Source, check, sections
 from stockpicker.research.evidence import Records
 from stockpicker.research.products import NEWS
 from stockpicker.research.review import (
@@ -78,21 +79,54 @@ def test_the_prompt_numbers_the_items_the_mechanical_check_kept_with_their_sourc
     assert listed[0]["text"].startswith("- First.")
 
 
+def listed_in(task: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A prompt's records and items."""
+    head, items = task.split("\nItems:\n", 1)
+    return json.loads(head.split("\nRecords:\n", 1)[1]), json.loads(items)
+
+
 def test_the_prompt_gives_each_item_its_sources_record_or_says_it_has_none() -> None:
     items = items_of(checked())
     task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, RECORDS)
-    listed = json.loads(task.split("\nItems:\n", 1)[1])
-    assert [row["recorded"] for row in listed] == [
-        "Published 2026-11-30 by Example News.",
-        None,
-        "A company release of 2026-11-28 10:00 UTC.",
+    records, listed = listed_in(task)
+    assert records == [
+        {
+            "record": 1,
+            "url": "https://example.com/a",
+            "text": "Published 2026-11-30 by Example News.",
+        },
+        {
+            "record": 2,
+            "url": "https://example.com/d",
+            "text": "A company release of 2026-11-28 10:00 UTC.",
+        },
     ]
+    assert [row["record"] for row in listed] == [1, None, 2]
     assert given_records(items, RECORDS) == [True, False, True]
     assert given_records(items, Records()) == [False] * 3
+    assert listed_in(prompt("AAPL ticker feed", CUTOFF, ("news",), items, Records()))[0] == []
     words = " ".join(task.split())
-    assert "or null if it has none" in words
-    assert "Only when `recorded` is null, or does not show them, open the cited page" in words
-    assert "`record` if on `recorded` alone, `fetch` if you opened a page" in words
+    assert "the number of its url's record, or null if it has none" in words
+    assert "Only when its record is null, or does not show them, open the cited page" in words
+    assert "`record` if on its record alone, `fetch` if you opened a page" in words
+
+
+def test_a_record_cited_by_several_items_is_listed_once_as_written() -> None:
+    url = "https://example.com/a"
+    items = [
+        Kept(
+            Item(NEWS, f"- {n}. [source: news 2026-11-30 {url}]"), Source("news", "2026-11-30", url)
+        )
+        for n in ("One", "Two")
+    ]
+    records = Records([{"url": url + "/", "text": "Société Générale, 30 novembre 2026"}])
+    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, records)
+    listed_records, listed = listed_in(task)
+    assert listed_records == [
+        {"record": 1, "url": url, "text": "Société Générale, 30 novembre 2026"}
+    ]
+    assert [row["record"] for row in listed] == [1, 1]
+    assert task.count("Société Générale") == 1
 
 
 def test_the_prompt_lets_a_filing_be_dated_by_its_filing_index_and_no_other_page() -> None:

@@ -2,13 +2,15 @@
 
 A researcher's stream-json events hold each web fetch it made, with its URL, and
 the fetch tool's result (`stockpicker.research.toolcalls`). The tool wrote that
-result, not the researcher, so the reviewer may judge a cited source on it.
-`recorded` keeps, for each URL the session fetched, the text of its last fetch
-whose result was not an error and not empty, cut to `CAP` characters with
-`CUT` appended. A URL whose every fetch failed has no record. As record data,
-in the order each URL was first fetched:
+result from the page, answering what the researcher asked of it; the researcher
+did not write it, so the reviewer may judge a cited source on it. `recorded`
+keeps, for each URL the session fetched, its last fetch whose result was not an
+error and not empty: what the fetch was asked, and its result, cut to `CAP`
+characters with `CUT` appended. A URL whose every fetch failed has no record. As
+record data, in the order each URL was first fetched:
 
-    [{"url": "<the URL as fetched>", "text": "<the fetch tool's result>"}]
+    [{"url": "<the URL as fetched>", "prompt": "<what the fetch was asked>",
+      "text": "<the fetch tool's result>"}]
 
 A cited URL matches a fetched one when both normalise alike (`normalise`): the
 scheme (`http` or `https`), case of the host, a leading `www.`, a default port, a
@@ -39,7 +41,12 @@ def recorded(events: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
         key = normalise(url)
         order.setdefault(key)
         if not call.error and call.result is not None and call.result.strip():
-            found[key] = {"url": url.strip(), "text": _capped(call.result.strip())}
+            asked = call.input.get("prompt")
+            found[key] = {
+                "url": url.strip(),
+                "prompt": asked if isinstance(asked, str) else "",
+                "text": _capped(call.result.strip()),
+            }
     return [found[key] for key in order if key in found]
 
 

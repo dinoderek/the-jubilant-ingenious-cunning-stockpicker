@@ -321,7 +321,7 @@ def judge(
     for item in review_items(argv)[:only]:
         reason = dropping(item["id"])
         confirmed = reason != UNDATED
-        on_record = claimed or (item["recorded"] is not None and confirmed)
+        on_record = claimed or (item["record"] is not None and confirmed)
         if not on_record:
             fetched(item["url"], "fake: the page")
         source, checked = (

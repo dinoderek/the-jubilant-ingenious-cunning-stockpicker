@@ -12,12 +12,13 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.research.bar import NO_FILE
 from stockpicker.research.collect import Products, collect_products
 from stockpicker.research.outputs import FAILED, REFUSED, REJECTED, SAVED
-from tests.stockpicker.pickers.fake_claude import PAGE, review_items
+from tests.stockpicker.pickers.fake_claude import PAGE
 from tests.stockpicker.research.test_collect import (
     AAPL,
     FEEDS,
     MSFT,
     fake,
+    records_given,
     subjects,
     tally,
     tick,
@@ -32,9 +33,11 @@ def test_the_reviewer_fetches_only_the_pages_the_researcher_has_no_record_of(
     # The failed fetch left no record; the other, fetched as another form of its cited
     # URL, is matched to it.
     page = PAGE.format(day="2026-11-30")
-    assert feed["evidence"] == [{"url": "https://www.example.com/fact2/", "text": page}]
+    assert feed["evidence"] == [
+        {"url": "https://www.example.com/fact2/", "prompt": "fake: the date", "text": page}
+    ]
     (call,) = (c for c in claude.review_calls() if c["subject"] == FEEDS[1])
-    assert [item["recorded"] for item in review_items(call["argv"])] == [None, page]
+    assert records_given(call["argv"]) == [None, page]
     assert feed["rounds"] == [tally(2, 0, on_record=1, fetched=1)]
     assert [(v["url"], v["checked"]) for v in feed["verdicts"]] == [
         ("https://example.com/fact", "fetch"),

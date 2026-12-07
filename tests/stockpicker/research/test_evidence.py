@@ -12,7 +12,7 @@ PAGE = "Published 2026-11-30 by Example News: Apple said..."
 
 
 def fetch(key: str, url: Any, content: Any, **extra: Any) -> list[dict[str, Any]]:
-    return [use(key, FETCH, url=url, prompt="the date"), answer(key, content, **extra)]
+    return [use(key, FETCH, url=url, prompt=f"the date of {key}"), answer(key, content, **extra)]
 
 
 def test_each_fetched_url_keeps_its_result_in_the_order_first_fetched() -> None:
@@ -24,8 +24,8 @@ def test_each_fetched_url_keeps_its_result_in_the_order_first_fetched() -> None:
         use("w", "Write", file_path="feed.md", content="https://example.com/c"),
     ]
     assert recorded(events) == [
-        {"url": "https://example.com/a", "text": PAGE},
-        {"url": "https://example.com/b", "text": "Page b, 2026-11-29."},
+        {"url": "https://example.com/a", "prompt": "the date of a", "text": PAGE},
+        {"url": "https://example.com/b", "prompt": "the date of b", "text": "Page b, 2026-11-29."},
     ]
     assert recorded([]) == []
 
@@ -34,12 +34,12 @@ def test_a_url_fetched_twice_keeps_its_last_good_result_at_its_first_place() -> 
     events = [
         *fetch("a1", "https://example.com/a", "First look."),
         *fetch("b", "https://example.com/b", "Page b."),
-        *fetch("a2", "https://www.example.com/a/", "Second look, dated 2026-11-30."),
+        *fetch("a2", "https://www.example.com/a/", "Second look."),
         *fetch("a3", "https://example.com/a", "Request failed with status code 503", is_error=True),
     ]
     assert recorded(events) == [
-        {"url": "https://www.example.com/a/", "text": "Second look, dated 2026-11-30."},
-        {"url": "https://example.com/b", "text": "Page b."},
+        {"url": "https://www.example.com/a/", "prompt": "the date of a2", "text": "Second look."},
+        {"url": "https://example.com/b", "prompt": "the date of b", "text": "Page b."},
     ]
 
 
@@ -52,6 +52,11 @@ def test_a_fetch_that_failed_or_returned_nothing_leaves_no_record() -> None:
         use("e", FETCH, url="https://example.com/e"),
     ]
     assert recorded(events) == []
+
+
+def test_a_fetch_with_no_prompt_is_recorded_as_asked_nothing() -> None:
+    events = [use("a", FETCH, url="https://example.com/a"), answer("a", PAGE)]
+    assert recorded(events) == [{"url": "https://example.com/a", "prompt": "", "text": PAGE}]
 
 
 def test_a_long_result_is_cut_to_the_cap() -> None:

@@ -35,8 +35,9 @@ rounds' `recorded`, `on_record` and `fetched`, still loads, and so does a schema
                  reviewer judged; of those, the ones given a record of their source, and
                  the ones whose source it checked on the record alone or by a fetch
     evidence     what the last round's researcher session, the one that wrote the
-                 product, fetched: [{url, text}], one per URL, each the fetch tool's
-                 result, capped (`stockpicker.research.evidence`); empty if it wrote none
+                 product, fetched: [{url, prompt, text}], one per URL, what the fetch
+                 was asked and the fetch tool's result, capped
+                 (`stockpicker.research.evidence`); empty if it wrote none
     verdicts     the reviewer's verdict on each item of the last round, in item order:
                  {section, kind, published, url, source, checked, verdict}: `source`
                  `confirmed` or `unconfirmed`, `checked` `record` or `fetch`, `verdict`

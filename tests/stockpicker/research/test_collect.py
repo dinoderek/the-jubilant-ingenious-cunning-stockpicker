@@ -1,5 +1,6 @@
 """One tick's research products, with the fake `claude` writing each product."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,7 +41,7 @@ from stockpicker.research.researcher import TURN_LIMITED, Attempt
 from stockpicker.universe.builder import ResolvedUniverse
 from stockpicker.universe.definition import Budget, load_universe
 from tests.stockpicker.data.fakes import FakeEarnings
-from tests.stockpicker.pickers.fake_claude import FETCHES, PAGE, SEARCHES, review_items
+from tests.stockpicker.pickers.fake_claude import FETCHES, PAGE, SEARCHES
 from tests.stockpicker.pickers.fake_claude_install import FakeClaude, Settings, install
 
 REPO = Path(__file__).resolve().parents[3]
@@ -73,6 +74,14 @@ def tally(
         "on_record": on_record,
         "fetched": fetched,
     }
+
+
+def records_given(argv: list[str]) -> list[str | None]:
+    """The record each item of a reviewer prompt points to, in item order."""
+    head, items = argv[argv.index("--print") + 1].split("\nItems:\n", 1)
+    listed = json.loads(head.split("\nRecords:\n", 1)[1])
+    records = {row["record"]: row["text"] for row in listed}
+    return [records.get(item["record"]) for item in json.loads(items)]
 
 
 def fake(
@@ -123,7 +132,9 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     )
     assert aapl["rounds"] == [tally(6, 0, on_record=6)]
     page = PAGE.format(day="2026-11-30")
-    assert aapl["evidence"] == [{"url": "https://example.com/fact", "text": page}]
+    assert aapl["evidence"] == [
+        {"url": "https://example.com/fact", "prompt": "fake: the date", "text": page}
+    ]
     confirmed = {"source": "confirmed", "checked": "record", "verdict": "keep"}
     assert aapl["verdicts"] == [
         {"section": heading, **SOURCE, **confirmed} for heading in COMPANY_SECTIONS
@@ -159,7 +170,7 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     for call in claude.review_calls():
         task = call["argv"][call["argv"].index("--print") + 1]
         assert format_instant(CUTOFF) in task
-        assert [item["recorded"] for item in review_items(call["argv"])] == [page] * call["items"]
+        assert records_given(call["argv"]) == [page] * call["items"]
         assert "--max-turns" not in call["argv"]
         assert call["argv"][call["argv"].index("--tools") + 1] == "WebFetch,Read,Write"
 

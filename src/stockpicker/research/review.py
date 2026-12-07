@@ -3,9 +3,10 @@
 A reviewer session is the researcher's lean launch (`stockpicker.pickers.session`)
 with its own tools, `TOOLS`: web fetch and file tools only, past the cutoff guard,
 in a fresh, empty workspace. Its whole task is the print prompt (`prompt`): the
-items the mechanical check kept, numbered, each with its cited source and, as
-`recorded`, what the research session's own web fetch of that URL returned
-(`stockpicker.research.evidence`), or null. It confirms each item's source: that
+items the mechanical check kept, numbered, each with its cited source and the
+number of its URL's record, or null, and the records, each listed once: what
+the research session's own web fetch of that URL returned
+(`stockpicker.research.evidence`). It confirms each item's source: that
 the page, or a filing's index, shows the cited publication date, at or before
 the cutoff, and is the cited kind of source. It judges that on the record when
 the record shows the date and the kind, and opens the page with web fetch only
@@ -36,7 +37,7 @@ from typing import Any
 
 from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import Checked, Drop, Kept
-from stockpicker.research.evidence import Records
+from stockpicker.research.evidence import Records, normalise
 from stockpicker.research.products import KIND_TEXT
 
 REVIEW_VERSION = 3
@@ -49,6 +50,7 @@ CONFIRMED, UNCONFIRMED = "confirmed", "unconfirmed"
 RECORD, FETCH = "record", "fetch"
 FLAGGED = "the reviewer flagged it: "
 ITEMS_MARKER = "Items:"
+RECORDS_MARKER = "Records:"
 PRODUCT_MARKER = "Product: "
 
 PROMPT = """\
@@ -58,10 +60,12 @@ published at or before it, and must never reflect anything that happened later.
 
 {product}{title}
 
-Below are the items of that product, each with the source it cites as `kind`,
-`published` (the publication date it claims) and `url`, and `recorded`: what
-the researcher's own web fetch of that url returned, written by the fetch tool,
-not the researcher, or null if it has none. For every item, check its source:
+Below are the records of the researcher's own web fetches, each what the
+fetch tool returned for a url, written from the page to answer what the
+researcher asked of it, then the items of that product. Each item has the
+source it cites as `kind`, `published` (the publication date it claims) and
+`url`, and `record`: the number of its url's record, or null if it has none.
+For every item, check its source:
 
 1. The page shows its publication date, and that date is the cited date, at or
    before the cutoff. A filing's document often shows no date; its filing index
@@ -72,12 +76,12 @@ not the researcher, or null if it has none. For every item, check its source:
 2. The source is of the cited kind, one of:
 {kinds}
 
-Judge both on `recorded` when it shows the page's publication date and enough
-of the page to tell its kind. Only when `recorded` is null, or does not show
-them, open the cited page with web fetch, or a cited filing's index, and judge
-on what the page shows; a page that cannot be opened or shows no date fails.
-The source is `confirmed` if both hold, else `unconfirmed`. Say how you checked
-it: `record` if on `recorded` alone, `fetch` if you opened a page.
+Judge both on the item's record when it shows the page's publication date and
+enough of the page to tell its kind. Only when its record is null, or does not
+show them, open the cited page with web fetch, or a cited filing's index, and
+judge on what the page shows; a page that cannot be opened or shows no date
+fails. The source is `confirmed` if both hold, else `unconfirmed`. Say how you
+checked it: `record` if on its record alone, `fetch` if you opened a page.
 
 3. Then check the item's wording: it uses no hindsight, nothing that could
    only be known after the cutoff, such as a later outcome, a later event or a
@@ -93,6 +97,9 @@ drop:
 
 {{"items": [{{"id": 1, "source": "confirmed", "checked": "record", "verdict": "keep"}}, \
 {{"id": 2, "source": "unconfirmed", "checked": "fetch", "verdict": "drop", "reason": "..."}}]}}
+
+{records_marker}
+{records}
 
 {marker}
 {items}
@@ -133,25 +140,28 @@ def prompt(
     records: Records,
 ) -> str:
     """The session's whole task: review `items` of the product titled `title`, cited
-    against `allowed` source kinds, as of `cutoff`, each with its source's record."""
-    listed = [
-        {
-            "id": number,
-            "section": kept.item.section,
-            "text": kept.item.text,
-            **kept.source.to_data(),
-            "recorded": records.of(kept.source.url),
-        }
-        for number, kept in enumerate(items, start=1)
-    ]
+    against `allowed` source kinds, as of `cutoff`, each pointing to its source's
+    record, each record listed once."""
+    numbers: dict[str, int] = {}
+    listed_records: list[dict[str, object]] = []
+    listed: list[dict[str, object]] = []
+    for number, kept in enumerate(items, start=1):
+        text, key = records.of(kept.source.url), normalise(kept.source.url)
+        if text is not None and key not in numbers:
+            numbers[key] = len(numbers) + 1
+            listed_records.append({"record": numbers[key], "url": kept.source.url, "text": text})
+        item = {"id": number, "section": kept.item.section, "text": kept.item.text}
+        listed.append({**item, **kept.source.to_data(), "record": numbers.get(key)})
     return PROMPT.format(
         cutoff=format_instant(cutoff),
         product=PRODUCT_MARKER,
         title=title,
         kinds="\n".join(f"   - {KIND_TEXT[kind]}" for kind in allowed),
         output=OUTPUT,
+        records_marker=RECORDS_MARKER,
+        records=json.dumps(listed_records, indent=2, ensure_ascii=False),
         marker=ITEMS_MARKER,
-        items=json.dumps(listed, indent=2),
+        items=json.dumps(listed, indent=2, ensure_ascii=False),
     )
 
 

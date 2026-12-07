@@ -24,7 +24,7 @@
    claims a record an item was not given is tried again like any researcher
    output. `REVIEW_VERSION` versions the prompt; change it with its text.
 
-A flagged item is a dropA flagged item is a drop, recorded after the mechanical drops as `the reviewer
+A flagged item is a drop, recorded after the mechanical drops as `the reviewer
 flagged it: <reason>`. A product with nothing left after the mechanical check
 goes to no reviewer.
 
@@ -49,12 +49,14 @@ and fetches only when that falls short.
 - **The record** is the fetch tool's own result for a URL, read from the
   events of the session that wrote the reviewed product, never text the
   researcher wrote (`src/stockpicker/research/evidence.py`): the last
-  successful fetch of each URL, capped in length. A failed fetch leaves none.
+  successful fetch of each URL, capped in length, kept with what the fetch was
+  asked. A failed fetch leaves none. The prompt lists each record once, and
+  each item names its record or none.
 - **Matching.** A cited URL finds the record of a fetched one that names the
   same page: scheme, host case, `www.`, a default port, a trailing slash and a
   fragment are ignored; path and query are not.
 - **When it fetches.** An item with no record, or whose record does not show
-  the cited date and kind, has its page opened as before. Every rule above
+  the cited date and kind, has its cited page opened, or a filing's index. Every rule above
   holds whichever evidence it judged on.
 - **Kept on the output:** the last round's records and the reviewer's verdict
   on each item, source included, and per round how many items had a record,
