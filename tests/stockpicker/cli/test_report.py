@@ -130,6 +130,17 @@ def test_report_after_simulated_ticks_of_three_repeats_and_baselines(
     assert equity[0].split() == ["as", "of", *repeats, index, random]
     tokens = [row.split() for row in details[details.index("tokens") + 2 :]]
     assert {row[1] for row in tokens} == set(repeats)
+    assert [row.split()[0] for row in equity[1:4]] == [
+        "2026-11-30T20:00:00Z",
+        "2026-12-01T13:30:00Z",
+        "2026-12-02T13:30:00Z",
+    ]
+    assert equity[1].split()[1:] == ["100000.00"] * 5
+    assert equity[2].split()[1:] == ["100000.00"] * 5
+    assert equity[4].split()[0] == "return"
+    assert [row[:3] for row in tokens if row[0] != "total"][:3] == [
+        ["2026-12-01T13:30:00Z", run, "1"] for run in repeats
+    ]
 
 
 def test_report_groups_and_selects_the_simulated_results(tmp_path: Path, data_dir: Path) -> None:

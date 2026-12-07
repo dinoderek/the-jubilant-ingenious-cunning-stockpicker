@@ -36,7 +36,8 @@ means, needs a new `SCHEMA_VERSION`. Its module docstring holds every column.
 - **Tokens.** A row counts its tick's picker sessions: fresh input, output,
   cache writes and reads, summed. Research is shared by every run, so
   `research_sets.tokens` counts the sessions of the research outputs filed for
-  its universe and instant, retries and reviews included; `rejected` counts the
+  its universe and instant, whatever research settings filed them, retries and
+  reviews included; `rejected` counts the
   set's outputs rejected for losing too many items.
 - **Run events** without a field the pipeline writes get defaults (picker =
   run ID, repeat 1, live); a field of the wrong type is a `LedgerError`.
@@ -50,8 +51,10 @@ columns (`COLUMNS`; default `DEFAULT_BY`).
   share a row and baselines sit beside the pickers in their own rows.
 - **A run's figure** in a group is the return of its latest priced row in it.
   The group shows the lowest, median and highest figure over its runs, which
-  are the repeats of a picker configuration under the default grouping. Group
-  by `instant` for the spread at each instant.
+  are the repeats of a picker configuration under the default grouping, and
+  `runs` counts those with a priced row. Runs last priced at different instants
+  are compared at those instants. Group by `instant` for the spread at each
+  instant.
 - **Where** `column=value`, `a,b` for either; each column once, all must match.
 - **Details.** With neither option the report also shows each experiment's
   `equity` and `tokens` tables, which read run histories (`history.py`) and

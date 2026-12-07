@@ -17,15 +17,19 @@ columns and `spread_table` shows each group's lowest, median and highest return.
   by `instant`, its return at that instant. Its repeats make the group's runs, over
   which the lowest, median (the mean of the middle two for an even number) and
   highest are taken. A group where no run was priced shows no figures.
+- **Runs** counts the group's runs with a priced row; a run never priced is not counted.
+- **Order.** Numbers inside a cell sort by value.
 - **Tokens** are the group's rows' `tokens`, summed.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from statistics import median
+from typing import Any
 
 from stockpicker.report.registry import Table
 from stockpicker.report.results import ResultRow
@@ -123,12 +127,19 @@ def spread(rows: Sequence[ResultRow], by: Sequence[str]) -> list[Group]:
     return sorted(groups, key=lambda g: _order(g, first))
 
 
-def _order(
-    group: Group, first: Sequence[bool]
-) -> tuple[tuple[str, ...], bool, tuple[str, ...], str]:
-    lead = tuple(text for text, is_first in zip(group.by, first, strict=True) if is_first)
-    rest = tuple(text for text, is_first in zip(group.by, first, strict=True) if not is_first)
+def _order(group: Group, first: Sequence[bool]) -> tuple[Any, ...]:
+    lead = tuple(_natural(t) for t, is_first in zip(group.by, first, strict=True) if is_first)
+    rest = tuple(_natural(t) for t, is_first in zip(group.by, first, strict=True) if not is_first)
     return lead, group.baseline, rest, group.mode
+
+
+def _natural(text: str) -> tuple[tuple[int, int, str], ...]:
+    """A sort key that orders the numbers in a cell by value: repeat 2 before repeat 10."""
+    return tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        for part in re.split(r"(\d+)", text)
+        if part
+    )
 
 
 def _group(key: tuple[tuple[str, ...], str, bool], rows: Sequence[ResultRow]) -> Group:

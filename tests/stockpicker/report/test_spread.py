@@ -157,3 +157,8 @@ def test_a_return_is_a_signed_percentage_to_the_hundredth() -> None:
         "+0.00%",
         "+12.35%",
     ]
+
+
+def test_numbers_in_a_cell_sort_by_value(rows: list[ResultRow]) -> None:
+    many = [replace(r, run=f"r{n}", repeat=n) for n in (10, 2, 1) for r in rows[:1]]
+    assert [g.by for g in spread(many, ("repeat",))] == [("1",), ("2",), ("10",)]
