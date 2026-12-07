@@ -126,3 +126,25 @@ class FakeEarnings:
     def earnings_dates(self, symbols: Sequence[Symbol]) -> dict[Symbol, tuple[datetime, ...]]:
         self.calls.append(list(symbols))
         return {symbol: self.dates[symbol] for symbol in symbols if self.dates.get(symbol)}
+
+
+class FakeMarket:
+    """A fake source of bars, opening prices and earnings dates in one, as Yahoo is."""
+
+    name = "fake"
+
+    def __init__(self, bars: FakeSource, opens: FakeOpens, earnings: FakeEarnings | None = None):
+        self.bars = bars
+        self.opens = opens
+        self.earnings = earnings or FakeEarnings({})
+
+    def fetch(self, symbols: Sequence[Symbol], start: datetime) -> dict[Symbol, SymbolHistory]:
+        return self.bars.fetch(symbols, start)
+
+    def opening_prices(
+        self, symbols: Sequence[Symbol], session_open: datetime
+    ) -> dict[Symbol, Decimal]:
+        return self.opens.opening_prices(symbols, session_open)
+
+    def earnings_dates(self, symbols: Sequence[Symbol]) -> dict[Symbol, tuple[datetime, ...]]:
+        return self.earnings.earnings_dates(symbols)

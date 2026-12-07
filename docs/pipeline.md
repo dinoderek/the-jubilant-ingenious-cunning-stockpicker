@@ -1,6 +1,6 @@
 # Pipeline
 
-> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the reviewer and research sets (`review.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
+> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, packages and the collector, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the reviewer and research sets (`review.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
 
 ## Content IDs
 
@@ -48,44 +48,56 @@ naming it.
 
 The builder (`src/stockpicker/universe/builder.py`) answers which symbols
 were in a universe at an instant, behind the `Builder` interface; the
-membership file's builder is one implementation. Each answer is one JSON
-line in `universes/` in the data directory, filed in the partition of its
-instant; its schema is in the builder's docstring.
-
-A lookup by universe and instant reads only that partition. The ID is
-`content_id` of the name and the sorted symbols, so instants with the same
-members share it.
+membership file's builder is one implementation. The ID is `content_id` of
+the name and the sorted symbols, so instants with the same members share it.
 
 ## Price sets and fill prices
 
 A price set (`src/stockpicker/data/priceset.py`) is the prices a tick serves: the
 latest `HISTORY_BARS` bars of each symbol whose session closed by the cutoff, the
-resolved universe's instant, split-adjusted as of it. The caller passes the symbol
-list, and says whether the instant is past: a past instant reads bars whatever
-their fetch time, the current one only those fetched by the cutoff. Its ID is
+resolved universe's instant, split-adjusted as of it, over the symbols the caller
+passes; a past instant (below) ignores fetch time. Its ID is
 `content_id` of the universe's name over the universe ID, the instant, the
-symbols and the bars. A symbol with no bar is listed as missing. The record stores what it
-served, so a replay never refetches, and its schema is in the module's docstring.
+symbols and the bars. A symbol with no bar is listed as missing. The record stores
+what it served, so a replay never refetches.
 
 Fill prices (`src/stockpicker/data/fills.py`) hold the opening price of the first
 session opening after the instant, as traded, per symbol, and list a symbol
-without one. They are keyed by universe and instant, with no ID. Nothing is
-saved before the session has opened, or when no symbol has an open, and a gap
-is saved only `SETTLE` after the open: a symbol still waiting for its print is
-never saved as missing, and a failed fetch raises instead of reading as one. A
-picker never reads them at the tick they serve.
+without one. They are keyed by universe and instant, with no ID. Until
+`SETTLE` after the open, a symbol may still be waiting for its print, so
+nothing is saved while any lacks one (`PendingError`); after it, a gap is saved,
+unless no symbol has an open. A failed fetch raises instead of reading as a gap.
+A picker never reads them at the tick they serve.
 
 Both are filed once and found by universe and instant before any work is done,
 so a repeat writes nothing and a saved record wins over a changed store; a repeat
 for other symbols than the saved record's is refused.
 
+## Packages and the collector
+
+`Collector` in `src/stockpicker/collector/collect.py` collects a universe's
+package at a tick instant by one path for today and the past; its docstring
+lists the steps. A package (`src/stockpicker/collector/package.py`) names the
+resolved universe, price set and research set; its ID is `content_id` of the
+universe's name over their IDs, and it is found by universe, instant and
+research settings' digest.
+
+- **Held symbols.** Price sets and fill prices also cover every symbol an
+  earlier package of the universe priced, so a dropped symbol stays valued and
+  sellable. It gets no research.
+- **The window.** With no package saved, an instant before now minus
+  `collection_window` is refused, as is a future or off-cadence one.
+- **Past or current.** An instant is past once the session it fills in has
+  opened: its price set ignores fetch time and its fill prices come at once.
+  The current one counts only bars fetched by the cutoff, so capture the
+  previous session before it; its fill prices are `NotYet`, with the open,
+  until they can be saved, and `Collector.fills` collects them then.
+
 ## Earnings dates
 
-`src/stockpicker/data/earnings.py` files each symbol's earnings dates, reported
-and scheduled, as the source lists them today, only when they differ from the
-newest record. `earnings_as_of` returns the dates at or before an instant and
-never a later one; they only judge whether a company file covers the latest
-reported quarter. `None` means the symbol was never fetched.
+`src/stockpicker/data/earnings.py` files each symbol's earnings dates as the
+source lists them today. `earnings_as_of` never returns one after the instant;
+they only judge whether a company file covers the latest reported quarter.
 
 ## Cutoff guard
 

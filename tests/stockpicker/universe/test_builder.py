@@ -11,6 +11,7 @@ from stockpicker.core.types import Symbol, parse_symbol
 from stockpicker.universe.builder import (
     MembershipBuilder,
     find_resolved,
+    resolutions,
     resolve,
     universe_id,
 )
@@ -76,6 +77,9 @@ def test_an_unchanged_list_reuses_the_id_and_a_changed_list_gives_a_new_one(
     assert monday.pointer != tuesday.pointer
     assert wednesday.symbols == ("AAPL", "KO", "MSFT")
     assert wednesday.id != tuesday.id
+    assert resolutions(data, monday.id) == (monday, tuesday)
+    assert resolutions(data, wednesday.id) == (wednesday,)
+    assert resolutions(data, "small-00000000") == ()
 
 
 def test_each_universe_has_its_own_record_at_an_instant(tmp_path: Path) -> None:

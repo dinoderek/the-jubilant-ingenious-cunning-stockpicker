@@ -9,7 +9,13 @@ from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Symbol
-from stockpicker.data.fills import SETTLE, FillPriceRecorder, find_fill_prices, next_open
+from stockpicker.data.fills import (
+    SETTLE,
+    FillPriceRecorder,
+    PendingError,
+    find_fill_prices,
+    next_open,
+)
 from stockpicker.data.served import ServedError
 from stockpicker.data.source import SourceError
 from tests.stockpicker.data.fakes import AAPL, KO, MSFT, OPEN_30, FakeOpens
@@ -93,7 +99,7 @@ def test_nothing_is_saved_before_the_session_has_opened(
     tmp_path: Path, calendar: TradingCalendar
 ) -> None:
     fills, source = recorder(tmp_path, calendar)
-    with pytest.raises(ServedError, match="has not opened"):
+    with pytest.raises(PendingError, match="has not opened"):
         fills.record("small", TICK, [AAPL], OPEN_30 - timedelta(seconds=1))
     assert source.calls == []
     assert find_fill_prices(DataDir(tmp_path), "small", TICK) is None
@@ -103,8 +109,12 @@ def test_nothing_is_saved_when_no_symbol_has_an_open(
     tmp_path: Path, calendar: TradingCalendar
 ) -> None:
     fills, _ = recorder(tmp_path, calendar, opens={KO: Decimal(60)})
-    with pytest.raises(ServedError, match="no symbol has an opening price"):
+    # Before the open has settled, none may have printed yet; after it, that is a failure.
+    with pytest.raises(PendingError, match="2 symbols have no opening price yet"):
         fills.record("small", TICK, [AAPL, MSFT], NOW)
+    with pytest.raises(ServedError, match="no symbol has an opening price") as raised:
+        fills.record("small", TICK, [AAPL, MSFT], SETTLED)
+    assert not isinstance(raised.value, PendingError)
     assert find_fill_prices(DataDir(tmp_path), "small", TICK) is None
     assert not (DataDir(tmp_path).root / "fills").exists() or not any(
         (DataDir(tmp_path).root / "fills").iterdir()
@@ -127,7 +137,7 @@ def test_a_gap_is_not_saved_until_the_open_has_settled(
     tmp_path: Path, calendar: TradingCalendar
 ) -> None:
     fills, source = recorder(tmp_path, calendar)
-    with pytest.raises(ServedError, match="1 symbols have no opening price yet"):
+    with pytest.raises(PendingError, match="1 symbols have no opening price yet"):
         fills.record("small", TICK, [AAPL, KO], SETTLED - timedelta(seconds=1))
     assert find_fill_prices(DataDir(tmp_path), "small", TICK) is None
     # A symbol that printed meanwhile makes the record whole, with nothing missing.

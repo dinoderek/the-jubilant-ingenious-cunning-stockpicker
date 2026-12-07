@@ -2,23 +2,27 @@
 resolved universes in `universes/`, price sets in `prices/`, fill prices in `fills/`,
 earnings dates in `earnings/`, models' claimed cutoffs in `claims/`
 (`stockpicker.pickers.cutoff`), research outputs in `research/`
-(`stockpicker.research.outputs`), and research sets in `researchsets/`
-(`stockpicker.research.researchset`).
+(`stockpicker.research.outputs`), research sets in `researchsets/`
+(`stockpicker.research.researchset`), and packages in `packages/`
+(`stockpicker.collector.package`).
 
 A record too big for a ledger event, or shared by many runs, is filed, and an
 event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record
 is appended to the partition of the instant it is filed under (a transcript's
 tick as-of, a dossier's creation, a universe's, price set's, fill prices' or research
-output's or research set's instant, an earnings record's fetch), and added to the
+output's, research set's or package's instant, an earnings record's fetch), and added to the
 SQLite index in the same step, so the index stays current. Lines are only ever
 appended, so a pointer never moves.
 
 A record keyed by its inputs is filed once (`file_once`): a stage looks it up
 by those inputs in the partition of its instant, and files it only if absent.
+`find_where` finds records of a kind by a top-level field across every partition,
+through the index.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -37,6 +41,7 @@ FILLS = "fills"
 EARNINGS = "earnings"
 RESEARCH = "research"
 RESEARCH_SETS = "researchsets"
+PACKAGES = "packages"
 
 Match = Callable[[Mapping[str, Any]], bool]
 """Tells whether a filed record is the one a lookup wants."""
@@ -81,6 +86,26 @@ def find_all(data: DataDir, kind: str, at: datetime, match: Match) -> list[Filed
         FiledRecord(f"{kind}/{path.name}:{line}", record)
         for line, record in enumerate(read_jsonl(path), start=1)
         if match(record)
+    ]
+
+
+def find_where(data: DataDir, kind: str, field: str, value: str) -> list[FiledRecord]:
+    """Every record of `kind`, in any partition, whose top-level `field` is `value`, in
+    filing order: by partition, then line."""
+    if not field.isidentifier():
+        raise ValueError(f"a field name is an identifier, got {field!r}")
+    connection = sqlite3.connect(current_index(data))
+    try:
+        rows = connection.execute(
+            "SELECT partition, line, body FROM records"
+            " WHERE kind = ? AND json_extract(body, ?) = ? ORDER BY partition, line",
+            (kind, f"$.{field}", value),
+        ).fetchall()
+    finally:
+        connection.close()
+    return [
+        FiledRecord(f"{kind}/{data.partition_file(kind, partition).name}:{line}", json.loads(body))
+        for partition, line, body in rows
     ]
 
 

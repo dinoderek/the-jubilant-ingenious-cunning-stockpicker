@@ -17,6 +17,7 @@
 layer	core	stockpicker.core
 layer	domain	stockpicker.data,stockpicker.ledger,stockpicker.broker,stockpicker.report,stockpicker.universe
 layer	agents	stockpicker.pickers,stockpicker.research
+layer	collector	stockpicker.collector
 layer	runner	stockpicker.runner
 layer	cli	stockpicker.cli,stockpicker.__main__
 forbid	stockpicker	devtools

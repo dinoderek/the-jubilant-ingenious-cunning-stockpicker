@@ -13,6 +13,7 @@
 | `pickers` | Picker interface, Claude picker and baselines |
 | `research` | Research sets and researcher sessions |
 | `universe` | Universes, resolved by instant |
+| `collector` | Packages per universe and tick |
 | `runner` | Creates runs and ticks them |
 | `report` | Equity and token use, from the ledger alone |
 | `cli` | The `sp` commands |
@@ -39,9 +40,8 @@ layer never knows what drives it.
   what it recorded.
 - **One picker interface.** Every picker, baselines included, turns a
   briefing, snapshot and research into weighted orders and notes.
-- **Pushed research.** Each tick fixes one research set per experiment: the
-  latest immutable dossier on the market and each symbol, regenerated past
-  its maximum age. Pickers cannot request it.
+- **Pushed research.** Each universe and tick instant has one reviewed
+  research set, shared by its pickers, who cannot request research.
 - **Lean sessions.** A picker session gets only file tools in a fresh
   workspace of copies; a researcher's, only web search, web fetch and file
   writing.

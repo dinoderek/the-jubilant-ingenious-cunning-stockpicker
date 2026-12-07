@@ -15,6 +15,7 @@ from stockpicker.ledger.filed import (
     file_once,
     find_all,
     find_filed,
+    find_where,
     read_filed,
     read_transcript,
     record_transcript,
@@ -103,3 +104,17 @@ def test_every_matching_record_of_a_partition_is_found_in_filing_order(tmp_path:
     second = file_once(data, UNIVERSES, AT, {"key": "a", "n": 2}, lambda r: r.get("n") == 2)
     assert find_all(data, UNIVERSES, AT, is_a) == [first, second]
     assert find_all(data, UNIVERSES, AT + timedelta(days=30), is_a) == []
+
+
+def test_records_are_found_by_a_field_across_partitions_in_filing_order(tmp_path: Path) -> None:
+    data = DataDir(tmp_path)
+    later = AT + timedelta(days=30)
+    file_once(data, UNIVERSES, later, {"id": "a", "n": 2}, lambda r: r.get("n") == 2)
+    first = file_once(data, UNIVERSES, AT, {"id": "a", "n": 1}, lambda r: r.get("n") == 1)
+    file_once(data, UNIVERSES, AT, {"id": "b", "n": 3}, lambda r: r.get("n") == 3)
+    found = find_where(data, UNIVERSES, "id", "a")
+    assert [f.record["n"] for f in found] == [1, 2]
+    assert found[0] == first
+    assert find_where(data, UNIVERSES, "id", "c") == []
+    with pytest.raises(ValueError, match="identifier"):
+        find_where(data, UNIVERSES, "id') = 'a' OR (1", "a")
