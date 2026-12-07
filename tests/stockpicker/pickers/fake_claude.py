@@ -40,6 +40,7 @@ one item per section), as the CLI reports them, each fetch's result `PAGE`:
                  no source, undated, dated after the cutoff, a disallowed kind
     mostly-dropped  as product, plus those four dropped items per section
     stale        as product, every source dated `STALE` before the cutoff
+    older        as product, every source dated two days before the cutoff
     unfetched    as pair, but its first fetch fails, its second names a `www.` form
     bad          writes the template's title and no sections
     binary       writes a file that is not UTF-8
@@ -50,9 +51,9 @@ one item per section), as the CLI reports them, each fetch's result `PAGE`:
 
 A call whose tools include `WebFetch` but not `WebSearch` is a reviewer session. It
 plays its product's own plan (`review`, in the same form, the product read from the
-prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), judges each
-item listed on its record, or by a web fetch if it has none, writes `review.json`,
-then appends to `review.jsonl`:
+prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), takes each
+item listed as verified so, judges each other on its record, or by a web fetch if it
+has none, writes `review.json`, then appends to `review.jsonl`:
 
     keep         keeps every item
     drop-first   drops item 1, as hindsight wording
@@ -314,20 +315,18 @@ def review_subject(argv: list[str]) -> str:
 def judge(
     argv: list[str], dropping: Callable[[int], str], only: int | None = None, claimed: bool = False
 ) -> int:
-    """Writes `review.json`: each item judged on its record if it has one or `claimed`,
-    else by a fetch; dropped for the reason `dropping` gives, if any (`UNDATED`: its
-    source unconfirmed)."""
+    """Writes `review.json`: each item taken as verified if it was given so, else judged
+    on its record if it has one or `claimed`, else by a fetch; dropped for the reason
+    `dropping` gives, if any (`UNDATED`: its source unconfirmed unless verified)."""
     rows = []
     for item in review_items(argv)[:only]:
-        reason = dropping(item["id"])
-        confirmed = reason != UNDATED
+        reason, verified = dropping(item["id"]), item["verified"] is not None
+        confirmed = verified or reason != UNDATED
         on_record = claimed or (item["record"] is not None and confirmed)
-        if not on_record:
+        if not on_record and not verified:
             fetched(item["url"], "fake: the page")
-        source, checked = (
-            "confirmed" if confirmed else "unconfirmed",
-            "record" if on_record else "fetch",
-        )
+        checked = "verified" if verified else "record" if on_record else "fetch"
+        source = "confirmed" if confirmed else "unconfirmed"
         row = {"id": item["id"], "source": source, "checked": checked, "verdict": "keep"}
         rows.append({**row, "verdict": "drop", "reason": reason} if reason else row)
     output(argv).write_text(json.dumps({"items": rows}), encoding="utf-8")
@@ -360,6 +359,7 @@ RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
     "mixed": lambda argv: fill(argv, items=(4, 4)),
     "mostly-dropped": lambda argv: fill(argv, items=(1, 4)),
     "stale": lambda argv: fill(argv, age=STALE),
+    "older": lambda argv: fill(argv, age=2),
     "unfetched": lambda argv: fill(argv, items=(2, 0), fetch=unfetched),
     "bad": bad,
     "binary": binary,

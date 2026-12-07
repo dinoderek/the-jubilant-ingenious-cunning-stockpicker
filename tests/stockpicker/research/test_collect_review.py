@@ -75,7 +75,7 @@ def test_a_reviewer_claiming_a_record_it_was_not_given_is_tried_again(
     assert feed["outcome"] == SAVED
     reviews = [s for s in feed["sessions"] if s["purpose"] == "review"]
     assert [s["problems"] for s in reviews] == [
-        ["review.json judges items [1] on a record they were not given"],
+        ["review.json judges items [1] on a record, which they were not given"],
         [],
     ]
 

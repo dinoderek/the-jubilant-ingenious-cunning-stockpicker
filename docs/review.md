@@ -13,16 +13,17 @@
    the researcher's lean launch with web fetch and file tools only, in an empty
    workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
    its model, effort, timeout and retries. It is given the items that passed,
-   numbered with their sources, each with its source's record (below). It keeps
+   numbered with their sources, each with its source's record or as verified
+(below). It keeps
    an item only if its source is confirmed: the page shows the cited date (a
    filing's may be shown by its filing index, the one other page it may open),
    at or before the cutoff, and is the cited kind of source; and the wording
    uses no hindsight. A page it cannot open or date drops the item. It writes
    `review.json`, one verdict per item: the source `confirmed` or not, checked
-   on the `record` or by a `fetch`, and keep or drop, a drop with a reason. A
-   file that does not judge every item once, keeps an unconfirmed source, or
-   claims a record an item was not given is tried again like any researcher
-   output. `REVIEW_VERSION` versions the prompt; change it with its text.
+   on the `record`, by a `fetch`, or taken as `verified`, and keep or drop, a
+   drop with a reason. A file that does not judge every item once, keeps an
+   unconfirmed source, or claims a record or verification an item was not
+   given is tried again like any researcher output. `REVIEW_VERSION` versions the prompt; change it with its text.
 
 A flagged item is a drop, recorded after the mechanical drops as `the reviewer
 flagged it: <reason>`. A product with nothing left after the mechanical check
@@ -60,9 +61,28 @@ and fetches only when that falls short.
   record that only repeats a date or kind its question supplied does not show
   it. Every rule above holds whichever evidence it judged on.
 - **Kept on the output:** the last round's records and the reviewer's verdict
-  on each item, source included, and per round how many items had a record,
-  were judged on it, or needed a fetch; the reviewer's session summary counts
+  on each item, source included, with the instant it was verified at, if it
+  was; and per round how many items had a record, were given as verified, were
+  judged on a record, or needed a fetch. The reviewer's session summary counts
   its fetches (`research.md`, "Storage and reuse").
+
+## Verified sources
+
+A source an earlier review confirmed is not checked again
+(`src/stockpicker/research/verified.py`). Its item is given as verified at the
+earliest instant one did, with no record; the reviewer judges only its
+wording, and writes it `confirmed`, checked `verified`. It may still fetch it,
+but never judges it on a record.
+
+- **A match** is the same page, as records match, the same cited date as
+  written and the same kind, confirmed on a record or by a fetch, whatever
+  the item's wording verdict.
+- **Same reviewer settings:** the same universe's reviews under the same
+  `REVIEW_VERSION`, reviewer model and effort.
+- **Which reviews count:** those at earlier instants, and at this instant
+  those of an earlier stage of the same collection: the feeds', for a company
+  file. Never another job of the same stage, so no review depends on
+  another's timing and a replay is repeatable.
 
 ## Research sets
 
