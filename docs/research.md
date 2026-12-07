@@ -39,9 +39,10 @@ allows; the date is the publication date shown on the source,
 of its UTC day, so a source from the cutoff's own day needs its time.
 
 The mechanical check (`src/stockpicker/research/citations.py`) drops an item
-with no source, no URL, no kind, a disallowed kind, no date, or a date after
-the cutoff, and records each drop with its reason; the kept items stay
-exactly as written. The reviewer's checks come after it.
+with no source, or with any tag that has no URL, no kind, a disallowed kind,
+no date, or a date after the cutoff, and records each drop with its reason;
+a passing tag never rescues a failing one. The kept items stay exactly as
+written. The reviewer's checks come after it.
 
 ## Company file minimum bar
 
@@ -53,7 +54,7 @@ limit, judged at the file's own instant, so a file never expires by age:
 | Business profile | 400 days |
 | Latest quarter | 120 days, and the day of the latest earnings date at or before the file |
 | Balance sheet and capital return | The same |
-| Coming events | 31 days |
+| Coming events | The same: the latest report names the next date |
 | Standing debates | No limit |
 | Material events since the last quarter | No limit; may hold `Nothing material.` |
 

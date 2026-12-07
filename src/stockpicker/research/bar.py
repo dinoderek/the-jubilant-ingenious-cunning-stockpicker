@@ -55,12 +55,13 @@ LIMITS = (
     Limit(BUSINESS, age=timedelta(days=400)),
     Limit(LATEST_QUARTER, age=timedelta(days=120), since_earnings=True),
     Limit(BALANCE_SHEET, age=timedelta(days=120), since_earnings=True),
-    Limit(COMING_EVENTS, age=timedelta(days=31)),
+    Limit(COMING_EVENTS, age=timedelta(days=120), since_earnings=True),
     Limit(DEBATES),
     Limit(MATERIAL_EVENTS, optional=True),
 )
 """The six sections: the latest annual report; the most recent reported quarter; the
-same filing; current as of the file's instant; no limit; appended at each rewrite."""
+same filing; current as of the file's instant, so no older than that report, which
+names the next one; no limit; appended at each rewrite."""
 
 
 def problems(

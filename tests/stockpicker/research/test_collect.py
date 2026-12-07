@@ -139,6 +139,18 @@ def test_a_company_file_is_rewritten_when_flagged_or_below_the_bar_and_kept_othe
     )
 
 
+def test_a_file_is_kept_whatever_its_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch)
+    data = DataDir(data_dir)
+    first = collect_products(data, tick()).company_files
+    much_later = CUTOFF + timedelta(days=500)
+    assert collect_products(data, tick(much_later)).company_files == {}
+    assert subjects(claude).count("AAPL company file") == 1
+    assert current_company_file(data, "small", "AAPL", much_later) == first[AAPL]
+
+
 def test_a_file_written_below_the_bar_records_why_and_is_rewritten_next_tick(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
 ) -> None:

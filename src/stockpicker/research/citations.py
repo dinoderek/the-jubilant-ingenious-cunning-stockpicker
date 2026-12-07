@@ -5,7 +5,7 @@ bullet (`- ` or `* `) is one item, and so is each paragraph of other text;
 indented lines continue the item above. A line reading `Nothing material.`
 says the section has nothing to report and is not an item.
 
-Every item cites its source with a tag, the last one in the item counting:
+Every item cites its source with a tag, and every tag in an item must pass:
 
     [source: <kind> <date> <url>]
 
@@ -15,9 +15,10 @@ instant `YYYY-MM-DDTHH:MMZ` in UTC; `url` is the page, `http(s)://`. A date
 alone counts as published at the end of its UTC day, so a source dated the
 cutoff's own day needs its time.
 
-`check` keeps an item only if its tag names a URL, an allowed kind, and a
-date at or before the cutoff; it drops every other item with its reason,
-and keeps the rest intact.
+`check` keeps an item only if it has a tag and each of its tags names a URL,
+an allowed kind, and a date at or before the cutoff; it drops every other
+item with the first failing tag's reason, and keeps the rest intact. A kept
+item's source is its last tag.
 """
 
 from __future__ import annotations
@@ -139,11 +140,19 @@ def sections(text: str) -> list[Section]:
 
 
 def cite(item: Item, allowed: Sequence[str], cutoff: datetime) -> Source | str:
-    """The item's source if it passes the check, else why it is dropped."""
+    """The item's source, its last tag, if every tag passes the check; else why the item
+    is dropped."""
     tags = _TAG.findall(item.text)
     if not tags:
         return NO_SOURCE
-    fields = [field.rstrip(",;") for field in tags[-1].split()]
+    verdicts = [_tag(tag, allowed, cutoff) for tag in tags]
+    failed = [verdict for verdict in verdicts if isinstance(verdict, str)]
+    return failed[0] if failed else verdicts[-1]
+
+
+def _tag(tag: str, allowed: Sequence[str], cutoff: datetime) -> Source | str:
+    """One tag's source if it passes, else why it fails."""
+    fields = [field.rstrip(",;") for field in tag.split()]
     url = next((f for f in fields if _URL.fullmatch(f)), None)
     if url is None:
         return NO_URL

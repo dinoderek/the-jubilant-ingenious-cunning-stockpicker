@@ -91,11 +91,18 @@ def test_a_tag_needs_a_url_a_kind_and_a_real_date() -> None:
     )
 
 
-def test_the_last_tag_counts_and_commas_and_case_are_forgiven() -> None:
-    text = (
-        "- x [source: blog 2026-11-30 https://e.com/a] [Source: News, 2026-11-30, https://e.com/b]"
+def test_every_tag_must_pass_and_the_last_names_the_source() -> None:
+    later = "[source: news 2026-12-05 https://e.com/later]"
+    early = "[Source: News, 2026-11-30, https://e.com/b]"
+    blog = "[source: blog 2026-11-30 https://e.com/a]"
+    assert cite(item(f"- Leak {later} and context {early}"), ALLOWED, CUTOFF) == (
+        "the source is dated 2026-12-05, after the cutoff 2026-12-01T13:30:00Z"
     )
-    source = cite(item(text), ALLOWED, CUTOFF)
+    assert cite(item(f"- x {blog} {early}"), ALLOWED, CUTOFF) == (
+        "the source kind 'blog' is not allowed"
+    )
+    first = "[source: filing 2026-11-01 https://e.com/a]"
+    source = cite(item(f"- x {first} {early}"), ALLOWED, CUTOFF)
     assert source == Source("news", "2026-11-30", "https://e.com/b")
     assert isinstance(source, Source)
     assert source.day == date(2026, 11, 30)

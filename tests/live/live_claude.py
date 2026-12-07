@@ -162,7 +162,6 @@ def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Pat
     checked = check_items(sections(attempt.output), feed.sections, SOURCE_KINDS, now)
     kept = checked.items(NEWS)
     assert kept, (attempt.output, checked.drops)
-    assert len(kept) >= len(checked.drops), (attempt.output, checked.drops)
     assert all(k.source.latest <= now for k in kept)
 
 

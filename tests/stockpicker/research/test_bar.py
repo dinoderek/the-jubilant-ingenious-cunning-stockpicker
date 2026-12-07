@@ -45,14 +45,14 @@ def test_a_missing_or_uncited_section_fails_but_material_events_may_be_empty() -
 def test_a_section_whose_newest_source_is_past_its_limit_fails() -> None:
     cited = fresh()
     cited[BUSINESS] = dated(date(2025, 10, 1))
-    cited[COMING_EVENTS] = dated(date(2026, 10, 30)) + dated(date(2026, 11, 2))
+    cited[COMING_EVENTS] = dated(date(2026, 7, 1)) + dated(date(2026, 11, 2))
     assert problems(FILE_AT, cited, [EARNINGS]) == (
         "'Business profile': its newest source, 2025-10-01, is more than 400 days older than"
         " the file",
     )
-    cited[COMING_EVENTS] = dated(date(2026, 10, 30))
-    assert problems(FILE_AT, cited, [EARNINGS])[1:] == (
-        "'Coming events': its newest source, 2026-10-30, is more than 31 days older than the file",
+    cited[COMING_EVENTS] = dated(date(2026, 7, 1))
+    assert problems(FILE_AT, cited, [])[1:] == (
+        "'Coming events': its newest source, 2026-07-01, is more than 120 days older than the file",
     )
 
 

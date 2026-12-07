@@ -1,13 +1,14 @@
 """Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`,
 resolved universes in `universes/`, price sets in `prices/`, fill prices in `fills/`,
-earnings dates in `earnings/`, and models' claimed cutoffs in `claims/`
-(`stockpicker.pickers.cutoff`).
+earnings dates in `earnings/`, models' claimed cutoffs in `claims/`
+(`stockpicker.pickers.cutoff`), and research outputs in `research/`
+(`stockpicker.research.outputs`).
 
 A record too big for a ledger event, or shared by many runs, is filed, and an
 event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record
 is appended to the partition of the instant it is filed under (a transcript's
-tick as-of, a dossier's creation, a universe's, price set's or fill prices' instant,
-an earnings record's fetch), and added to the
+tick as-of, a dossier's creation, a universe's, price set's, fill prices' or research
+output's instant, an earnings record's fetch), and added to the
 SQLite index in the same step, so the index stays current. Lines are only ever
 appended, so a pointer never moves.
 
