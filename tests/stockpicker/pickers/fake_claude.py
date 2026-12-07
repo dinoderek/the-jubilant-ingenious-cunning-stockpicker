@@ -25,13 +25,21 @@ then appends its model to `claims.jsonl`.
 
 A call whose tools include `WebSearch` is a researcher session instead. It
 plays its subject's own plan (`research`: `SUBJECT=behaviour,behaviour;…`, the
-subject read from the template's title, `market` for the overview), and
-`dossier` for a subject with none, then appends to `research.jsonl`:
+subject read from the template's title: `market` for the overview, else the
+title itself, such as `AAPL` or `AAPL ticker feed`), and `dossier` for a
+dossier with none, `product` for a research product, then appends to
+`research.jsonl`. Each writes the file the prompt names:
 
-    dossier      writes dossier.md filling the prompt's template
-    bad          writes a dossier.md missing the template's headings
-    binary       writes a dossier.md that is not UTF-8
-    linked       writes a good dossier, but dossier.md is a symlink to it
+    dossier      fills the dossier template
+    product      fills a research product's template: one item per section citing
+                 a news page dated the day before the cutoff; a ticker feed's flag no
+    flagged      as product, with the ticker feed's flag yes
+    mixed        as product, plus four items per section the mechanical check drops:
+                 no source, undated, dated after the cutoff, a disallowed kind
+    stale        as product, every source dated `STALE` before the cutoff
+    bad          writes the template's title and no sections
+    binary       writes a file that is not UTF-8
+    linked       writes a good dossier, but the file is a symlink to it
     crash, hang, usage-limit   as above
 
 With `gather` set, each researcher first waits, up to `GATHER_WAIT` seconds,
@@ -43,11 +51,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -70,6 +80,9 @@ CLAIMS = "claims.jsonl"
 # What the real CLI reports for each alias the configs and the live lane name.
 ALIASES = {"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
 GATHER = "FAKE_CLAUDE_GATHER"
+ASSEMBLED = "Assembled for "
+FLAG_HEADING = "## Company file update"
+STALE = 500
 GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
 CALLS = "calls.jsonl"
@@ -161,33 +174,71 @@ def subject(argv: list[str]) -> str:
     return "market" if title == "Market overview" else title
 
 
+def output(argv: list[str]) -> Path:
+    """The file the prompt asks for."""
+    return Path(re.findall(r"the file\s+`([^`]+)`", argv[argv.index("--print") + 1])[0])
+
+
+def cutoff(argv: list[str]) -> datetime | None:
+    """A research product's cutoff, from its template's first line; None for a dossier."""
+    for line in template(argv):
+        if line.startswith(ASSEMBLED):
+            return datetime.fromisoformat(line.removeprefix(ASSEMBLED).rstrip(".").strip())
+    return None
+
+
 def dossier(argv: list[str]) -> int:
     filled = [
         line + ("\n\n- fake: a fact" if line.startswith("## ") else "") for line in template(argv)
     ]
-    Path("dossier.md").write_text("\n".join(filled) + "\n", encoding="utf-8")
+    output(argv).write_text("\n".join(filled) + "\n", encoding="utf-8")
     return finish("wrote the dossier")
 
 
+def fill(argv: list[str], flag: str = "Update: no.", extra: int = 0, age: int = 1) -> int:
+    """Writes a research product: per item section one cited item, and `extra` of the
+    items the mechanical check drops; sources dated `age` days before the cutoff."""
+    at = cutoff(argv)
+    assert at is not None, "not a research product"
+    day, later = (at - timedelta(days=age)).date(), (at + timedelta(days=1)).date()
+    dropped = [
+        "- fake: no source",
+        "- fake: undated [source: news https://example.com/undated]",
+        f"- fake: later [source: news {later} https://example.com/later]",
+        f"- fake: a blog [source: blog {day} https://example.com/blog]",
+    ][:extra]
+    lines: list[str] = []
+    for line in template(argv):
+        lines.append(flag if line == "Update: no." else line)
+        if line.startswith("## ") and line != FLAG_HEADING:
+            lines += ["", f"- fake: a fact [source: news {day} https://example.com/fact]", *dropped]
+    output(argv).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return finish("wrote the product")
+
+
 def bad(argv: list[str]) -> int:
-    Path("dossier.md").write_text(template(argv)[0] + "\n\nNo sections.\n", encoding="utf-8")
-    return finish("wrote a bad dossier")
+    output(argv).write_text(template(argv)[0] + "\n\nNo sections.\n", encoding="utf-8")
+    return finish("wrote a bad file")
 
 
-def binary(_: list[str]) -> int:
-    Path("dossier.md").write_bytes(b"\xff\xfe")
-    return finish("wrote a dossier that is not UTF-8")
+def binary(argv: list[str]) -> int:
+    output(argv).write_bytes(b"\xff\xfe")
+    return finish("wrote a file that is not UTF-8")
 
 
 def linked(argv: list[str]) -> int:
     dossier(argv)
-    Path("dossier.md").rename("elsewhere.md")
-    Path("dossier.md").symlink_to(Path("elsewhere.md").resolve())
+    output(argv).rename("elsewhere.md")
+    output(argv).symlink_to(Path("elsewhere.md").resolve())
     return 0
 
 
 RESEARCH_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
     "dossier": dossier,
+    "product": fill,
+    "flagged": lambda argv: fill(argv, flag="Update: yes. fake: results are out."),
+    "mixed": lambda argv: fill(argv, extra=4),
+    "stale": lambda argv: fill(argv, age=STALE),
     "bad": bad,
     "binary": binary,
     "linked": linked,
@@ -256,9 +307,9 @@ def _next(counter: Path, plan: list[str]) -> str:
     return plan[min(count, len(plan) - 1)]
 
 
-def research_plan(text: str, name: str) -> list[str]:
+def research_plan(text: str, name: str, default: str) -> list[str]:
     plans = dict(entry.split("=", 1) for entry in text.split(";") if entry)
-    return plans.get(name, "dossier").split(",")
+    return plans.get(name, default).split(",")
 
 
 def _gather(state: Path, wanted: int) -> int:
@@ -275,7 +326,9 @@ def _gather(state: Path, wanted: int) -> int:
 
 def research(state: Path, argv: list[str]) -> int:
     name = subject(argv)
-    behaviour = _next(state / f"research-{name}.count", research_plan(os.environ[RESEARCH], name))
+    default = "dossier" if cutoff(argv) is None else "product"
+    plan = research_plan(os.environ[RESEARCH], name, default)
+    behaviour = _next(state / f"research-{name}.count", plan)
     marker = state / RUNNING / str(os.getpid())
     for directory in (state / RUNNING, state / STARTED):
         directory.mkdir(exist_ok=True)

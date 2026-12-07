@@ -1,0 +1,193 @@
+"""Research outputs: each research product a tick produced, stored immutably in `research/`.
+
+One record per product and subject at a tick, filed once in the partition of
+the tick's instant and keyed by the universe, the instant, the window's
+start, the product, the subject and the product's settings (`OutputKey`), so
+a repeat finds it and runs no session. A product the usage limit stopped,
+before its first session, in one, or before a retry it had left, stores no
+output, so a later collection runs it; the transcripts of its sessions are
+kept. Schema 1:
+
+    schema       1
+    universe     the universe's name
+    universe_id  the resolved universe's ID
+    instant      the cutoff the product was assembled for
+    since        the previous cutoff, where the window the session was asked
+                 about starts
+    product      `market_feed`, `ticker_feed` or `company_file`
+    subject      `market` for the market feed, else the symbol
+    settings     {prompt_version, model, effort, sources}
+    outcome      `saved`; `failed`, with no output that passed the structure check;
+                 or `refused` by the cutoff guard
+    error        why it was not saved; null when saved
+    text         the product as the last session wrote it; null unless saved
+    sections     each item section in order: {heading, items: [{text, source}]}, the
+                 items the mechanical check kept, a source as {kind, published, url}
+    drops        each dropped item: {section, text, reason}
+    flag         a ticker feed's flag, {update, reason}; else null
+    trigger      a company file: why it was written; else null
+    bar          a company file: why it is below the minimum bar at its own instant,
+                 empty when it meets it; else null
+    sessions     each session: {model, outcome, exit, duration_ms, tokens, problems,
+                 transcript}, a transcript as the picker's, filed under the instant
+
+A symbol's current company file as of an instant is its newest saved version
+assembled at or before it (`current_company_file`); a newer version supersedes
+it, and none expires.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from stockpicker.core.datadir import DataDir
+from stockpicker.core.index import current_index
+from stockpicker.core.timeutil import format_instant, parse_instant
+from stockpicker.ledger.events import LedgerError
+from stockpicker.ledger.filed import RESEARCH, FiledRecord, Match, file_once, find_filed
+from stockpicker.research.citations import NOTHING, Source
+from stockpicker.research.products import PRODUCTS, Flag
+
+SCHEMA = 1
+SAVED, FAILED, REFUSED = "saved", "failed", "refused"
+NOTHING_KEPT = "Nothing kept: no item cited an allowed source dated by the cutoff."
+_COMPANY_FILES = """
+SELECT partition, line, body FROM records
+WHERE kind = 'research' AND json_extract(body, '$.product') = 'company_file'
+AND json_extract(body, '$.universe') = ? AND json_extract(body, '$.subject') = ?
+AND json_extract(body, '$.outcome') = 'saved'
+ORDER BY partition, line
+"""
+
+
+@dataclass(frozen=True)
+class OutputKey:
+    """What an output is filed under, and found by."""
+
+    universe: str
+    instant: datetime
+    since: datetime
+    product: str
+    subject: str
+    settings: Mapping[str, Any]
+
+    def head(self) -> dict[str, Any]:
+        """The key's fields, as record data."""
+        return {
+            "universe": self.universe,
+            "instant": format_instant(self.instant),
+            "since": format_instant(self.since),
+            "product": self.product,
+            "subject": self.subject,
+            "settings": dict(self.settings),
+        }
+
+    def match(self) -> Match:
+        """Accepts the record filed under this key."""
+        wanted = self.head()
+
+        def match(record: Mapping[str, Any]) -> bool:
+            return all(record.get(field) == value for field, value in wanted.items())
+
+        return match
+
+
+@dataclass(frozen=True)
+class Output:
+    """A stored output and its pointer."""
+
+    pointer: str
+    record: Mapping[str, Any]
+
+    @property
+    def instant(self) -> datetime:
+        """The cutoff it was assembled for."""
+        return parse_instant(str(self.record["instant"]))
+
+    @property
+    def saved(self) -> bool:
+        """Whether it holds a product."""
+        return bool(self.record["outcome"] == SAVED)
+
+    def flag(self) -> Flag | None:
+        """A ticker feed's flag; None for another product, or one not saved."""
+        flag = self.record.get("flag")
+        if not isinstance(flag, Mapping):
+            return None
+        reason = flag.get("reason")
+        return Flag(bool(flag["update"]), None if reason is None else str(reason))
+
+    def cited(self) -> dict[str, tuple[Source, ...]]:
+        """Each item section's kept sources, by heading."""
+        return {
+            str(section["heading"]): tuple(
+                Source(**{k: str(v) for k, v in item["source"].items()})
+                for item in section["items"]
+            )
+            for section in self.record["sections"]
+        }
+
+    def render(self) -> str:
+        """The product as served: its title, the instant it was assembled for, and each
+        section's kept items."""
+        product = PRODUCTS[str(self.record["product"])]
+        title = product.headings(str(self.record["subject"]))[0]
+        dropped = {str(d["section"]) for d in self.record["drops"]}
+        parts = [title, f"Assembled for {self.record['instant']}."]
+        for section in self.record["sections"]:
+            heading = str(section["heading"])
+            items = [str(item["text"]) for item in section["items"]]
+            empty = NOTHING_KEPT if heading in dropped else NOTHING
+            parts += [f"## {heading}", "\n".join(items) if items else empty]
+        return "\n\n".join(parts) + "\n"
+
+
+def find_output(data: DataDir, key: OutputKey) -> Output | None:
+    """The output filed under a key, if there is one."""
+    found = find_filed(data, RESEARCH, key.instant, key.match())
+    return None if found is None else _output(found)
+
+
+def file_output(data: DataDir, key: OutputKey, record: Mapping[str, Any]) -> Output:
+    """Files an output under its key, unless one is there; returns the one filed."""
+    full = {"schema": SCHEMA, **key.head(), **record}
+    return _output(file_once(data, RESEARCH, key.instant, full, key.match()))
+
+
+def current_company_file(
+    data: DataDir, universe: str, subject: str, instant: datetime
+) -> Output | None:
+    """The symbol's newest saved company file assembled at or before the instant; of two
+    at one instant, the one filed last."""
+    connection = sqlite3.connect(current_index(data))
+    try:
+        rows = connection.execute(_COMPANY_FILES, (universe, subject)).fetchall()
+    finally:
+        connection.close()
+    best: Output | None = None
+    for partition, line, body in rows:
+        name = data.partition_file(RESEARCH, int(partition)).name
+        found = _output(FiledRecord(f"{RESEARCH}/{name}:{line}", json.loads(body)))
+        if found.instant <= instant and (best is None or found.instant >= best.instant):
+            best = found
+    return best
+
+
+def _output(filed: FiledRecord) -> Output:
+    record = filed.record
+    try:
+        if record["schema"] != SCHEMA:
+            raise ValueError(f"unknown research schema {record['schema']!r}")
+        if record["product"] not in PRODUCTS:
+            raise ValueError(f"unknown product {record['product']!r}")
+        parse_instant(str(record["instant"]))
+        output = Output(filed.pointer, record)
+        output.cited()
+    except (KeyError, TypeError, ValueError) as error:
+        raise LedgerError(f"{filed.pointer}: not a research output: {error}") from error
+    return output

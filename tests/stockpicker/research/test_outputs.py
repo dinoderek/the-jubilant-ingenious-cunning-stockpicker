@@ -1,0 +1,141 @@
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from stockpicker.core.datadir import DataDir
+from stockpicker.ledger.events import LedgerError
+from stockpicker.ledger.filed import RESEARCH, FiledRecord
+from stockpicker.research.citations import NOTHING, Source
+from stockpicker.research.outputs import (
+    FAILED,
+    NOTHING_KEPT,
+    SAVED,
+    Output,
+    OutputKey,
+    _output,
+    current_company_file,
+    file_output,
+    find_output,
+)
+from stockpicker.research.products import COMPANY_FILE, TICKER_FEED, Flag
+
+CUTOFF = datetime(2026, 12, 1, 13, 30, tzinfo=UTC)
+SETTINGS = {"prompt_version": 1, "model": "sonnet", "effort": "high", "sources": ["news"]}
+ITEM = "- A fact. [source: news 2026-11-30 https://example.com/a]"
+
+
+def key(at: datetime = CUTOFF, product: str = COMPANY_FILE, universe: str = "small") -> OutputKey:
+    return OutputKey(universe, at, at - timedelta(days=1), product, "AAPL", SETTINGS)
+
+
+def record(outcome: str = SAVED, **extra: Any) -> dict[str, Any]:
+    return {
+        "universe_id": "small-00000000",
+        "outcome": outcome,
+        "error": None,
+        "text": "written",
+        "sections": [
+            {
+                "heading": "News",
+                "items": [
+                    {
+                        "text": ITEM,
+                        "source": {
+                            "kind": "news",
+                            "published": "2026-11-30",
+                            "url": "https://example.com/a",
+                        },
+                    }
+                ],
+            },
+            {"heading": "Quiet", "items": []},
+            {"heading": "Emptied", "items": []},
+        ],
+        "drops": [{"section": "Emptied", "text": "- x", "reason": "no source"}],
+        "flag": None,
+        "trigger": None,
+        "bar": [],
+        "sessions": [],
+        **extra,
+    }
+
+
+def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
+    data = DataDir(tmp_path)
+    assert find_output(data, key()) is None
+    first = file_output(data, key(), record())
+    assert first.pointer.startswith(f"{RESEARCH}/")
+    assert first.record["schema"] == 1
+    assert first.record["instant"] == "2026-12-01T13:30:00Z"
+    again = file_output(data, key(), record(outcome=FAILED))
+    assert again == first
+    assert find_output(data, key()) == first
+    since = CUTOFF - timedelta(days=1)
+    other = OutputKey("small", CUTOFF, since, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "haiku"})
+    assert find_output(data, other) is None
+    wider = OutputKey("small", CUTOFF, since - timedelta(days=1), COMPANY_FILE, "AAPL", SETTINGS)
+    assert find_output(data, wider) is None
+
+
+def test_an_output_renders_its_kept_items_under_the_instant_it_was_assembled_for(
+    tmp_path: Path,
+) -> None:
+    output = file_output(
+        DataDir(tmp_path), key(product=TICKER_FEED), record(flag={"update": True, "reason": "why"})
+    )
+    assert output.render() == (
+        "# AAPL ticker feed\n\nAssembled for 2026-12-01T13:30:00Z.\n\n"
+        f"## News\n\n{ITEM}\n\n## Quiet\n\n{NOTHING}\n\n## Emptied\n\n{NOTHING_KEPT}\n"
+    )
+    assert output.flag() == Flag(True, "why")
+    assert output.cited()["News"] == (Source("news", "2026-11-30", "https://example.com/a"),)
+    assert output.saved
+
+
+def test_the_current_company_file_is_the_newest_saved_one_at_or_before_the_instant(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    old = file_output(data, key(CUTOFF - timedelta(days=30)), record())
+    file_output(data, key(CUTOFF - timedelta(days=2)), record(outcome=FAILED))
+    newer = file_output(data, key(CUTOFF - timedelta(days=1)), record())
+    file_output(data, key(CUTOFF + timedelta(days=1)), record())
+    file_output(data, key(CUTOFF, universe="other"), record())
+    file_output(data, key(CUTOFF, product=TICKER_FEED), record())
+    assert current_company_file(data, "small", "AAPL", CUTOFF) == newer
+    assert current_company_file(data, "small", "AAPL", CUTOFF - timedelta(days=20)) == old
+    assert current_company_file(data, "small", "AAPL", CUTOFF - timedelta(days=31)) is None
+    assert current_company_file(data, "small", "MSFT", CUTOFF) is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"schema": 2},
+        {"product": "gossip"},
+        {"instant": "yesterday"},
+        {"sections": [{"heading": "News"}]},
+    ],
+)
+def test_a_record_that_is_not_an_output_is_refused(bad: dict[str, Any]) -> None:
+    good = {"schema": 1, **key().head(), **record()}
+    with pytest.raises(LedgerError, match="not a research output"):
+        _output(FiledRecord("research/x:1", {**good, **bad}))
+
+
+def test_a_failed_output_has_no_flag() -> None:
+    output = Output("research/x:1", {**key().head(), **record(outcome=FAILED)})
+    assert output.flag() is None
+    assert not output.saved
+
+
+def test_of_two_company_files_at_one_instant_the_one_filed_last_is_current(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    file_output(data, key(), record())
+    other = OutputKey("small", CUTOFF, CUTOFF, COMPANY_FILE, "AAPL", {**SETTINGS, "model": "x"})
+    later = file_output(data, other, record())
+    assert current_company_file(data, "small", "AAPL", CUTOFF) == later

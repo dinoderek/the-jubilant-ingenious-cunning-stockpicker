@@ -66,6 +66,7 @@ Read these at each session start:
 | changes the PR template or CI | `.github/pull_request_template.md`, `.github/workflows/ci.yml` |
 | changes or runs an `sp` command | `docs/runbook.md` |
 | changes universes, collection, packages, research, the cutoff guard or results | `docs/pipeline.md` |
+| changes the research products, their citations or the company file's bar | `docs/research.md` |
 | decides something not yet settled | the drafts in the design directory; never cite them |
 
 ## Docs
