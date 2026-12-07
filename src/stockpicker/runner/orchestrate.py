@@ -9,9 +9,10 @@ directory's lock (`exclusive`) throughout; a second call stops with a RunnerErro
 
 1. creates the live runs the experiment lacks, from `now`, and keeps the ones it has: a
    run's ID includes its start, so a repeat must find the runs rather than make new ones;
-2. captures the members' bars when the session that last closed is not stored yet, which
-   must happen before a cutoff for its package's price set to count them. It does nothing
-   once they are stored, so a call between ticks writes nothing;
+2. captures the bars of the session that last closed when they are not stored yet, which
+   must happen before a cutoff for its package's price set to count them
+   (`stockpicker.runner.precapture`). It does nothing once they are stored, so a call
+   between ticks writes nothing;
 3. ticks the live runs. A tick with no package is collected, one decided with no fill
    prices has them collected once the open has printed, and the runs tick again, until
    nothing more is saved. A tick decided before the open stays decided and unfilled: the
@@ -34,7 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from stockpicker.collector.collect import (
     CollectError,
@@ -48,20 +49,16 @@ from stockpicker.core.clock import Clock
 from stockpicker.core.config import ExperimentConfig
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import format_instant
-from stockpicker.data.capture import CaptureReport, Pacing, capture_universe, latest_close
+from stockpicker.data.capture import CaptureReport, Pacing
 from stockpicker.data.served import ServedError
 from stockpicker.data.source import SourceError
-from stockpicker.data.store import MarketStore
 from stockpicker.ledger.store import Ledger
 from stockpicker.research.researchset import ResearchSetError
+from stockpicker.runner.precapture import capture_before_cutoff
 from stockpicker.runner.runs import Run, active_runs, create_planned, planned_runs
 from stockpicker.runner.tick import Inputs, Outcome, RunnerError, TickResult, exclusive, tick_runs
 from stockpicker.universe.definition import UniverseDefinition
 from stockpicker.universe.membership import UniverseError
-
-_CALENDAR_REACH = timedelta(days=21)
-"""How far before now the capture check's calendar reaches: past the fortnight in which
-the latest close is looked for."""
 
 COLLECT_ERRORS = (
     CollectError,
@@ -173,7 +170,7 @@ class _Call:
         runs, started = self._start_runs(now)
         captured = None
         if span is None:
-            captured = self._capture(now)
+            captured = self._capture()
         else:
             for instant in instants:
                 if not self._collect(instant):
@@ -249,20 +246,9 @@ class _Call:
 
     # Capture, before a cutoff.
 
-    def _capture(self, now: datetime) -> CaptureReport | None:
-        """Captures the members' bars when the session that last closed is not stored."""
-        universe = self._universe
-        members = universe.membership.members_at(now)
-        calendar = TradingCalendar(universe.calendar, start=now - _CALENDAR_REACH)
-        expected = latest_close(calendar, now)
-        if expected is None:
-            return None
-        stored = MarketStore(self._data).latest_event_times(members)
-        if all(found is not None and found >= expected for found in stored.values()):
-            return None
-        return capture_universe(
-            universe, MarketStore(self._data), self._request.market, self._request.pacing
-        )
+    def _capture(self) -> CaptureReport | None:
+        request = self._request
+        return capture_before_cutoff(self._data, self._universe, request.market, request.pacing)
 
     # Ticking, collecting what it waits for.
 
@@ -287,18 +273,18 @@ class _Call:
                 return
 
     def _collect_waiting(self, ticks: list[TickResult]) -> bool:
-        """Collects each package a tick has none of, then each fill price one waits for;
-        whether it saved anything."""
+        """Collects each fill price a tick waits for, then each package a tick has none of,
+        oldest first, stopping at one that fails; whether it saved anything."""
         progress = False
+        unfilled = {t.tick.as_of for t in ticks if t.outcome is Outcome.UNFILLED}
+        for instant in sorted(unfilled - self._filled):
+            self._filled.add(instant)
+            progress |= self._fill(instant)
         wanted = {t.tick.as_of for t in ticks if t.outcome is Outcome.NO_PACKAGE}
         for instant in sorted(wanted - self._tried):
             if not self._collect(instant):
                 return progress
             progress = True
-        unfilled = {t.tick.as_of for t in ticks if t.outcome is Outcome.UNFILLED}
-        for instant in sorted(unfilled - self._filled):
-            self._filled.add(instant)
-            progress |= self._fill(instant)
         return progress
 
     def _collect(self, instant: datetime) -> bool:

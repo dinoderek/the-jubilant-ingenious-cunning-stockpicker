@@ -94,6 +94,7 @@ class CaptureReport:
             "bars_written": self.written.bars,
             "actions_written": self.written.actions,
             "rejected": self.rejected,
+            "answered": list(self.answered),
         }
 
 

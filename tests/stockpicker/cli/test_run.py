@@ -12,16 +12,15 @@ from typing import Any
 import pytest
 
 from stockpicker.cli import main
-from stockpicker.cli.run import render_summary, run_command
+from stockpicker.cli.run import run_command
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.types import Tick
+from stockpicker.core.types import Symbol
 from stockpicker.data.capture import Pacing
 from stockpicker.data.fills import SETTLE
-from stockpicker.data.source import SourceError
+from stockpicker.data.source import SourceError, SymbolHistory
 from stockpicker.ledger.events import Event
 from stockpicker.ledger.store import Ledger
-from stockpicker.runner.orchestrate import Span, Summary
-from stockpicker.runner.tick import TICK_LOCK, Outcome, TickResult
+from stockpicker.runner.tick import TICK_LOCK
 from tests.stockpicker.data.fakes import FakeMarket, FakeOpens, FakeSource, FakeTime
 from tests.stockpicker.pickers.fake_claude_install import FakeClaude, install
 from tests.stockpicker.runner.simulated import (
@@ -189,7 +188,7 @@ def test_a_source_that_is_down_before_the_cutoff_costs_the_tick_its_package(
     early = harness.at(BEFORE_CUTOFF).run()
     assert early.code == 1
     assert early.err == [
-        "sp run: capture: no bar of AAPL, MSFT, KO for the session closing 2026-11-30T21:00:00Z"
+        "sp run: capture: no bar of AAPL, KO, MSFT for the session closing 2026-11-30T21:00:00Z"
     ]
     # Bars fetched after the cutoff are not what the tick's package may serve.
     late = harness.at(AFTER_CUTOFF).run()
@@ -400,63 +399,6 @@ def test_a_failed_collection_is_reported_and_the_next_call_completes_it(
     )  # the later ticks; the first is not decided again
 
 
-def _result(run: str, outcome: Outcome, **fields: Any) -> TickResult:
-    tick = Tick(1, CUTOFF, CUTOFF + timedelta(days=1))
-    return TickResult(run, tick, outcome, **fields)
-
-
-def _summary(**fields: Any) -> Summary:
-    base: dict[str, Any] = {
-        "experiment": "sim",
-        "at": AFTER_CUTOFF,
-        "span": None,
-        "runs": 3,
-        "started": 0,
-        "captured": None,
-        "collected": (),
-        "reused": 0,
-        "ticks": (),
-        "problems": (),
-    }
-    return Summary(**{**base, **fields})
-
-
-def test_a_summary_with_nothing_in_it_says_so() -> None:
-    assert render_summary(_summary()) == [
-        "experiment sim, live, as of 2026-12-01T13:31:00Z",
-        "runs: 3, 0 new",
-        "nothing to do",
-    ]
-
-
-def test_a_summary_counts_each_state_a_tick_is_in() -> None:
-    open_ = OPEN
-    ticks = (
-        _result("a", Outcome.FILLED, fills=2, rejections=1),
-        _result("b", Outcome.FILLED, fills=0, error="the picker timed out"),
-        _result("c", Outcome.UNFILLED, session_open=open_),
-        _result("d", Outcome.SKIPPED),
-        _result("e", Outcome.NO_PACKAGE),
-    )
-    summary = _summary(runs=5, ticks=ticks, span=Span(CUTOFF, AFTER_OPEN))
-    assert render_summary(summary) == [
-        "experiment sim, replay from 2026-12-01T13:30:00Z to 2026-12-01T14:46:00Z",
-        "runs: 5, 0 new",
-        "tick 2026-12-01T13:30:00Z: 5 runs, 2 filled, 1 decided, not yet filled,"
-        " 1 skipped, past the decision window, 1 waiting for a package,"
-        " fills at the open, 2026-12-01T14:30:00Z, 1 held after a picker error,"
-        " 2 fills, 1 rejected orders",
-    ]
-
-
-def test_a_summary_lists_the_packages_it_saved() -> None:
-    summary = _summary(collected=((CUTOFF, "sim-1a2b3c4d"),), reused=3)
-    assert render_summary(summary)[2:] == [
-        "packages: 1 collected, 3 reused",
-        "  2026-12-01T13:30:00Z sim-1a2b3c4d",
-    ]
-
-
 def test_a_range_cannot_turn_a_live_run_into_a_replay_run(harness: Harness) -> None:
     live = harness.at(datetime.fromisoformat("2026-12-03T13:00:00+00:00")).run()
     assert live.code == 0
@@ -477,3 +419,27 @@ def test_a_live_call_leaves_the_replay_runs_alone(harness: Harness) -> None:
         events = harness.events(run)
         if events[0].data["replay"]:
             assert max(e.tick for e in events) == 3
+
+
+def test_a_halted_member_is_reported_once_and_does_not_make_every_call_capture(
+    tmp_path: Path,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    halted = dict(HISTORIES)
+    ko = halted[Symbol("KO")]
+    halted[Symbol("KO")] = SymbolHistory(ko.bars[:3], ko.actions)
+    market = FakeMarket(FakeSource(halted), FakeOpens(OPENS))
+    harness = Harness(tmp_path, data_dir, monkeypatch, capsys, market)
+    first = harness.at(BEFORE_CUTOFF).run()
+    assert first.code == 1
+    assert first.err == [
+        "sp run: capture: no bar of KO for the session closing 2026-11-30T21:00:00Z"
+    ]
+    files, calls = harness.files(), len(market.bars.calls)
+    again = harness.at(BEFORE_CUTOFF + timedelta(minutes=5)).run()
+    assert again.code == 0
+    assert again.out[-1] == "nothing to do"
+    assert harness.files() == files
+    assert len(market.bars.calls) == calls

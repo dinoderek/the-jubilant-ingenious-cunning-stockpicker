@@ -57,9 +57,9 @@ session, and an interrupted call resumes.
 
 - **Live.** It keeps the experiment's live runs and creates those missing,
   from now: a run's ID includes its start, so a repeat must find them. It
-  captures the members' bars when the latest closed session is not stored,
-  which must happen before a cutoff for the price set to count them; between
-  ticks it captures nothing. It ticks the live runs, collects the package each
+  captures the members' and held symbols' bars when the latest closed
+  session is not stored or answered for, which must happen before a cutoff
+  for the price set to count them; between ticks it captures nothing. It ticks the live runs, collects the package each
   tick lacks and the fill prices once the open has settled, and ticks again
   until nothing more is saved.
 - **It never waits.** A tick decided before the open is reported not yet

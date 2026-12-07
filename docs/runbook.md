@@ -20,8 +20,9 @@ uv run sp run mvp --from 2026-12-01T00:00:00Z --to 2026-12-05T00:00:00Z
 ```
 
 `sp run` collects prices and research, creates the runs, ticks them and
-records their fills, reusing whatever is saved: a repeat prints "nothing to
-do", and an interrupted call resumes (`docs/runs.md`). It never waits: a tick
+records their fills, reusing whatever is saved: a repeat writes nothing and
+starts no session, printing "nothing to do" once nothing is pending, and an
+interrupted call resumes (`docs/runs.md`). It never waits: a tick
 decided before the open prints "decided, not yet filled", and a call after
 the open fills it. With `--from` and `--to` it replays that past range as
 replay runs, inside the universe's collection window; a range outside it
@@ -44,7 +45,9 @@ CRON_TZ=America/New_York
 */15 8-10 * * 1-5  cd /path/to/repo && uv run sp run mvp
 ```
 
-Give the decision window room for the research that runs before the tick.
+Give the decision window room for the research that runs before the tick. A
+call that finds another running exits 1 with a message; that is expected while
+a long collection runs.
 
 ## Capture market data
 

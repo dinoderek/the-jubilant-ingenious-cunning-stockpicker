@@ -96,6 +96,7 @@ def test_a_complete_batch_is_stored_with_its_fetch_time_and_reported(
         "bars_written": 9,
         "actions_written": 0,
         "rejected": 0,
+        "answered": ["AAPL", "MSFT", "KO"],
     }
 
 
