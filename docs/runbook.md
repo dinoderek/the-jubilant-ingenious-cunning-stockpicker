@@ -1,18 +1,45 @@
 # Operator runbook
 
-> **Owns:** operating the harness: capturing data, and reading state, ticks, universes, packages and the report. The results tables are `results.md`'s. **Not here:** how the parts fit (`architecture.md`), changing the code (`AGENTS.md`).
+> **Owns:** operating the harness: running experiments, capturing data, and reading state, ticks, universes, packages and the report. The results tables are `results.md`'s. **Not here:** how the parts fit (`architecture.md`), changing the code (`AGENTS.md`).
 
 ## Before you start
 
-Run every command from the repo root, through `uv run sp`. `sp capture` reads
-the universes under `universes/` unless `--universes <dir>` says otherwise;
-the others read the data directory only. Set `$STOCKPICKER_DATA` to the data
-directory's absolute path, or accept `~/stockpicker-data`. Use the same value
-everywhere, cron included: a command pointed at another directory sees
+Run every command from the repo root, through `uv run sp`. `sp run` reads the
+experiments under `experiments/`, and `sp run` and `sp capture` the universes
+under `universes/`; `--experiments <dir>` and `--universes <dir>` change where.
+The other commands read the data directory only. Set `$STOCKPICKER_DATA` to the
+data directory's absolute path, or accept `~/stockpicker-data`. Use the same
+value everywhere, cron included: a command pointed at another directory sees
 another ledger.
 
-Runs are created by `create_runs` and ticked by `run_due`, both in
-`src/stockpicker/runner/` (`docs/runs.md`); no `sp` command drives either.
+## Run an experiment
+
+```sh
+uv run sp run mvp                                   # everything due, live
+uv run sp run mvp --from 2026-12-01T00:00:00Z --to 2026-12-05T00:00:00Z
+```
+
+`sp run` collects prices and research, creates the runs, ticks them and
+records their fills, reusing what is saved: a repeat writes nothing and starts
+no session, and an interrupted call resumes (`docs/runs.md`). It never waits: a
+tick decided before the open prints "decided, not yet filled", and a call after
+the open fills it. `--from` and `--to` replay a past range as replay runs, inside
+the universe's collection window; a range outside it fails before any work.
+
+Its output counts the new runs, the capture and the packages, then each tick
+instant's runs by state: filled, decided but not yet filled, skipped past the
+decision window, or waiting for a package; "nothing to do" means nothing is
+pending. Exit 1 means something could not be done (stderr says what), or
+another `sp run` holds the data directory; 2 means the request is wrong.
+
+Schedule one call before each cutoff, to capture, and one after each open, to
+fill; calls between are cheap. For the starter universe (cutoff 08:30 New York),
+leaving the decision window room for the research that runs before the tick:
+
+```text
+CRON_TZ=America/New_York
+*/15 8-10 * * 1-5  cd /path/to/repo && uv run sp run mvp
+```
 
 ## Capture market data
 

@@ -1,6 +1,6 @@
 # Runs and ticks
 
-> **Owns:** how experiments become runs, how the tick runner serves them packages and fills them, replay, and the IDs each tick records. **Not here:** packages, fill prices and the collector (`pipeline.md`), what a picker is served (`picker-inputs.md`), the `sp` commands (`runbook.md`).
+> **Owns:** how experiments become runs, how the tick runner serves them packages and fills them, replay, the IDs each tick records, and what one `sp run` call does. **Not here:** packages, fill prices and the collector (`pipeline.md`), what a picker is served (`picker-inputs.md`), the `sp` commands (`runbook.md`).
 
 ## Picker configurations and runs
 
@@ -49,3 +49,31 @@ universe's cadence. Its module docstring lists the steps each tick records.
   `run` event also holds its configuration's settings and the portfolio rules;
   the results tables (`results.md`) list them.
 - **One runner at a time** per data directory, under a lock.
+
+## One call: `sp run`
+
+`run_experiment` in `src/stockpicker/runner/orchestrate.py` composes the stages
+for one experiment under the runner's lock. It adds no reuse of its own: each
+stage looks its output up first, so a repeat writes nothing and starts no
+session, and an interrupted call resumes.
+
+- **Live.** It keeps the experiment's live runs and creates those missing,
+  from now: a run's ID includes its start, so a repeat must find them. It
+  captures the members' and held symbols' bars when the latest closed
+  session is not stored or answered for, which must happen before a cutoff
+  for the price set to count them; once the close is stored or answered for it captures nothing. A symbol answered
+  without that close, whether halted or late, is not fetched again for it. It ticks the live runs, collects the package each
+  tick lacks and the fill prices once the open has settled, and ticks again
+  until nothing more is saved.
+- **It never waits.** A tick decided before the open is reported not yet
+  filled; the next call after the open fills it.
+- **Replay.** With `--from` and `--to` it first refuses, writing nothing, a
+  range that has not come, holds no tick, starts before the membership's
+  valid-from date, or has an unsaved package beyond the collection window. It
+  then creates replay runs from `--from`, collects each instant oldest first,
+  and ticks only those runs, as of `--to`.
+- **A failure stops collecting, not ticking.** A collection that fails, such
+  as a source that is down, is reported and the call exits 1; what was saved
+  stays, and ticks before the failed instant still run.
+- **Research runs inside the call,** before the tick: a collection that
+  outlasts the decision window costs a live tick its decision.

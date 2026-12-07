@@ -18,10 +18,11 @@ picker interface and broker.
 ## State
 
 The repo has its guard rails (`./dev`, the gate lanes, CI and the docs
-check). `sp capture` stores daily Yahoo bars point in time. The collector
-saves packages and opening prices; the tick runner decides each due run's tick
-on its package and fills it at the open, live or replaying saved packages. The
-ledger backs `sp state`, `sp tick show` and `sp report`.
+check). `sp run` does everything due for an experiment: it collects each
+tick's package and opening prices, decides each run's tick on its
+package and fills it at the open, live or replaying a past range. `sp capture`
+stores daily Yahoo bars point in time. The ledger backs `sp state`,
+`sp tick show` and `sp report`.
 
 ## Scope
 

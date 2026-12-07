@@ -90,12 +90,20 @@ def create_runs(
     replay: bool,
 ) -> list[tuple[Run, bool]]:
     """Creates each run of the experiment from `start` that the ledger lacks; says which
-    were new. Every run's picker is built first, so an unknown kind or a bad setting
-    raises its ConfigError and creates none. A run the ledger holds as live is never
-    made a replay run, nor the reverse: that raises ValueError."""
+    were new (`create_planned`)."""
+    return create_planned(data, config, universe, planned_runs(config, universe, start, replay))
+
+
+def create_planned(
+    data: DataDir, config: ExperimentConfig, universe: UniverseDefinition, planned: list[Run]
+) -> list[tuple[Run, bool]]:
+    """Creates each of the planned runs that the ledger lacks; says which were new.
+
+    Every run's picker is built first, so an unknown kind or a bad setting raises its
+    ConfigError and creates none. A run the ledger holds as live is never made a replay
+    run, nor the reverse: that raises ValueError."""
     if config.universe != universe.name:
         raise ValueError(f"experiment {config.name} runs on {config.universe}, not {universe.name}")
-    planned = planned_runs(config, universe, start, replay)
     for plan in planned:
         build_picker(PickerSetup(plan.run, plan.picker, config.portfolio, data))
     ledger = Ledger(data)
