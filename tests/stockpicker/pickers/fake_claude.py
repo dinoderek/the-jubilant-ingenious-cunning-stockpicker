@@ -131,7 +131,10 @@ def ok() -> int:
     briefing = json.loads(Path("briefing.json").read_text(encoding="utf-8"))
     cap = Decimal(briefing["constraints"]["max_position_weight"])
     summary = Path("prices/summary.csv").read_text(encoding="utf-8").splitlines()[1:]
-    priced = [row.split(",")[0] for row in summary if row.split(",")[1]]
+    tradable = set(briefing["constraints"]["universe"])
+    priced = [
+        row.split(",")[0] for row in summary if row.split(",")[1] and row.split(",")[0] in tradable
+    ]
     weight = min(cap, Decimal(1) / max(len(priced), 1)).quantize(Decimal("0.0001"), ROUND_DOWN)
     orders = [{"symbol": s, "weight": str(weight), "reason": "fake: equal"} for s in priced]
     Path("orders.json").write_text(json.dumps({"orders": orders}), encoding="utf-8")

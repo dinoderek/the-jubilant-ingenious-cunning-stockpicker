@@ -1,4 +1,4 @@
-"""Executes one tick's target weights at the tick's price snapshot.
+"""Executes one tick's target weights at the tick's price snapshot, or at its opening prices.
 
 The broker is pure: the same portfolio, snapshot, targets and rules always
 give the same fills and rejections. The order the targets are listed in
@@ -23,6 +23,11 @@ the caller's job.
 - Every fill is at exactly the snapshot price. A trade costs its notional
   value times the cost rate, paid in cash. Money is never rounded, so snapshot
   prices may have at most `MAX_PRICE_PLACES` decimal places.
+- `execute_at_open` does the same at a tick's opening prices, which stand in for
+  the snapshot: weights are fractions of the value at the opens, and a symbol
+  with none is rejected as `NO_OPENING_PRICE` while the rest trade. A holding
+  with no opening price has no value at the open, so every target is rejected
+  as an unpriced holding.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import ROUND_DOWN, ROUND_UP, Context, Decimal, Inexact, localcontext
 from enum import StrEnum
 
@@ -58,9 +64,32 @@ class RejectReason(StrEnum):
     NEGATIVE_WEIGHT = "negative_weight"
     OVER_POSITION_CAP = "over_position_cap"
     NO_PRICE = "no_price"
+    NO_OPENING_PRICE = "no_opening_price"
     UNPRICED_HOLDING = "unpriced_holding"
     WEIGHTS_OVER_TOTAL = "weights_over_total"
     INSUFFICIENT_CASH = "insufficient_cash"
+
+
+@dataclass(frozen=True)
+class _Basis:
+    """Which prices a tick fills at: what a symbol lacking one is rejected as, and how the
+    rejections read."""
+
+    missing: RejectReason
+    no_price: str
+    unpriced: str
+
+
+_SNAPSHOT = _Basis(
+    RejectReason.NO_PRICE,
+    "{symbol} has no price in the tick's snapshot",
+    "no snapshot price for holdings {symbols}, so no value",
+)
+_OPEN = _Basis(
+    RejectReason.NO_OPENING_PRICE,
+    "{symbol} has no opening price in the tick's fill prices",
+    "no opening price for holdings {symbols}, so no value at the open",
+)
 
 
 class Side(StrEnum):
@@ -131,14 +160,36 @@ def execute(
     rules: Rules,
 ) -> Execution:
     """Turns target weights into orders and fills them at the snapshot (module docstring)."""
+    return _execute(portfolio, snapshot, targets, rules, _SNAPSHOT)
+
+
+def execute_at_open(
+    portfolio: PortfolioState,
+    opens: Mapping[Symbol, Decimal],
+    session_open: datetime,
+    targets: Sequence[TargetWeightOrder],
+    rules: Rules,
+) -> Execution:
+    """Turns target weights into orders and fills them at the opening prices of the session
+    that opened at `session_open` (module docstring); a symbol absent from `opens` has none."""
+    return _execute(portfolio, PriceSnapshot(session_open, opens), targets, rules, _OPEN)
+
+
+def _execute(
+    portfolio: PortfolioState,
+    snapshot: PriceSnapshot,
+    targets: Sequence[TargetWeightOrder],
+    rules: Rules,
+    basis: _Basis,
+) -> Execution:
     _check_places(snapshot)
     unpriced = sorted(s for s in portfolio.positions if s not in snapshot.prices)
     if unpriced:
-        detail = f"no snapshot price for holdings {', '.join(unpriced)}, so no value"
+        detail = basis.unpriced.format(symbols=", ".join(unpriced))
         reject_all = (Rejection(t, RejectReason.UNPRICED_HOLDING, detail) for t in targets)
         return Execution((), tuple(reject_all), portfolio)
     rejected: dict[int, Rejection] = {}
-    passed = _screen(targets, snapshot, rules, rejected)
+    passed = _screen(targets, snapshot, rules, rejected, basis)
     with localcontext(_SIZING):
         sells, gaps = _plan(portfolio, snapshot, passed, rules, rejected)
     book = _Book(portfolio, snapshot, rules)
@@ -170,11 +221,12 @@ def _screen(
     snapshot: PriceSnapshot,
     rules: Rules,
     rejected: dict[int, Rejection],
+    basis: _Basis,
 ) -> dict[int, TargetWeightOrder]:
     counts = Counter(t.symbol for t in targets)
     passed: dict[int, TargetWeightOrder] = {}
     for index, target in enumerate(targets):
-        problem = _problem(target, counts[target.symbol], snapshot, rules)
+        problem = _problem(target, counts[target.symbol], snapshot, rules, basis)
         if problem is None:
             passed[index] = target
         else:
@@ -183,7 +235,7 @@ def _screen(
 
 
 def _problem(
-    target: TargetWeightOrder, named: int, snapshot: PriceSnapshot, rules: Rules
+    target: TargetWeightOrder, named: int, snapshot: PriceSnapshot, rules: Rules, basis: _Basis
 ) -> tuple[RejectReason, str] | None:
     symbol, weight = target.symbol, target.weight
     if symbol not in rules.universe:
@@ -196,7 +248,7 @@ def _problem(
         cap = rules.max_position_weight
         return RejectReason.OVER_POSITION_CAP, f"weight {weight} is over the position cap {cap}"
     if symbol not in snapshot.prices:
-        return RejectReason.NO_PRICE, f"{symbol} has no price in the tick's snapshot"
+        return basis.missing, basis.no_price.format(symbol=symbol)
     return None
 
 

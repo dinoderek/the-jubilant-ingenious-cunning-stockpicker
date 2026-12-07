@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from stockpicker.broker.rules import rules_for
+from stockpicker.collector.inputs import load_inputs
 from stockpicker.core.config import RunSpec, load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.tomltable import ConfigError
@@ -20,7 +21,9 @@ from stockpicker.pickers.claude import MISSING, ClaudePicker, check_shape, valid
 from stockpicker.pickers.interface import PickerSetup
 from stockpicker.pickers.registry import build_picker
 from stockpicker.pickers.session import FILE_TOOLS, command
+from stockpicker.runner.briefing import package_briefing
 from stockpicker.runner.tick import TickResult
+from tests.stockpicker.collector.test_inputs import PORTFOLIO, made, run
 from tests.stockpicker.pickers.fake_claude import USAGE
 from tests.stockpicker.pickers.fake_claude_install import Settings, install
 from tests.stockpicker.pickers.test_baselines import NOW, PRICES, REPO, briefing
@@ -385,3 +388,39 @@ def test_the_claude_kind_takes_no_settings_of_its_own(tmp_path: Path) -> None:
         build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
     built = build_picker(PickerSetup("r", config, replace(spec, settings={}), DataDir(tmp_path)))
     assert isinstance(built, ClaudePicker)
+
+
+def test_a_session_on_a_package_built_workspace_writes_orders_for_the_run_s_universe(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install(tmp_path, monkeypatch, "ok")
+    data = DataDir(data_dir)
+    inputs = load_inputs(data, made(data))
+    given = package_briefing(inputs, run("picker"), PORTFOLIO)
+    spec = RunSpec("picker", "claude", 1, False, {}, Path("e.toml"), "picker")
+    config = load_experiment(REPO / "experiments" / "mvp")
+    picked = build_picker(PickerSetup("picker", config, spec, data))
+
+    decision = picked.decide(given, inputs.prices, "", inputs.research)
+
+    assert {o.symbol for o in decision.orders} == {Symbol("AAPL"), Symbol("MSFT")}
+    assert decision.session is not None
+    assert decision.session["outcome"] == "orders"
+    (call,) = fake.calls()
+    assert call["prices"] == {"AAPL": "104.25", "GS": "304.25", "MSFT": "204.25"}
+    assert "prices/GS.csv" in call["files"]
+    assert not [name for name in call["files"] if "KO" in name]
+    assert "research/contents.md" in call["files"]
+    assert "fill at the next market open" in call["CLAUDE.md"]
+
+
+def test_an_order_outside_the_briefing_s_universe_is_caught_by_the_dry_run(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    data = DataDir(data_dir)
+    inputs = load_inputs(data, made(data))
+    given = package_briefing(inputs, run("picker"), PORTFOLIO)
+    rules = rules_for(given.constraints.universe, PORTFOLIO)
+    text = '{"orders": [{"symbol": "GS", "weight": "0.1", "reason": "x"}]}'
+    _, problems = validate(text, given, inputs.prices, rules)
+    assert problems == ("GS: GS is not in the experiment's universe",)

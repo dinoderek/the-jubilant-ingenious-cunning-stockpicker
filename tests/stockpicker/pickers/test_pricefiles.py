@@ -11,8 +11,10 @@ from stockpicker.data.store import MarketStore
 from stockpicker.pickers.pricefiles import (
     BAR_COLUMNS,
     HISTORY_BARS,
+    LAST_CLOSE,
     STATISTICS,
     SUMMARY_COLUMNS,
+    render_prices,
     summary_row,
     write_prices,
 )
@@ -101,3 +103,25 @@ def test_only_the_latest_bars_are_written(tmp_path: Path) -> None:
     rows = read(tmp_path / "p" / "AAPL.csv")
     assert len(rows) == HISTORY_BARS
     assert rows[-1]["time"] == "2026-09-22T21:00:00Z"
+
+
+def test_rendered_prices_hold_the_files_of_the_bars_in_hand_with_a_last_close_column() -> None:
+    files = render_prices([AAPL, KO], {AAPL: closes("10", "11", "12")})
+    assert sorted(files) == ["AAPL.csv", "summary.csv"]
+    assert files["AAPL.csv"].splitlines()[0] == ",".join(BAR_COLUMNS)
+    assert len(files["AAPL.csv"].splitlines()) == 4
+    summary = files["summary.csv"].splitlines()
+    assert summary[0].split(",")[:4] == ["symbol", LAST_CLOSE, "price_time", "bars"]
+    assert summary[1].startswith("AAPL,12,2026-01-03T21:00:00Z,3,0.090909,")
+    assert summary[2].startswith("KO,,,0,")
+    assert files == render_prices([AAPL, KO], {AAPL: closes("10", "11", "12")})
+
+
+def test_written_prices_are_rendered_ones_with_a_price_column(tmp_path: Path) -> None:
+    store = MarketStore(DataDir(tmp_path / "data").ensure())
+    at = START + timedelta(days=5)
+    store.write({AAPL: history(bar(START, "10"), bar(START + timedelta(days=1), "11"))}, at, "x")
+    write_prices(tmp_path / "out", store, [AAPL], PriceSnapshot(at, {AAPL: Decimal("11")}))
+    written = {p.name: p.read_text(encoding="utf-8") for p in (tmp_path / "out").iterdir()}
+    assert sorted(written) == ["AAPL.csv", "summary.csv"]
+    assert written["summary.csv"].splitlines()[0].startswith("symbol,price,price_time,bars,")

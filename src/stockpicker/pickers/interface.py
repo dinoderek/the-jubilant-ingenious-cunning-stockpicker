@@ -46,10 +46,13 @@ class Decision:
 
 @dataclass(frozen=True)
 class Research:
-    """The research served at a tick: each file of a workspace's `research/` directory,
-    by file name, with its text."""
+    """The files served at a tick beside the briefing and notes: each file of a workspace's
+    `research/` directory, by file name, with its text, and, when the tick's inputs come
+    from a package, each file of its `prices/` directory the same way. `prices` is None
+    when the harness writes `prices/` itself, from the tick's snapshot."""
 
     files: Mapping[str, str] = field(default_factory=dict)
+    prices: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)

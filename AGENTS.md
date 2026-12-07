@@ -67,6 +67,7 @@ Read these at each session start:
 | changes or runs an `sp` command | `docs/runbook.md` |
 | changes universes, collection, packages, research, the cutoff guard or results | `docs/pipeline.md` |
 | changes the research products, their citations or the company file's bar | `docs/research.md` |
+| changes what a picker is served from a package, or how orders fill at the open | `docs/picker-inputs.md` |
 | changes research review, rejected outputs or research sets | `docs/review.md` |
 | decides something not yet settled | the drafts in the design directory; never cite them |
 

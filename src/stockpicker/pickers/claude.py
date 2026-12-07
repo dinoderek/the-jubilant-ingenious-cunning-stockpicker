@@ -20,6 +20,11 @@ guard refuses (`stockpicker.pickers.cutoff`), at the briefing's `now`: its
 reason is the hold's error, and nothing it wrote is read. The notes of the last finished
 session are the decision's notes; a hold keeps the earlier ones.
 
+A tick whose inputs come from a package (`Research.prices` is set) is decided the same way,
+with the workspace's package protocol; the dry run then prices at the package's last closes,
+as the picker sees them, since the opening prices it will fill at are hidden from it. The
+tradable symbols are the briefing's, not the experiment's.
+
 Each session's transcript is filed in `sessions/` (`stockpicker.ledger.filed`),
 and the decision's `session` data, recorded as the tick's `session` event, is:
 
@@ -83,7 +88,6 @@ class ClaudePicker:
         config = setup.config
         self._setup = setup
         self._argv = command(config.picker.model, config.picker.effort)
-        self._rules = rules_for(config.universe.symbols, config.portfolio)
         self._store = MarketStore(setup.data)
         self._table = load_table()
         self._clock = clock
@@ -96,7 +100,8 @@ class ClaudePicker:
         prompt = self._setup.config.prompt
         inputs = WorkspaceInputs(prompt, briefing, prices, notes, self._store, research)
         text, notes = self._phase(log, DECIDE, inputs)
-        orders, problems = validate(text, briefing, prices, self._rules)
+        rules = rules_for(briefing.constraints.universe, self._setup.config.portfolio)
+        orders, problems = validate(text, briefing, prices, rules)
         if not problems:
             return Decision(orders, notes, log.data(DECIDED))
         log.problems = problems
