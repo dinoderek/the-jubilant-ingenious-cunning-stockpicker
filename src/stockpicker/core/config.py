@@ -287,6 +287,10 @@ def _baselines(table: Table, portfolio: Portfolio, taken: set[str]) -> list[Pick
         kind = _kind(entry)
         settings = entry.rest()
         content = {"kind": kind, "settings": settings, "portfolio": portfolio.to_data()}
+        try:
+            picker_id = content_id(name, content)
+        except (TypeError, ValueError) as error:
+            raise entry.fail("kind", f"its settings must be plain TOML values: {error}") from error
         baselines.append(
             PickerConfig(
                 name=name,
@@ -296,7 +300,7 @@ def _baselines(table: Table, portfolio: Portfolio, taken: set[str]) -> list[Pick
                 agent=None,
                 prompt="",
                 settings=settings,
-                id=content_id(name, content),
+                id=picker_id,
                 source=table.source,
                 key=entry.path,
             )

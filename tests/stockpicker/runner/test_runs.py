@@ -99,6 +99,8 @@ def test_creating_runs_records_each_start_once(tmp_path: Path, data_dir: Path) -
     assert ledger.events(created[3][0].run)[0].data["baseline"] is True
     again = create_runs(data, config, universe, START, replay=True)
     assert [new for _, new in again] == [False] * 4
+    with pytest.raises(ValueError, match="exists, and is not a live run"):
+        create_runs(data, config, universe, START, replay=False)
     active = active_runs(ledger, config, universe)
     assert sorted(r.run for r in active) == sorted(r.run for r, _ in created)
     assert {(r.repeat, r.replay, r.start) for r in active if r.picker.name == "lean"} == {

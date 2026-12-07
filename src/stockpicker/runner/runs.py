@@ -88,7 +88,8 @@ def create_runs(
 ) -> list[tuple[Run, bool]]:
     """Creates each run of the experiment from `start` that the ledger lacks; says which
     were new. Every run's picker is built first, so an unknown kind or a bad setting
-    raises its ConfigError and creates none."""
+    raises its ConfigError and creates none. A run the ledger holds as live is never
+    made a replay run, nor the reverse: that raises ValueError."""
     if config.universe != universe.name:
         raise ValueError(f"experiment {config.name} runs on {config.universe}, not {universe.name}")
     planned = planned_runs(config, universe, start, replay)
@@ -97,6 +98,11 @@ def create_runs(
     ledger = Ledger(data)
     created = set(ledger.runs())
     results: list[tuple[Run, bool]] = []
+    for plan in planned:
+        recorded = ledger.events(plan.run, tick=0) if plan.run in created else []
+        if recorded and recorded[0].data.get("replay") is not plan.replay:
+            kind = "a replay" if plan.replay else "a live"
+            raise ValueError(f"run {plan.run} exists, and is not {kind} run")
     for plan in planned:
         new = plan.run not in created
         if new:

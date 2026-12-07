@@ -200,6 +200,8 @@ def test_the_repository_experiments_directory_loads() -> None:
         ('kind = "buy-and-hold-index"\n', "", "baselines.index.kind: missing"),
         ('kind = "buy-and-hold-index"', 'kind = "Index"', "kind: a picker kind is lower-case"),
         ("[baselines.index]", "[baselines]\nindex = 1\n[x]", "baselines.index: expected a table"),
+        ("seed = 1", "seed = nan", "baselines.random.kind: its settings must be plain TOML"),
+        ("seed = 1", "seed = 2026-12-01", "baselines.random.kind: its settings must be plain"),
     ],
 )
 def test_invalid_configs_are_rejected_with_a_clear_error(

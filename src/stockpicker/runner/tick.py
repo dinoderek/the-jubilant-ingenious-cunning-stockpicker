@@ -40,8 +40,10 @@ portfolio before the tick's fills, so nothing trades twice; a decision an
 interruption left without its `session` event stays without it. A live tick resumed
 after its decision window with no decision recorded holds.
 
-A run that cannot tick, because its kind or settings are now invalid or a ledger
-conflict, is reported and left as it is; the other runs still tick.
+A run that cannot tick, because its picker cannot be built or a step conflicts with
+what its ledger holds, is reported and left as it is; the other runs still tick. A
+ledger event that cannot be read back, or a begun tick whose package is gone, raises
+LedgerError and stops the runner: the data directory needs attention.
 """
 
 from __future__ import annotations

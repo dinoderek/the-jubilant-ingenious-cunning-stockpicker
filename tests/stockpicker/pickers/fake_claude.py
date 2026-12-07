@@ -354,7 +354,8 @@ def _seen(argv: list[str]) -> dict[str, Any]:
     research = {p.name: p.read_text(encoding="utf-8") for p in (here / "research").glob("*")}
     summary = (here / "prices" / "summary.csv").read_text(encoding="utf-8").splitlines()[1:]
     prices = {row.split(",")[0]: row.split(",")[1] for row in summary}
-    seen = {"files": files, "research": research, "prices": prices}
+    served = {p.name: p.read_text(encoding="utf-8") for p in (here / "prices").glob("*")}
+    seen = {"files": files, "research": research, "prices": prices, "price_files": served}
     return {"argv": argv, "cwd": str(here), **seen, **texts}
 
 

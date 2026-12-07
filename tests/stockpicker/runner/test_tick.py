@@ -159,18 +159,24 @@ def test_every_tick_records_the_four_ids_and_its_repeat(tmp_path: Path, data_dir
 def test_two_runs_at_one_package_are_served_byte_identical_files(
     tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = install(tmp_path, monkeypatch, "ok")
+    # The first session crashes, with no retry, so one repeat holds cash at tick 1 and
+    # the other buys: at tick 2 their portfolios differ.
+    fake = install(tmp_path, monkeypatch, "crash,ok")
+    pickers = PICKER.replace("repeats = 1", "repeats = 2").replace("retries = 2", "retries = 0")
     experiment = write_experiment(
-        tmp_path / "experiments",
-        pickers=PICKER.replace("repeats = 1", "repeats = 2"),
-        baselines="\n[baselines]\n",
+        tmp_path / "experiments", pickers=pickers, baselines="\n[baselines]\n"
     )
     sim = Simulation(tmp_path, data_dir, experiment)
     sim.step()
-    first, second = fake.calls()
-    for part in ("files", "research", "prices"):
+    sim.step()
+    held = [state_at(sim.ledger, run).portfolio for run in sim.runs]
+    assert held[0] != held[1]
+    first, second = fake.calls()[2:]
+    for part in ("files", "research", "price_files"):
         assert first[part] == second[part]
     assert first["research"]
+    assert {"AAPL.csv", "KO.csv", "MSFT.csv", "summary.csv"} <= set(first["price_files"])
+    assert first["notes.md"] != second["notes.md"]
     assert first["cwd"] != second["cwd"]
 
 
@@ -254,14 +260,17 @@ def test_replay_runs_walk_the_saved_packages_in_order_and_are_marked(
     assert {(r.tick.sequence, r.outcome) for r in sim.run()} == {(4, Outcome.FILLED)}
 
 
-def test_replay_and_live_runs_of_one_configuration_are_separate_runs(
-    tmp_path: Path, data_dir: Path
-) -> None:
+def test_a_live_run_is_never_turned_into_a_replay_run(tmp_path: Path, data_dir: Path) -> None:
     sim = Simulation(tmp_path, data_dir)
-    live = list(sim.runs)
+    with pytest.raises(
+        ValueError, match=r"run lean-r1-[0-9a-f]{8} exists, and is not a replay run"
+    ):
+        sim.create(START, replay=True)
+    assert all(sim.events(run, 0)[0].data["replay"] is False for run in sim.runs)
+    # From another start, replay runs of the same configurations are other runs.
     sim.clock.current = TICKS[1]
     replayed = sim.create(START - timedelta(days=1), replay=True)
-    assert not set(live) & set(replayed)
+    assert not set(sim.runs[:3]) & set(replayed)
 
 
 def test_an_interrupted_tick_resumes_without_deciding_or_trading_twice(

@@ -11,8 +11,8 @@ directory's absolute path, or accept `~/stockpicker-data`. Use the same value
 everywhere, cron included: a command pointed at another directory sees
 another ledger.
 
-Runs are created and ticked by the tick runner (`docs/pipeline.md`, "Runs and
-ticks"); no `sp` command drives it.
+Runs are created by `create_runs` and ticked by `run_due`, both in
+`src/stockpicker/runner/` (`docs/runs.md`); no `sp` command drives either.
 
 ## Capture market data
 

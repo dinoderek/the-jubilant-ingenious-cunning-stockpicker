@@ -14,7 +14,8 @@ A run is one repeat of one configuration on one universe and research setting,
 from one start (`src/stockpicker/runner/runs.py`); its ID is a content ID over
 those. So:
 
-- **An edit makes new runs.** The old runs stop being ticked and keep their
+- **An edit makes new runs,** and so does renaming a configuration, whose
+  name is part of its ID. The old runs stop being ticked and keep their
   results; nothing migrates.
 - **Runs are shared.** Experiments listing the same configuration on the same
   universe from the same start share its runs; the report groups a run by the
