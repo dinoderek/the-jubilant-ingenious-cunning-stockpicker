@@ -54,8 +54,11 @@ max_searches = 12
 max_fetches = 18
 max_turns = 50
 
+# One item in 5 that the reviewer could judge on recorded or verified evidence has
+# its page fetched anyway, to check the evidence.
 [research.reviewer]
 model = "sonnet"
 effort = "medium"
 timeout = "15m"
 retries = 1
+sample_one_in = 5

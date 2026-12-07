@@ -17,7 +17,7 @@ appended, so a pointer never moves.
 A record keyed by its inputs is filed once (`file_once`): a stage looks it up
 by those inputs in the partition of its instant, and files it only if absent.
 `find_where` finds records of a kind by a top-level field across every partition,
-through the index.
+through the index, and `every_filed` lists them all.
 """
 
 from __future__ import annotations
@@ -93,12 +93,22 @@ def find_where(data: DataDir, kind: str, field: str, value: str) -> list[FiledRe
     filing order: by partition, then line."""
     if not field.isidentifier():
         raise ValueError(f"a field name is an identifier, got {field!r}")
+    return _indexed(data, kind, "AND json_extract(body, ?) = ?", (f"$.{field}", value))
+
+
+def every_filed(data: DataDir, kind: str) -> list[FiledRecord]:
+    """Every record of `kind`, in any partition, in filing order."""
+    return _indexed(data, kind, "", ())
+
+
+def _indexed(data: DataDir, kind: str, where: str, values: tuple[str, ...]) -> list[FiledRecord]:
+    """The index's records of `kind` that `where` keeps, by partition, then line."""
     connection = sqlite3.connect(current_index(data))
     try:
         rows = connection.execute(
             "SELECT partition, line, body FROM records"
-            " WHERE kind = ? AND json_extract(body, ?) = ? ORDER BY partition, line",
-            (kind, f"$.{field}", value),
+            f" WHERE kind = ? {where} ORDER BY partition, line",
+            (kind, *values),
         ).fetchall()
     finally:
         connection.close()

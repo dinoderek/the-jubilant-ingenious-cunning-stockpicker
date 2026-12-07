@@ -1,4 +1,5 @@
-"""What the report reads: each experiment's runs and their events, from the ledger alone.
+"""What the report reads: each experiment's runs and their events from the ledger, and
+the research outputs behind the packages they were served.
 
 A run belongs to the experiment its `run` event names (`experiment`), and is a
 baseline if that event says so (`baseline`); a run whose event names no
@@ -6,19 +7,25 @@ experiment is grouped under `UNNAMED`. The report never calls a market-data
 source or a model.
 
 Equity is a run's starting cash at its start, then each `valuation` event's
-total. Picker tokens are each `session` event's `tokens`. Research belongs to the
-universe's packages, not to a run, so the ledger holds none of its tokens.
+total. Picker tokens are each `session` event's `tokens`.
+
+Research belongs to the universe's packages, not to a run, so the ledger holds none
+of it. An experiment's research is every filed research output (the caller passes
+them) for the resolved universe and instant a `package` event of one of its runs
+names, whatever research settings filed it; they are read as plain records.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Money
 from stockpicker.ledger.events import (
+    PACKAGE,
     RUN,
     SESSION,
     VALUATION,
@@ -77,10 +84,12 @@ class RunHistory:
 
 @dataclass(frozen=True)
 class ExperimentHistory:
-    """One experiment's runs: picker runs by ID, then baselines by ID."""
+    """One experiment's runs: picker runs by ID, then baselines by ID; and the research
+    outputs behind the packages they were served, by instant, then as filed."""
 
     name: str
     runs: tuple[RunHistory, ...]
+    research: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def pickers(self) -> tuple[RunHistory, ...]:
@@ -93,16 +102,34 @@ class ExperimentHistory:
         return tuple(run for run in self.runs if run.baseline)
 
 
-def load_histories(ledger: Ledger) -> list[ExperimentHistory]:
-    """Every experiment with a run in the ledger, by name, each with its runs."""
+def load_histories(
+    ledger: Ledger, research: Iterable[Mapping[str, Any]] = ()
+) -> list[ExperimentHistory]:
+    """Every experiment with a run in the ledger, by name, each with its runs and its
+    share of the `research` outputs."""
     grouped: dict[str, list[RunHistory]] = {}
     for run in ledger.runs():
         history = RunHistory(run, tuple(ledger.events(run)))
         grouped.setdefault(history.experiment, []).append(history)
+    outputs = sorted(research, key=lambda output: str(output.get("instant")))
     return [
-        ExperimentHistory(name, tuple(sorted(runs, key=lambda r: (r.baseline, r.run))))
+        ExperimentHistory(
+            name, tuple(sorted(runs, key=lambda r: (r.baseline, r.run))), _behind(runs, outputs)
+        )
         for name, runs in sorted(grouped.items())
     ]
+
+
+def _behind(
+    runs: Sequence[RunHistory], outputs: Sequence[Mapping[str, Any]]
+) -> tuple[Mapping[str, Any], ...]:
+    """The outputs for the universe and instant of a package one of `runs` was served."""
+    served = {
+        (event.data.get("universe"), format_instant(event.at))
+        for run in runs
+        for event in run.of_kind(PACKAGE)
+    }
+    return tuple(o for o in outputs if (o.get("universe_id"), o.get("instant")) in served)
 
 
 @dataclass(frozen=True)

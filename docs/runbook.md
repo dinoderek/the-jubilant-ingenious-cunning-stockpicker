@@ -119,6 +119,8 @@ report metric:
   written to and read from the prompt cache. Research belongs to the
   universe's packages, not to a run: its tokens are in the research sets'
   table, not in the report.
+- **research** and **disagreements:** the sessions and sample disagreements of
+  the research behind its packages (`docs/results.md`).
 
 An experiment that recorded no picker session has no tokens table.
 

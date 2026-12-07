@@ -53,9 +53,11 @@ A call whose tools include `WebFetch` but not `WebSearch` is a reviewer session.
 plays its product's own plan (`review`, in the same form, the product read from the
 prompt's `Product:` line, such as `AAPL ticker feed`; default `keep`), takes each
 item listed as verified so, judges each other on its record, or by a web fetch if it
-has none, writes `review.json`, then appends to `review.jsonl`:
+has none, fetches each sampled item and says the page agrees with its evidence,
+writes `review.json`, then appends to `review.jsonl`:
 
     keep         keeps every item
+    disagree     keeps every item, saying each sampled one's page disagrees
     drop-first   drops item 1, as hindsight wording
     unconfirmed  drops item 1, its source unconfirmed by a fetch
     drop-all     drops every item
@@ -83,14 +85,17 @@ from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
 
+from tests.stockpicker.pickers.fake_events import (
+    emit,
+    fetched,
+    finish,
+    searched,
+    turn_limit,
+    usage_limit,
+)
+
 PLAN = "FAKE_CLAUDE_PLAN"
 STATE = "FAKE_CLAUDE_STATE"
-USAGE = {
-    "input_tokens": 120,
-    "output_tokens": 30,
-    "cache_creation_input_tokens": 400,
-    "cache_read_input_tokens": 900,
-}
 RESEARCH = "FAKE_CLAUDE_RESEARCH"
 REVIEW = "FAKE_CLAUDE_REVIEW"
 MODEL = "FAKE_CLAUDE_MODEL"
@@ -105,6 +110,7 @@ STALE = 500
 SEARCHES, FETCHES = 2, 1
 PAGE = "fake: published {day} by Example News, a news page."
 HINDSIGHT, UNDATED = "fake: hindsight wording", "fake: the page shows no date"
+DIFFERENCE = "fake: the page shows another date"
 GATHER_WAIT = 10.0
 GRANDCHILD = "grandchild.pid"
 CALLS = "calls.jsonl"
@@ -114,45 +120,6 @@ PRODUCT_LINE = "Product: "
 ITEMS_LINE = "Items:"
 RUNNING = "running"
 STARTED = "started"
-
-
-def emit(event: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(event) + "\n")
-    sys.stdout.flush()
-
-
-def result(is_error: bool = False, **extra: Any) -> dict[str, Any]:
-    subtype = "error" if is_error else "success"
-    return {"type": "result", "subtype": subtype, "is_error": is_error, "usage": USAGE, **extra}
-
-
-def assistant(text: str, **extra: Any) -> dict[str, Any]:
-    message = {"id": "msg_fake", "role": "assistant", "content": [{"type": "text", "text": text}]}
-    return {"type": "assistant", "message": {**message, "usage": USAGE}, **extra}
-
-
-def finish(text: str) -> int:
-    emit(assistant(text))
-    emit(result(result=text))
-    return 0
-
-
-def use(name: str, given: dict[str, Any], content: str = "", error: bool = False) -> None:
-    """Reports one tool call and its result, as the CLI does."""
-    key = f"toolu_fake_{name}_{time.monotonic_ns()}"
-    call = {"type": "tool_use", "id": key, "name": name, "input": given}
-    emit({"type": "assistant", "message": {"id": f"msg_{key}", "content": [call]}})
-    answer = {"type": "tool_result", "tool_use_id": key, "content": content, "is_error": error}
-    emit({"type": "user", "message": {"role": "user", "content": [answer]}})
-
-
-def searched(searches: int) -> None:
-    for n in range(searches):
-        use("WebSearch", {"query": f"fake query {n}"}, "fake: links")
-
-
-def fetched(url: str, content: str, error: bool = False) -> None:
-    use("WebFetch", {"url": url, "prompt": "fake: the date"}, content, error)
 
 
 def ok() -> int:
@@ -198,20 +165,6 @@ def hang() -> int:
     (Path(os.environ[STATE]) / GRANDCHILD).write_text(str(sleeper.pid), encoding="utf-8")
     time.sleep(600)
     return 0
-
-
-def usage_limit() -> int:
-    info = {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1796922000}
-    emit({"type": "rate_limit_event", "rate_limit_info": info})
-    emit(assistant("You've hit your limit", error="rate_limit"))
-    emit(result(is_error=True, api_error_status=429, result="You've hit your limit"))
-    return 1
-
-
-def turn_limit() -> int:
-    searched(1)
-    emit(result(is_error=True, subtype="error_max_turns", num_turns=2))
-    return 1
 
 
 def template(argv: list[str]) -> list[str]:
@@ -313,21 +266,31 @@ def review_subject(argv: list[str]) -> str:
 
 
 def judge(
-    argv: list[str], dropping: Callable[[int], str], only: int | None = None, claimed: bool = False
+    argv: list[str],
+    dropping: Callable[[int], str],
+    only: int | None = None,
+    claimed: bool = False,
+    agreement: str = "agrees",
 ) -> int:
     """Writes `review.json`: each item taken as verified if it was given so, else judged
-    on its record if it has one or `claimed`, else by a fetch; dropped for the reason
-    `dropping` gives, if any (`UNDATED`: its source unconfirmed unless verified)."""
+    on its record if it has one or `claimed`, else by a fetch; a sampled item by a fetch,
+    with `agreement`; dropped for the reason `dropping` gives, if any (`UNDATED`: its
+    source unconfirmed unless verified)."""
     rows = []
     for item in review_items(argv)[:only]:
-        reason, verified = dropping(item["id"]), item["verified"] is not None
+        reason, sample = dropping(item["id"]), item["sample"]
+        verified = item["verified"] is not None and not sample
         confirmed = verified or reason != UNDATED
-        on_record = claimed or (item["record"] is not None and confirmed)
+        on_record = claimed or (item["record"] is not None and confirmed and not sample)
         if not on_record and not verified:
             fetched(item["url"], "fake: the page")
         checked = "verified" if verified else "record" if on_record else "fetch"
         source = "confirmed" if confirmed else "unconfirmed"
         row = {"id": item["id"], "source": source, "checked": checked, "verdict": "keep"}
+        if sample:
+            row["agreement"] = agreement
+            if agreement == "disagrees":
+                row["difference"] = DIFFERENCE
         rows.append({**row, "verdict": "drop", "reason": reason} if reason else row)
     output(argv).write_text(json.dumps({"items": rows}), encoding="utf-8")
     return finish("wrote the review")
@@ -340,6 +303,7 @@ def unreadable(argv: list[str]) -> int:
 
 REVIEW_BEHAVIOURS: dict[str, Callable[[list[str]], int]] = {
     "keep": lambda argv: judge(argv, lambda n: ""),
+    "disagree": lambda argv: judge(argv, lambda n: "", agreement="disagrees"),
     "drop-first": lambda argv: judge(argv, lambda n: HINDSIGHT if n == 1 else ""),
     "unconfirmed": lambda argv: judge(argv, lambda n: UNDATED if n == 1 else ""),
     "drop-all": lambda argv: judge(argv, lambda n: HINDSIGHT),

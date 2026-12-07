@@ -70,7 +70,7 @@ Read these at each session start:
 | changes what a picker is served from a package, or how orders fill at the open | `docs/picker-inputs.md` |
 | changes experiments' picker configurations, runs, the tick runner or replay | `docs/runs.md` |
 | changes research review, rejected outputs or research sets | `docs/review.md` |
-| changes the results tables or how `sp report` groups and spreads them | `docs/results.md` |
+| changes the results tables, research tables or how `sp report` groups and spreads them | `docs/results.md` |
 | decides something not yet settled | the drafts in the design directory; never cite them |
 
 ## Docs

@@ -128,7 +128,8 @@ def test_report_after_simulated_ticks_of_three_repeats_and_baselines(
     ]
     equity = details[details.index("equity (USD)") + 1 :]
     assert equity[0].split() == ["as", "of", *repeats, index, random]
-    tokens = [row.split() for row in details[details.index("tokens") + 2 :]]
+    after = details[details.index("tokens") + 2 :]
+    tokens = [row.split() for row in after[: after.index("")]]
     assert {row[1] for row in tokens} == set(repeats)
     assert [row.split()[0] for row in equity[1:4]] == [
         "2026-11-30T20:00:00Z",
@@ -240,3 +241,36 @@ def test_report_refuses_a_query_it_cannot_answer(
 @pytest.mark.usefixtures("results")
 def test_report_says_when_nothing_matches() -> None:
     assert sp("--where", "repeat=9") == (0, "no results match\n")
+
+
+@pytest.mark.usefixtures("results")
+def test_report_lists_the_research_behind_the_packages_an_experiment_was_served() -> None:
+    status, text = sp("exp")
+    assert status == 0
+    table = text.split("research sessions\n")[1].splitlines()
+    # Two outputs at each of the three instants, two sessions each, then the totals.
+    assert len(table) == 1 + 3 * 2 * 2 + 4
+    assert table[1].split() == [
+        "2026-12-02T13:00:00Z",
+        "market_feed",
+        "market",
+        "research",
+        "1",
+        "2",
+        "1",
+    ]
+    assert table[-4].split() == ["total", "market_feed", "research", "6", "3"]
+
+
+@pytest.mark.usefixtures("results")
+@pytest.mark.parametrize("argv", [["--by", "mode"], ["--where", "mode=live"]])
+def test_report_reads_no_research_when_it_shows_no_detail_tables(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> None:
+        raise AssertionError("research was read")
+
+    monkeypatch.setattr("stockpicker.cli.report.every_filed", refuse)
+    assert sp(*argv)[0] == 0
+    with pytest.raises(AssertionError, match="research was read"):
+        sp()

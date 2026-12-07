@@ -4,18 +4,21 @@ return against the baselines.
 It reads the data directory alone (`stockpicker.report`), never a market-data source or
 a model. The spread table (`stockpicker.report.spread`) comes from the results tables
 and covers the rows `--where` keeps, grouped by `--by`. With neither, the report also
-shows each experiment's detail tables, one per registered metric, from its runs' events;
-named experiments limit both.
+shows each experiment's detail tables, one per registered metric, from its runs' events
+and the research outputs behind the packages they were served; named experiments limit
+both.
 """
 
 from __future__ import annotations
 
 import argparse
-from typing import TextIO
+from collections.abc import Mapping
+from typing import Any, TextIO
 
 from stockpicker.cli.command import Command
 from stockpicker.cli.common import CommandError, data_dir, reporting
 from stockpicker.core.datadir import DataDir
+from stockpicker.ledger.filed import RESEARCH, every_filed
 from stockpicker.ledger.store import Ledger
 from stockpicker.report.history import ExperimentHistory, load_histories
 from stockpicker.report.registry import metrics
@@ -58,9 +61,15 @@ def _experiments(args: argparse.Namespace, histories: list[ExperimentHistory]) -
     return list(args.experiment)
 
 
+def _research(data: DataDir, detailed: bool) -> list[Mapping[str, Any]]:
+    """Every filed research output, for the detail tables; none when they are not shown."""
+    return [found.record for found in every_filed(data, RESEARCH)] if detailed else []
+
+
 def _run(args: argparse.Namespace, out: TextIO) -> int:
     data = data_dir(existing=True)
-    histories = load_histories(Ledger(data))
+    detailed = not args.by and not args.where
+    histories = load_histories(Ledger(data), _research(data, detailed))
     named = _experiments(args, histories)
     try:
         by = parse_by(args.by) if args.by else DEFAULT_BY
@@ -75,7 +84,7 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:
         out.write("no runs in the ledger\n")
         return 0
     lines = _spread(data, by, where)
-    if not args.by and not args.where:
+    if detailed:
         details = [h for h in histories if not named or h.name in named]
         lines += ["", *render_report(details, metrics())]
     out.write("".join(f"{line}\n" for line in lines))
@@ -92,7 +101,7 @@ def _spread(data: DataDir, by: tuple[str, ...], where: dict[str, tuple[str, ...]
 
 REPORT = Command(
     "report",
-    "show each run's return against the baselines, its equity and token use",
+    "show each run's return against the baselines, its equity, token use and research",
     _arguments,
     reporting("report", _run),
 )

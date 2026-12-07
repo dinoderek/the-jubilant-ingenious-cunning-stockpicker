@@ -157,3 +157,36 @@ def test_a_symbol_is_served_once_its_company_file_meets_the_bar_and_rewritten_af
     assert researched.count(("MSFT company file", "product")) == 1
     assert f"Assembled for {at(TICKS[1])}." in after["research"]["AAPL.md"]
     assert f"Assembled for {at(TICKS[0])}." in after["research"]["MSFT.md"]
+
+
+def test_the_report_lists_each_research_sessions_counts_and_the_samples_disagreements(
+    world: World,
+) -> None:
+    harness = world(Setup(settings=Settings(review="AAPL ticker feed=disagree")))
+    settings = harness.universe / "universe.toml"
+    text = settings.read_text(encoding="utf-8")
+    sampled = text.replace("[research.reviewer]\n", "[research.reviewer]\nsample_one_in = 1\n")
+    settings.write_text(sampled, encoding="utf-8")
+    result = harness.at(LATER).run(*through(1))
+    assert result.code == 0, result.err
+
+    report = harness.sp("report").out
+    sessions = report.index("research sessions")
+    listed = [line.split() for line in report[sessions + 2 : report.index("", sessions)]]
+    # The market feed's, each ticker feed's and each company file's two sessions.
+    rows = [row for row in listed if row[0] != "total"]
+    assert len(rows) == 2 * (1 + 2 * len(MEMBERS))
+    stamp = at(TICKS[0])
+    assert [stamp, "ticker_feed", "AAPL", "research", "1", "2", "1"] in rows
+    assert [stamp, "ticker_feed", "AAPL", "review", "1", "0", "1"] in rows
+    assert ["total", "ticker_feed", "research", "6", "3"] in listed
+
+    found = report.index("sample disagreements")
+    header, row, note = report[found + 1 : found + 4]
+    assert header.split()[:3] == ["as", "of", "product"]
+    assert row.split()[:5] == [stamp, "ticker_feed", "AAPL", "record", "keep"]
+    assert "https://example.com/fact" in row
+    assert row.endswith("fake: the page shows another date")
+    # Every item with evidence was sampled; only the AAPL feed's page disagreed.
+    assert note.strip().startswith("sampled items: ")
+    assert note.strip().endswith("; disagreements: 1")

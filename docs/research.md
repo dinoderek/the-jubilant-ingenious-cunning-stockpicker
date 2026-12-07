@@ -99,12 +99,13 @@ Each output is one record in the data directory's research files, filed in the
 partition of its instant; the schema is in
 `src/stockpicker/research/outputs.py`. It holds the text as written, the
 kept items with their sources, the drops, each round's tally, the fetch
-results and source verdicts review used (`review.md`), and a ticker feed's
-flag or a company file's trigger and bar.
+results, source verdicts and sample disagreements of review (`review.md`), and
+a ticker feed's flag or a company file's trigger and bar.
 
 - **Keyed** by universe, instant, the window's start (the previous cutoff),
   product, subject, and the product's settings: prompt version, model,
-  effort, budget and allowed kinds, and the reviewer's version, model and effort. A repeat at the same instant, window and
+  effort, budget and allowed kinds, and the reviewer's version, model, effort and
+  sample. A repeat at the same instant, window and
   settings finds the record and runs no session.
 - **A failed, refused or rejected output is recorded,** so it is not run again at
   that instant. A product the usage limit stopped, before its first session, in

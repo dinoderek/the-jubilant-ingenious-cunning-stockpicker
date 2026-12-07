@@ -12,19 +12,28 @@ the cutoff, and is the cited kind of source. It judges that on the record when
 the record shows the date and the kind, and opens the page with web fetch only
 when there is no record or it falls short. An item whose source an earlier review
 confirmed (`stockpicker.research.verified`) is given as verified at that review's
-instant, with no record: the reviewer does not check its source again. It flags
-wording that could only come from after the cutoff. It writes `review.json`, one
-verdict per item (`read_verdicts`):
+instant, with no record: the reviewer does not check its source again.
+
+A share of the items given a record or as verified is sampled
+(`stockpicker.research.sample`). The reviewer opens a sampled item's page whatever
+its evidence says, judges its source on that page alone, and says whether the page
+agrees with the evidence on the publication date and kind. It flags wording that
+could only come from after the cutoff. It writes `review.json`, one verdict per
+item (`read_verdicts`):
 
     {"items": [{"id": 1, "source": "confirmed", "checked": "record", "verdict": "keep"},
                {"id": 2, "source": "unconfirmed", "checked": "fetch",
-                "verdict": "drop", "reason": "<one sentence>"}]}
+                "verdict": "drop", "reason": "<one sentence>"},
+               {"id": 3, "source": "confirmed", "checked": "fetch", "verdict": "keep",
+                "agreement": "disagrees", "difference": "<one sentence>"}]}
 
 Every id appears exactly once. `source` says whether the source was confirmed,
 whatever the wording; `checked` whether it was judged on the record alone, on a
 page the reviewer opened, or taken as `verified`. Only an item given a record may
 be judged on it, and only an item given as verified may be taken so, its source
-`confirmed` (`Given`). A drop gives a reason, and a kept item's source is
+`confirmed` (`Given`). A sampled item is checked by `fetch` and gives its
+`agreement`, `agrees`, `disagrees` or `unknown`, a disagreement with what differs;
+another item's is ignored. A drop gives a reason, and a kept item's source is
 confirmed. An item whose page cannot be opened is dropped. `apply` removes the
 flagged items from a checked product and records each as a drop. `REVIEW_VERSION`
 versions the prompt; change it with its text.
@@ -34,7 +43,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -42,9 +51,10 @@ from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import Checked, Drop, Kept
 from stockpicker.research.evidence import Records, normalise
 from stockpicker.research.products import KIND_TEXT
+from stockpicker.research.sample import chosen
 from stockpicker.research.verified import Verified
 
-REVIEW_VERSION = 4
+REVIEW_VERSION = 5
 REVIEWER = "reviewer"
 """The name of the reviewer's session settings in a universe's research settings."""
 TOOLS = ("WebFetch", "Read", "Write")
@@ -52,6 +62,7 @@ OUTPUT = "review.json"
 KEEP, DROP = "keep", "drop"
 CONFIRMED, UNCONFIRMED = "confirmed", "unconfirmed"
 RECORD, FETCH, VERIFIED = "record", "fetch", "verified"
+AGREES, DISAGREES, UNKNOWN = "agrees", "disagrees", "unknown"
 FLAGGED = "the reviewer flagged it: "
 ITEMS_MARKER = "Items:"
 RECORDS_MARKER = "Records:"
@@ -68,9 +79,11 @@ Below are the records of the researcher's own web fetches, each with what the
 researcher `asked` of a url and the `text` the fetch tool returned, written
 from the page to answer it, then the items of that product. Each item has the
 source it cites as `kind`, `published` (the publication date it claims) and
-`url`; `record`: the number of its url's record, or null if it has none; and
+`url`; `record`: the number of its url's record, or null if it has none;
 `verified`: the instant an earlier review confirmed this same url, date and kind,
-or null. For every item whose `verified` is null, check its source:
+or null; and `sample`: true if its page is to be opened again to check that
+evidence. Check the source of every item whose `verified` is null, and of every
+item whose `sample` is true:
 
 1. The page shows its publication date, and that date is the cited date, at or
    before the cutoff. A filing's document often shows no date; its filing index
@@ -81,17 +94,33 @@ or null. For every item whose `verified` is null, check its source:
 2. The source is of the cited kind, one of:
 {kinds}
 
-Judge both on the item's record when its text shows the page's publication date
-and enough of the page to tell its kind. A text that only repeats a date or kind
-the question supplied does not show it. Only when its record is null, or does
-not show them, open the cited page with web fetch, or a cited filing's index, and
-judge on what the page shows; a page that cannot be opened or shows no date
-fails. The source is `confirmed` if both hold, else `unconfirmed`. Say how you
-checked it: `record` if on its record alone, `fetch` if you opened a page.
+Where `sample` is false, judge both on the item's record when its text shows the
+page's publication date and enough of the page to tell its kind. A text that only
+repeats a date or kind the question supplied does not show it. Only when its record
+is null, or does not show them, open the cited page with web fetch, or a cited
+filing's index, and judge on what the page shows; a page that cannot be opened or
+shows no date fails. The source is `confirmed` if both hold, else `unconfirmed`.
+Say how you checked it: `record` if on its record alone, `fetch` if you opened a
+page.
 
-An item whose `verified` is an instant has its source confirmed already: do not
-open its page or check its source again. Write its source `confirmed`, checked
-`verified`, and judge only its wording.
+An item whose `verified` is an instant and whose `sample` is false has its source
+confirmed already: do not open its page or check its source again. Write its
+source `confirmed`, checked `verified`, and judge only its wording.
+
+An item whose `sample` is true checks the evidence it comes with. Whatever its
+record or `verified` says, open its cited page with web fetch, or a cited filing's
+index, and judge its source on what that shows now, alone: checked `fetch`, and
+`unconfirmed` if the page cannot be opened or fails 1 or 2. Then compare what it
+shows of the publication date and the kind with the item's evidence: what its
+record's text states, or, for a `verified` item, that the page shows the cited
+date and is of the cited kind. Say which as `agreement`:
+
+- `agrees`: the page shows nothing different from what the evidence states.
+- `disagrees`: the page shows another date or kind than the evidence states, or no
+  date where the evidence states one. Add `difference`: one sentence saying what
+  the evidence states and what the page shows.
+- `unknown`: the page cannot be opened, or the record states neither a date nor a
+  kind.
 
 3. Then check the item's wording: it uses no hindsight, nothing that could
    only be known after the cutoff, such as a later outcome, a later event or a
@@ -103,11 +132,14 @@ the items do not cite but a cited filing's index, and do not rewrite an item.
 
 Write the file `{output}` in the current directory, once, then stop. It is JSON
 holding every item's id exactly once, in this shape, with a short reason for each
-drop:
+drop and an `agreement` for each item whose `sample` is true:
 
 {{"items": [{{"id": 1, "source": "confirmed", "checked": "record", "verdict": "keep"}}, \
 {{"id": 2, "source": "unconfirmed", "checked": "fetch", "verdict": "drop", "reason": "..."}}, \
-{{"id": 3, "source": "confirmed", "checked": "verified", "verdict": "keep"}}]}}
+{{"id": 3, "source": "confirmed", "checked": "verified", "verdict": "keep"}}, \
+{{"id": 4, "source": "confirmed", "checked": "fetch", "verdict": "keep", "agreement": "agrees"}}, \
+{{"id": 5, "source": "unconfirmed", "checked": "fetch", "verdict": "drop", "reason": "...", \
+"agreement": "disagrees", "difference": "..."}}]}}
 
 {records_marker}
 {records}
@@ -120,20 +152,24 @@ drop:
 @dataclass(frozen=True)
 class Verdict:
     """The reviewer's verdict on one item: whether it is kept, with a reason if not;
-    whether its source was confirmed; and whether that was checked on the record, by a
-    fetch, or taken as verified."""
+    whether its source was confirmed; whether that was checked on the record, by a
+    fetch, or taken as verified; and for a sampled item whether the page agrees with
+    its evidence, with what differs if not."""
 
     keep: bool
     confirmed: bool
     checked: str
     reason: str | None = None
+    agreement: str | None = None
+    difference: str | None = None
 
-    def to_data(self) -> dict[str, str]:
-        """The source verdict, as record data."""
+    def to_data(self) -> dict[str, str | None]:
+        """The source verdict, and a sampled item's agreement, as record data."""
         return {
             "source": CONFIRMED if self.confirmed else UNCONFIRMED,
             "checked": self.checked,
             "verdict": KEEP if self.keep else DROP,
+            "agreement": self.agreement,
         }
 
 
@@ -141,29 +177,37 @@ class Verdict:
 class Given:
     """What the reviewer is given of one item's source: the instant an earlier review
     confirmed it, if one did, else its URL's record, if it has one, and what that fetch
-    was asked."""
+    was asked; and whether the item is sampled, its page to be opened anyway."""
 
     record: str | None = None
     asked: str = ""
     verified: datetime | None = None
+    sampled: bool = False
 
     def allows(self, checked: str) -> bool:
-        """Whether a verdict may say its source was checked so: on a record only if it was
-        given one, as verified only if it was given so; by a fetch always."""
+        """Whether a verdict may say its source was checked so: a sampled item's only by a
+        fetch; another's on a record only if it was given one, as verified only if it was
+        given so, and by a fetch always."""
+        if self.sampled:
+            return checked == FETCH
         if checked == RECORD:
             return self.record is not None
         return checked == FETCH or self.verified is not None
 
 
-def given(items: Sequence[Kept], records: Records, verified: Verified) -> list[Given]:
+def given(
+    items: Sequence[Kept], records: Records, verified: Verified, one_in: int | None = None
+) -> list[Given]:
     """What each item is given of its source, in item order: as verified if an earlier
-    review confirmed it, else its record if it has one."""
+    review confirmed it, else its record if it has one. Of the items given either, one
+    in `one_in` is sampled; none if it is None."""
     found = []
     for kept in items:
         url, at = kept.source.url, verified.of(kept.source)
-        found.append(
-            Given(records.of(url), records.asked(url)) if at is None else Given(verified=at)
-        )
+        one = Given(records.of(url), records.asked(url)) if at is None else Given(verified=at)
+        evidenced = one.record is not None or one.verified is not None
+        sampled = one_in is not None and evidenced and chosen(kept, one_in)
+        found.append(replace(one, sampled=sampled))
     return found
 
 
@@ -182,7 +226,8 @@ def prompt(
 ) -> str:
     """The session's whole task: review `items` of the product titled `title`, cited
     against `allowed` source kinds, as of `cutoff`, each given as verified or pointing
-    to its source's record as `givens` says, each record listed once."""
+    to its source's record, and marked if sampled, as `givens` says, each record listed
+    once."""
     numbers: dict[str, int] = {}
     listed_records: list[dict[str, object]] = []
     listed: list[dict[str, object]] = []
@@ -197,7 +242,8 @@ def prompt(
         item = {"id": number, "section": kept.item.section, "text": kept.item.text}
         verified = None if one.verified is None else format_instant(one.verified)
         record = None if one.record is None else numbers[key]
-        listed.append({**item, **kept.source.to_data(), "record": record, "verified": verified})
+        evidence = {"record": record, "verified": verified, "sample": one.sampled}
+        listed.append({**item, **kept.source.to_data(), **evidence})
     return PROMPT.format(
         cutoff=format_instant(cutoff),
         product=PRODUCT_MARKER,
@@ -225,7 +271,7 @@ def read_verdicts(text: str | None, givens: Sequence[Given]) -> list[Verdict] | 
         return f'{OUTPUT} is not an object with an "items" list'
     found: dict[int, Verdict] = {}
     for row in rows:
-        verdict = _verdict(row)
+        verdict = _verdict(row, givens)
         if isinstance(verdict, str):
             return verdict
         number, parsed = verdict
@@ -239,15 +285,21 @@ def read_verdicts(text: str | None, givens: Sequence[Given]) -> list[Verdict] | 
         return (
             f"{OUTPUT} must judge each of the items 1 to {count} once: {_mismatch(missing, extra)}"
         )
+    verdicts = [found[n] for n in range(1, count + 1)]
+    return _disallowed(verdicts, givens) or verdicts
+
+
+def _disallowed(verdicts: Sequence[Verdict], givens: Sequence[Given]) -> str | None:
+    """What is wrong with how the items' sources say they were checked, if anything."""
+    judged = list(enumerate(zip(verdicts, givens, strict=True), start=1))
+    unfetched = [n for n, (v, g) in judged if g.sampled and not g.allows(v.checked)]
+    if unfetched:
+        return f"{OUTPUT} judges sampled items {unfetched} without a fetch"
     for checked, what in ((RECORD, "on a record"), (VERIFIED, "as verified")):
-        wrong = [
-            n
-            for n in range(1, count + 1)
-            if found[n].checked == checked and not givens[n - 1].allows(checked)
-        ]
+        wrong = [n for n, (v, g) in judged if v.checked == checked and not g.allows(checked)]
         if wrong:
             return f"{OUTPUT} judges items {wrong} {what}, which they were not given"
-    return [found[n] for n in range(1, count + 1)]
+    return None
 
 
 def check(text: str | None, givens: Sequence[Given]) -> tuple[str, ...]:
@@ -274,7 +326,8 @@ def apply(checked: Checked, verdicts: Sequence[Verdict]) -> Checked:
     return Checked(tuple(kept), tuple(drops))
 
 
-def _verdict(row: object) -> tuple[int, Verdict] | str:
+def _verdict(row: object, givens: Sequence[Given]) -> tuple[int, Verdict] | str:
+    """One row's item number and verdict, with its agreement if that item is sampled."""
     if not isinstance(row, dict):
         return f"{OUTPUT} has an item that is not an object"
     number = row.get("id")
@@ -283,17 +336,40 @@ def _verdict(row: object) -> tuple[int, Verdict] | str:
     checks = _source(number, row)
     if isinstance(checks, str):
         return checks
-    confirmed, checked = checks
+    kept = _kept(number, row, *checks)
+    if isinstance(kept, str) or not (1 <= number <= len(givens) and givens[number - 1].sampled):
+        return kept if isinstance(kept, str) else (number, kept)
+    agreed = _agreement(number, row)
+    if isinstance(agreed, str):
+        return agreed
+    return number, replace(kept, agreement=agreed[0], difference=agreed[1])
+
+
+def _kept(number: int, row: dict[Any, Any], confirmed: bool, checked: str) -> Verdict | str:
+    """Whether an item is kept, and why not."""
     verdict, reason = row.get("verdict"), row.get("reason")
     if verdict == KEEP:
         if not confirmed:
             return f"{OUTPUT} keeps item {number} without confirming its source"
-        return number, Verdict(True, confirmed, checked)
+        return Verdict(True, confirmed, checked)
     if verdict != DROP:
         return f"{OUTPUT} item {number} has the verdict {verdict!r}, not {KEEP!r} or {DROP!r}"
     if not isinstance(reason, str) or not reason.strip():
         return f"{OUTPUT} drops item {number} without a reason"
-    return number, Verdict(False, confirmed, checked, reason.strip())
+    return Verdict(False, confirmed, checked, reason.strip())
+
+
+def _agreement(number: int, row: dict[Any, Any]) -> tuple[str, str | None] | str:
+    """A sampled item's agreement, and what differs if it disagrees."""
+    agreement, difference = row.get("agreement"), row.get("difference")
+    if not isinstance(agreement, str) or agreement not in (AGREES, DISAGREES, UNKNOWN):
+        wanted = f"{AGREES!r}, {DISAGREES!r} or {UNKNOWN!r}"
+        return f"{OUTPUT} sampled item {number} has the agreement {agreement!r}, not {wanted}"
+    if agreement != DISAGREES:
+        return agreement, None
+    if not isinstance(difference, str) or not difference.strip():
+        return f"{OUTPUT} says item {number} disagrees without the difference"
+    return agreement, difference.strip()
 
 
 def _source(number: int, row: dict[Any, Any]) -> tuple[bool, str] | str:

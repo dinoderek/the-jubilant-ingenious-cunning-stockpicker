@@ -27,7 +27,7 @@ readable part of its IDs.
 | `universe.toml` | `calendar`; `[cadence]`, one tick per session `before_open` the calendar's open, and its decision window; `[capture]`; the `collection_window`; `[research]` |
 | `members.toml` | `valid_from`, and one `members` row per symbol: `symbol`, `joined`, and `left` once it has left |
 
-Both load strictly: a missing, unknown or mistyped key is a `ConfigError`
+Both load strictly: a missing required, unknown or mistyped key is a `ConfigError`
 naming it.
 
 - **Membership.** A symbol is in at T when `joined <= T < left`. An instant
@@ -38,7 +38,8 @@ naming it.
   follows daylight saving and late opens.
 - **Research settings.** `[research.<product>]` sets a session's model,
   effort, timeout and retries for `market_feed`, `ticker_feed`,
-  `company_file` and `reviewer`, and a product's budget (`research.md`). `sources` lists the allowed kinds,
+  `company_file` and `reviewer`, a product's budget (`research.md`) and the
+  reviewer's sample (`review.md`). `sources` lists the allowed kinds,
   `SOURCE_KINDS` in `src/stockpicker/universe/definition.py`. `feed_lookback`
   counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` leaves out
   `concurrency`, which shapes no output.
@@ -124,7 +125,7 @@ is read until the guard decides; a refusal kills it whenever it lands. The confi
   claims. A failed question, or an answer with no `YYYY-MM` in it,
   refuses the session, and the tick's other researcher sessions of that
   model unasked; it is not cached, so the next tick asks again.
-- **A refusal is final for the tick.** It is not retried; the picker holds,
+- **A refusal is final for the tick.** The picker holds,
   or the research job fails, with a reason naming the model ID, its cutoff
   and the instant, and nothing the session wrote is used. Each recorded
   session carries the `model` it reported.

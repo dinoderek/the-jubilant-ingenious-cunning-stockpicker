@@ -27,13 +27,16 @@ URL (`stockpicker.research.evidence`), fetches a cited page only when that
 record falls short, and drops the items it flags. An item whose source an
 earlier review confirmed (`stockpicker.research.verified`: one at an earlier
 instant, or a feed's at this one for a company file) is given as verified instead,
-and its source is not checked again. A round that loses more than half its items,
+and its source is not checked again. A share of the items given either is sampled
+(`stockpicker.research.sample`): their pages are fetched anyway, and a page that
+disagrees with its evidence is recorded. A round that loses more than half its items,
 to both steps together, is run once more from a fresh researcher session; losing
 more than half again records the output as rejected, with no items served. A
 reviewer that cannot give a verdict on every item fails the output.
 
 Each output is filed with its drops, its last round's evidence and source
-verdicts, and each session's web searches and fetches
+verdicts, its sample disagreements (`stockpicker.research.rounds`), and each
+session's web searches and fetches
 (`stockpicker.research.toolcalls.counts`, `stockpicker.research.outputs`) as soon as
 it and every earlier job of its stage have finished, so the files' order never
 depends on timing. An output already filed for the instant, window and
@@ -51,7 +54,6 @@ from datetime import datetime
 from typing import Any
 
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Symbol
 from stockpicker.data.earnings import earnings_as_of
 from stockpicker.ledger.filed import record_transcript
@@ -86,7 +88,8 @@ from stockpicker.research.products import (
     structure,
 )
 from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
-from stockpicker.research.review import REVIEWER, Given, Verdict
+from stockpicker.research.review import REVIEWER, Given
+from stockpicker.research.rounds import Round, disagreements, tally, verdict_rows
 from stockpicker.research.toolcalls import counts
 from stockpicker.research.verified import Reviewer, Scope, Verified, lookup
 from stockpicker.universe.builder import ResolvedUniverse
@@ -143,38 +146,6 @@ class _Run:
     """The sources earlier reviews confirmed, for the stage being run."""
 
 
-@dataclass(frozen=True)
-class _Round:
-    """One try at a product: the researcher's sessions, the mechanical check's verdict on
-    what it wrote, the fetch results the session that wrote it recorded, what the
-    reviewer was given of each item's source, its sessions, its verdicts, and the
-    product after review. Each is empty or None once an earlier step gave nothing to go
-    on."""
-
-    research: Sequence[Attempt]
-    checked: Checked | None = None
-    evidence: Sequence[Mapping[str, str]] = ()
-    givens: Sequence[Given] = ()
-    review: Sequence[Attempt] = ()
-    verdicts: Sequence[Verdict] = ()
-    final: Checked | None = None
-
-    @property
-    def items(self) -> list[Kept]:
-        """The items the reviewer was asked about."""
-        return [] if self.checked is None else review.items_of(self.checked)
-
-    @property
-    def written(self) -> int:
-        """How many items the researcher wrote."""
-        return 0 if self.checked is None else len(self.checked.drops) + len(self.items)
-
-    @property
-    def lossy(self) -> bool:
-        """Whether both steps together dropped more than half the items written."""
-        return self.final is not None and 2 * len(self.final.drops) > self.written
-
-
 def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.monotonic) -> Products:
     """Collects the tick's research products (module docstring)."""
     run = _Run(data, tick, CutoffGuard(data, tick.cutoff), clock)
@@ -197,7 +168,11 @@ def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None
         "effort": agent.effort,
         **tick.settings.budgets[product.name].to_data(),
         "sources": list(tick.settings.sources),
-        "reviewer": {"model": reviewer.model, "effort": reviewer.effort},
+        "reviewer": {
+            "model": reviewer.model,
+            "effort": reviewer.effort,
+            "sample_one_in": tick.settings.sample_one_in,
+        },
     }
     key = OutputKey(
         tick.universe.universe, tick.cutoff, tick.since, product.name, subject, settings
@@ -247,9 +222,9 @@ def _stage(run: _Run, jobs: Sequence[_Job | None]) -> dict[str, Output]:
     return {subject: output for subject, output in found.items() if output is not None}
 
 
-def _produce(run: _Run, job: _Job) -> list[_Round]:
+def _produce(run: _Run, job: _Job) -> list[Round]:
     """The job's rounds: one, and a second if the first lost more than half its items."""
-    rounds: list[_Round] = []
+    rounds: list[Round] = []
     for _ in range(ROUNDS):
         rounds.append(_round(run, job))
         if not rounds[-1].lossy:
@@ -257,26 +232,26 @@ def _produce(run: _Run, job: _Job) -> list[_Round]:
     return rounds
 
 
-def _round(run: _Run, job: _Job) -> _Round:
+def _round(run: _Run, job: _Job) -> Round:
     """A fresh researcher session loop, the mechanical check of what it wrote, and the
     reviewer's verdict on the items that passed."""
     done = _research(run, job)
     text = done[-1].output if done else None
     if text is None:
-        return _Round(done)
+        return Round(done)
     tick = run.tick
     checked = check(sections(text), job.product.sections, tick.settings.sources, tick.cutoff)
     evidence = recorded(done[-1].result.events)
     items = review.items_of(checked)
     if not items:
-        return _Round(done, checked, evidence, final=checked)
-    givens = review.given(items, Records(evidence), run.verified)
+        return Round(done, checked, evidence, final=checked)
+    givens = review.given(items, Records(evidence), run.verified, tick.settings.sample_one_in)
     judged = _review(run, job, items, givens)
     verdicts = review.read_verdicts(judged[-1].output if judged else None, givens)
     if isinstance(verdicts, str):
-        return _Round(done, checked, evidence, givens, judged)
+        return Round(done, checked, evidence, givens, judged)
     final = review.apply(checked, verdicts)
-    return _Round(done, checked, evidence, givens, judged, verdicts, final)
+    return Round(done, checked, evidence, givens, judged, verdicts, final)
 
 
 def _research(run: _Run, job: _Job) -> list[Attempt]:
@@ -310,7 +285,7 @@ def _review(run: _Run, job: _Job, items: Sequence[Kept], givens: Sequence[Given]
     return attempts(Launch(argv, review.OUTPUT, agent), shape, run.halted, run.guard, run.clock)
 
 
-def _file(run: _Run, job: _Job, rounds: Sequence[_Round]) -> Output | None:
+def _file(run: _Run, job: _Job, rounds: Sequence[Round]) -> Output | None:
     """Files the job's transcripts and its output; None when the usage limit stopped it,
     or cut its retries short, or it never started, so nothing is filed for it."""
     sessions = _transcripts(run, job, rounds)
@@ -327,16 +302,17 @@ def _file(run: _Run, job: _Job, rounds: Sequence[_Round]) -> Output | None:
         "company_file": None if job.given is None else job.given.pointer,
         "trigger": job.trigger,
         "bar": None,
-        "rounds": _tally(rounds),
+        "rounds": tally(rounds),
         "evidence": list(rounds[-1].evidence),
-        "verdicts": _verdicts(rounds[-1]),
+        "verdicts": verdict_rows(rounds[-1]),
+        "disagreements": disagreements(rounds),
         "sessions": sessions,
     }
     record.update(_outcome(run, job, rounds[-1]))
     return file_output(run.data, job.key, record)
 
 
-def _halted(run: _Run, job: _Job, last: _Round) -> bool:
+def _halted(run: _Run, job: _Job, last: Round) -> bool:
     """Whether the usage limit stopped the job before it was done: before its first
     session, in its last one, or before a retry it had left, in the researcher's sessions
     or the reviewer's."""
@@ -356,7 +332,7 @@ def _stopped(run: _Run, done: Sequence[Attempt], retries: int) -> bool:
     return run.halted.is_set() and not final and len(done) < 1 + retries
 
 
-def _outcome(run: _Run, job: _Job, last: _Round) -> dict[str, Any]:
+def _outcome(run: _Run, job: _Job, last: Round) -> dict[str, Any]:
     """The last round's verdict as the output's fields: failed or refused with no product
     or no review, rejected if it lost more than half its items, else saved."""
     text = last.research[-1].output
@@ -391,46 +367,6 @@ def _extras(run: _Run, job: _Job, text: str, final: Checked) -> dict[str, Any]:
     return extra
 
 
-def _tally(rounds: Sequence[_Round]) -> list[dict[str, int]]:
-    """Each round that was reviewed: the items it wrote, dropped and had judged; those
-    judged given a record of their source, or given it as verified; and those whose
-    source the reviewer checked on the record alone or by a fetch."""
-    tallied = []
-    for one in rounds:
-        if one.final is None:
-            continue
-        checked = [verdict.checked for verdict in one.verdicts]
-        tallied.append(
-            {
-                "items": one.written,
-                "dropped": len(one.final.drops),
-                "reviewed": len(one.items),
-                "recorded": sum(given.record is not None for given in one.givens),
-                "verified": sum(given.verified is not None for given in one.givens),
-                "on_record": checked.count(review.RECORD),
-                "fetched": checked.count(review.FETCH),
-            }
-        )
-    return tallied
-
-
-def _verdicts(last: _Round) -> list[dict[str, str | None]]:
-    """The reviewer's verdict on each item it judged in the last round, with its source
-    and when an earlier review confirmed it, if it was given so; none if it gave no
-    usable verdict."""
-    if not last.verdicts:
-        return []
-    return [
-        {
-            "section": kept.item.section,
-            **kept.source.to_data(),
-            **verdict.to_data(),
-            "verified": None if given.verified is None else format_instant(given.verified),
-        }
-        for kept, given, verdict in zip(last.items, last.givens, last.verdicts, strict=True)
-    ]
-
-
 @dataclass(frozen=True)
 class _Session:
     """Which session of a round a transcript is: its purpose, round and number."""
@@ -440,7 +376,7 @@ class _Session:
     number: int
 
 
-def _transcripts(run: _Run, job: _Job, rounds: Sequence[_Round]) -> list[dict[str, Any]]:
+def _transcripts(run: _Run, job: _Job, rounds: Sequence[Round]) -> list[dict[str, Any]]:
     """Files every session's transcript, in the order they ran, and summarises each."""
     filed: list[dict[str, Any]] = []
     for number, one in enumerate(rounds, start=1):

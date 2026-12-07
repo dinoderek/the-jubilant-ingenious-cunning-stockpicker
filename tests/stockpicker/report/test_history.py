@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.datadir import DataDir
-from stockpicker.ledger.events import SESSION, Event, LedgerError
+from stockpicker.core.timeutil import format_instant
+from stockpicker.ledger.events import PACKAGE, SESSION, Event, LedgerError
 from stockpicker.ledger.store import Ledger
 from stockpicker.report.history import (
     UNNAMED,
@@ -105,3 +106,34 @@ def test_a_bad_session_count_is_a_ledger_error() -> None:
 def test_a_history_begins_with_its_run_event() -> None:
     with pytest.raises(LedgerError, match="begin with its run event"):
         RunHistory("r1", ())
+
+
+def test_an_experiments_research_is_what_was_filed_for_the_packages_its_runs_were_served(
+    data_dir: Path,
+) -> None:
+    ledger = record_script(Ledger(DataDir(data_dir)))
+    # `mvp`'s picker run is served at ticks 1 and 2; `other`'s run at tick 1, another
+    # universe; `loose` never.
+    for run, tick, universe in (
+        (PICKER, 1, "u-1"),
+        (PICKER, 2, "u-1"),
+        ("other.picker.1", 1, "u-2"),
+    ):
+        served = {"package": "p", "universe": universe}
+        ledger.record(Event(run, tick, PACKAGE, PACKAGE, AT[tick], served))
+    filed = [
+        {"universe_id": universe, "instant": format_instant(AT[tick]), "subject": subject}
+        for universe, tick, subject in (
+            ("u-1", 2, "second"),
+            ("u-1", 1, "first"),
+            ("u-1", 3, "never served"),
+            ("u-2", 1, "other's"),
+            ("u-2", 2, "never served"),
+        )
+    ]
+    found = {
+        history.name: [output["subject"] for output in history.research]
+        for history in load_histories(ledger, filed)
+    }
+    assert found == {UNNAMED: [], "mvp": ["first", "second"], "other": ["other's"]}
+    assert all(history.research == () for history in load_histories(ledger))

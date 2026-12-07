@@ -14,6 +14,9 @@ many ticks of feeds a research set serves. Each research product's session
 also sets its budget (`Budget`): `max_searches` and `max_fetches`, the web
 searches and fetches its prompt allows, and `max_turns`, the turn limit its
 launch sets; each a required whole number of at least 1. The reviewer has none.
+It may set `sample_one_in` instead, a whole number of at least 1, by default
+`SAMPLE_ONE_IN`: one item in so many that it could judge on recorded or verified
+evidence has its page fetched anyway (`stockpicker.research.sample`).
 """
 
 from __future__ import annotations
@@ -39,6 +42,8 @@ PRODUCTS = ("market_feed", "ticker_feed", "company_file", "reviewer")
 """The research sessions a universe configures: three research products and the reviewer."""
 BUDGETED = PRODUCTS[:3]
 """The research sessions that set a budget: the three products, not the reviewer."""
+SAMPLE_ONE_IN = 5
+"""The reviewer's `sample_one_in` when its settings leave it out."""
 SOURCE_KINDS = ("filing", "company", "news")
 """Company filings; company press releases and investor pages; dated news articles."""
 
@@ -68,6 +73,8 @@ class ResearchSettings:
     feed_lookback: int
     budgets: Mapping[str, Budget]
     """One budget per name in `BUDGETED`."""
+    sample_one_in: int = SAMPLE_ONE_IN
+    """One item in so many with recorded or verified evidence is fetched anyway."""
 
     def to_data(self) -> dict[str, Any]:
         """The settings that shape research output, as plain data with durations as text.
@@ -87,6 +94,7 @@ class ResearchSettings:
             "budgets": {name: budget.to_data() for name, budget in self.budgets.items()},
             "sources": list(self.sources),
             "feed_lookback": self.feed_lookback,
+            "sample_one_in": self.sample_one_in,
         }
 
     def digest(self) -> str:
@@ -168,11 +176,14 @@ def _timing(table: Table) -> Timing:
 def _research(table: Table) -> ResearchSettings:
     agents: dict[str, Agent] = {}
     budgets: dict[str, Budget] = {}
+    sample = SAMPLE_ONE_IN
     for name in PRODUCTS:
         session = table.table(name)
         agents[name] = read_agent(session)
         if name in BUDGETED:
             budgets[name] = _budget(session)
+        elif "sample_one_in" in session:
+            sample = session.integer("sample_one_in", 1)
         session.done()
     sources = table.strings("sources")
     unknown = [kind for kind in sources if kind not in SOURCE_KINDS]
@@ -188,6 +199,7 @@ def _research(table: Table) -> ResearchSettings:
         sources=sources,
         feed_lookback=table.integer("feed_lookback", 1),
         budgets=budgets,
+        sample_one_in=sample,
     )
     table.done()
     return research

@@ -163,8 +163,14 @@ def file_records(data: DataDir) -> None:
         }
         file_record(data, RESEARCH_SETS, AT[tick], research_set)
         for subject in ("market", "AAPL"):
-            output = {"universe_id": UNIVERSE, "instant": at, "subject": subject}
-            sessions = [{"tokens": TOKENS}, {"tokens": {**TOKENS, "output": 0}}]
+            product = "market_feed" if subject == "market" else "ticker_feed"
+            output = {"universe_id": UNIVERSE, "instant": at, "product": product}
+            output["subject"] = subject
+            counted = {"round": 1, "searches": 2, "fetches": 1}
+            sessions = [
+                {**counted, "purpose": "research", "tokens": TOKENS},
+                {**counted, "purpose": "review", "searches": 0, "tokens": {**TOKENS, "output": 0}},
+            ]
             file_record(data, RESEARCH, AT[tick], {**output, "sessions": sessions})
 
 
