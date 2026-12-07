@@ -62,15 +62,18 @@ def tick(at: datetime = CUTOFF, concurrency: int = 4) -> ResearchTick:
 
 
 def tally(
-    items: int, dropped: int, on_record: int, fetched: int = 0, recorded: int | None = None
+    items: int, dropped: int, on_record: int, fetched: int = 0, **given: int
 ) -> dict[str, int]:
     """A round's tally: the items written and dropped; those judged on their record or by a
-    fetch; and those given a record, by default those judged on it."""
+    fetch; those given a record (`recorded`, by default those judged on it); and those
+    given as verified (`verified`, by default none), each also judged."""
+    verified = given.get("verified", 0)
     return {
         "items": items,
         "dropped": dropped,
-        "reviewed": on_record + fetched,
-        "recorded": on_record if recorded is None else recorded,
+        "reviewed": on_record + fetched + verified,
+        "recorded": given.get("recorded", on_record),
+        "verified": verified,
         "on_record": on_record,
         "fetched": fetched,
     }
@@ -130,12 +133,14 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     assert products.market.render().startswith(
         f"# Market feed\n\nAssembled for {format_instant(CUTOFF)}.\n\n## Indices\n\n- fake: a fact"
     )
-    assert aapl["rounds"] == [tally(6, 0, on_record=6)]
+    # Every source of the file was confirmed by this tick's feeds' reviews, an earlier stage.
+    assert aapl["rounds"] == [tally(6, 0, on_record=0, verified=6)]
     page = PAGE.format(day="2026-11-30")
     assert aapl["evidence"] == [
         {"url": "https://example.com/fact", "prompt": "fake: the date", "text": page}
     ]
-    confirmed = {"source": "confirmed", "checked": "record", "verdict": "keep"}
+    stamp = format_instant(CUTOFF)
+    confirmed = {"source": "confirmed", "checked": "verified", "verdict": "keep", "verified": stamp}
     assert aapl["verdicts"] == [
         {"section": heading, **SOURCE, **confirmed} for heading in COMPANY_SECTIONS
     ]
@@ -170,7 +175,9 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     for call in claude.review_calls():
         task = call["argv"][call["argv"].index("--print") + 1]
         assert format_instant(CUTOFF) in task
-        assert records_given(call["argv"]) == [page] * call["items"]
+        # A company file's sources were confirmed by this tick's feeds: it gets no record.
+        given = None if call["subject"] in FILES else page
+        assert records_given(call["argv"]) == [given] * call["items"]
         assert "--max-turns" not in call["argv"]
         assert call["argv"][call["argv"].index("--tools") + 1] == "WebFetch,Read,Write"
 

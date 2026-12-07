@@ -37,6 +37,7 @@ from stockpicker.research.evidence import Records, recorded
 from stockpicker.research.products import NEWS, TICKER_PRODUCT, prompt, structure
 from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
 from stockpicker.research.toolcalls import FETCH, SEARCH, counts
+from stockpicker.research.verified import Verified
 from stockpicker.runner import tick as runner
 from stockpicker.runner.briefing import package_briefing
 from stockpicker.runner.runs import create_runs
@@ -198,12 +199,12 @@ def test_a_real_reviewer_judges_every_item_of_a_real_ticker_feed_given_its_recor
         Source("news", "2026-01-01", "https://example.com/"),
     )
     items = [*cited[:3], planted]
-    task = review.prompt("AAPL ticker feed", now, SOURCE_KINDS, items, records)
+    given = review.given(items, records, Verified())
+    assert given[-1] == review.Given()
+    task = review.prompt("AAPL ticker feed", now, SOURCE_KINDS, items, given)
     argv = command(MODEL, EFFORT, prompt=task, tools=review.TOOLS)
     agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
     launch = Launch(argv, review.OUTPUT, agent)
-    given = review.given_records(items, records)
-    assert given[-1] is False
 
     def shape(written: str | None) -> tuple[str, ...]:
         return review.check(written, given)
@@ -232,7 +233,8 @@ def test_a_real_reviewer_dates_a_filing_by_its_filing_index(data_dir: Path) -> N
         for day in ("2026-11-03", "2026-10-01")
     ]
     now = utc_now()
-    task = review.prompt("AAPL company file", now, SOURCE_KINDS, items, Records())
+    given = [review.Given()] * len(items)
+    task = review.prompt("AAPL company file", now, SOURCE_KINDS, items, given)
     reviewer = load_universe(REPO / "universes" / "starter").research.agents[review.REVIEWER]
     argv = command(reviewer.model, reviewer.effort, prompt=task, tools=review.TOOLS)
     launch = Launch(
@@ -240,12 +242,12 @@ def test_a_real_reviewer_dates_a_filing_by_its_filing_index(data_dir: Path) -> N
     )
 
     def shape(written: str | None) -> tuple[str, ...]:
-        return review.check(written, [False] * len(items))
+        return review.check(written, given)
 
     (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
     assert attempt.result.outcome is Outcome.OK, attempt.result.stderr
     assert attempt.output is not None, attempt.problems
-    verdicts = review.read_verdicts(attempt.output, [False] * len(items))
+    verdicts = review.read_verdicts(attempt.output, given)
     assert isinstance(verdicts, list), verdicts
     assert [v.keep for v in verdicts] == [True, False], verdicts  # the right date, then a wrong one
 

@@ -14,9 +14,11 @@ from stockpicker.research.review import (
     OUTPUT,
     RECORD,
     TOOLS,
+    VERIFIED,
+    Given,
     Verdict,
     apply,
-    given_records,
+    given,
     items_of,
     prompt,
     read_verdicts,
@@ -24,6 +26,7 @@ from stockpicker.research.review import (
 from stockpicker.research.review import (
     check as check_review,
 )
+from stockpicker.research.verified import Verified
 
 CUTOFF = datetime(2026, 12, 1, 13, 30, tzinfo=UTC)
 TEXT = """\
@@ -40,6 +43,10 @@ TEXT = """\
 
 Update: no.
 """
+
+
+EARLIER = datetime(2026, 11, 30, 13, 30, tzinfo=UTC)
+NONE = Verified()
 
 
 def checked() -> Checked:
@@ -66,7 +73,9 @@ RECORDS = Records(
 def test_the_prompt_numbers_the_items_the_mechanical_check_kept_with_their_sources() -> None:
     items = items_of(checked())
     assert [k.item.text.split(" ")[1] for k in items] == ["First.", "Second.", "Fourth."]
-    task = prompt("AAPL ticker feed", CUTOFF, ("filing", "news"), items, RECORDS)
+    task = prompt(
+        "AAPL ticker feed", CUTOFF, ("filing", "news"), items, given(items, RECORDS, NONE)
+    )
     assert "The cutoff is\n2026-12-01T13:30:00Z" in task
     assert "Product: AAPL ticker feed" in task
     assert "`filing`: a company filing" in task
@@ -91,7 +100,7 @@ def listed_in(task: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
 def test_the_prompt_gives_each_item_its_sources_record_or_says_it_has_none() -> None:
     items = items_of(checked())
-    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, RECORDS)
+    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, given(items, RECORDS, NONE))
     records, listed = listed_in(task)
     assert records == [
         {
@@ -107,10 +116,15 @@ def test_the_prompt_gives_each_item_its_sources_record_or_says_it_has_none() -> 
             "text": "A company release of 2026-11-28 10:00 UTC.",
         },
     ]
-    assert [row["record"] for row in listed] == [1, None, 2]
-    assert given_records(items, RECORDS) == [True, False, True]
-    assert given_records(items, Records()) == [False] * 3
-    assert listed_in(prompt("AAPL ticker feed", CUTOFF, ("news",), items, Records()))[0] == []
+    assert [(row["record"], row["verified"]) for row in listed] == [
+        (1, None),
+        (None, None),
+        (2, None),
+    ]
+    assert [g.record is not None for g in given(items, RECORDS, NONE)] == [True, False, True]
+    assert given(items, Records(), NONE) == [Given()] * 3
+    nothing = prompt("AAPL ticker feed", CUTOFF, ("news",), items, [Given()] * 3)
+    assert listed_in(nothing)[0] == []
     words = " ".join(task.split())
     assert "the number of its url's record, or null if it has none" in words
     assert "Only when its record is null, or does not show them, open the cited page" in words
@@ -127,7 +141,7 @@ def test_a_record_cited_by_several_items_is_listed_once_as_written() -> None:
         for n in ("One", "Two")
     ]
     records = Records([{"url": url + "/", "text": "Société Générale, 30 novembre 2026"}])
-    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, records)
+    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, given(items, records, NONE))
     listed_records, listed = listed_in(task)
     assert listed_records == [
         {"record": 1, "url": url, "asked": "", "text": "Société Générale, 30 novembre 2026"}
@@ -137,11 +151,50 @@ def test_a_record_cited_by_several_items_is_listed_once_as_written() -> None:
 
 
 def test_the_prompt_lets_a_filing_be_dated_by_its_filing_index_and_no_other_page() -> None:
-    task = prompt("AAPL company file", CUTOFF, ("filing",), items_of(checked()), Records())
+    task = prompt("AAPL company file", CUTOFF, ("filing",), items_of(checked()), [Given()] * 3)
     words = " ".join(task.split())
     assert "its filing index then counts as showing it" in words
     assert "AAAAAAAAAA-BB-CCCCCC-index.htm" in words
     assert "any page the items do not cite but a cited filing's index" in words
+
+
+def test_an_item_an_earlier_review_confirmed_is_given_as_verified_with_no_record() -> None:
+    items = items_of(checked())
+    first = items[0].source
+    verified = Verified({("example.com/a", first.published, first.kind): EARLIER})
+    givens = given(items, RECORDS, verified)
+    assert givens == [
+        Given(verified=EARLIER),
+        Given(),
+        Given("A company release of 2026-11-28 10:00 UTC."),
+    ]
+    records, listed = listed_in(prompt("AAPL ticker feed", CUTOFF, ("news",), items, givens))
+    # Its record is not listed: no other item cites its URL.
+    assert [row["record"] for row in records] == [1]
+    assert [(row["record"], row["verified"]) for row in listed] == [
+        (None, "2026-11-30T13:30:00Z"),
+        (None, None),
+        (1, None),
+    ]
+    words = " ".join(prompt("AAPL ticker feed", CUTOFF, ("news",), items, givens).split())
+    assert "the instant an earlier review confirmed this same url, date and kind, or null" in words
+    assert "For every item whose `verified` is null, check its source" in words
+    assert (
+        "An item whose `verified` is an instant has its source confirmed already: do not "
+        "open its page or check its source again. Write its source `confirmed`, checked "
+        "`verified`, and judge only its wording."
+    ) in words
+
+
+def test_a_source_confirmed_under_another_url_date_or_kind_is_not_verified() -> None:
+    items = items_of(checked())
+    first = items[0].source
+    for other in (
+        ("example.com/a2", first.published, first.kind),
+        ("example.com/a", "2026-11-29", first.kind),
+        ("example.com/a", first.published, "filing"),
+    ):
+        assert given(items, RECORDS, Verified({other: EARLIER}))[0].verified is None
 
 
 def verdicts(*rows: object) -> str:
@@ -158,15 +211,21 @@ def test_a_review_judges_every_item_once_with_its_source_verdict() -> None:
         row(1),
         row(3, reason="ignored"),
     )
-    given = [False, True, False]
-    assert read_verdicts(text, given) == [
+    givens = [Given(), Given("a record"), Given(verified=EARLIER)]
+    assert read_verdicts(text, givens) == [
         Verdict(True, True, FETCH),
         Verdict(False, True, RECORD, "hindsight"),
         Verdict(True, True, FETCH),
     ]
-    assert check_review(text, given) == ()
+    assert check_review(text, givens) == ()
     unconfirmed = verdicts(row(1, "drop", source="unconfirmed", reason="no date"))
-    assert read_verdicts(unconfirmed, [True]) == [Verdict(False, False, FETCH, "no date")]
+    assert read_verdicts(unconfirmed, [Given("a record")]) == [
+        Verdict(False, False, FETCH, "no date")
+    ]
+    taken = verdicts(row(1, "drop", checked="verified", reason="hindsight"))
+    assert read_verdicts(taken, [Given(verified=EARLIER)]) == [
+        Verdict(False, True, VERIFIED, "hindsight")
+    ]
     assert Verdict(False, False, FETCH, "no date").to_data() == {
         "source": "unconfirmed",
         "checked": "fetch",
@@ -198,7 +257,7 @@ def test_a_review_judges_every_item_once_with_its_source_verdict() -> None:
         ),
         (
             verdicts(row(1, checked="memory")),
-            "review.json item 1 was checked by 'memory', not 'record' or 'fetch'",
+            "review.json item 1 was checked by 'memory', not 'record', 'fetch' or 'verified'",
         ),
         (verdicts(row(1, checked=None)), "review.json item 1 was checked by None"),
         (
@@ -208,25 +267,40 @@ def test_a_review_judges_every_item_once_with_its_source_verdict() -> None:
         (verdicts(row(1), row(1)), "review.json judges item 1 twice"),
         (
             verdicts(row(1)),
-            "review.json must judge each of the items 1 to 2 once: missing [2]",
+            "review.json must judge each of the items 1 to 3 once: missing [2, 3]",
         ),
         (
-            verdicts(row(1), row(2), row(5)),
-            "review.json must judge each of the items 1 to 2 once: unknown [5]",
+            verdicts(row(1), row(2), row(3), row(5)),
+            "review.json must judge each of the items 1 to 3 once: unknown [5]",
         ),
         (
-            verdicts(row(1, checked="record"), row(2, checked="record")),
-            "review.json judges items [2] on a record they were not given",
+            verdicts(row(1, checked="record"), row(2, checked="record"), row(3)),
+            "review.json judges items [2] on a record, which they were not given",
+        ),
+        (
+            verdicts(row(1), row(2, checked="verified"), row(3)),
+            "review.json judges items [2] as verified, which they were not given",
+        ),
+        (
+            verdicts(row(1), row(2), row(3, checked="record")),
+            "review.json judges items [3] on a record, which they were not given",
+        ),
+        (
+            verdicts(
+                row(1), row(2), row(3, "drop", reason="x", checked="verified", source="unconfirmed")
+            ),
+            "review.json takes item 3 as verified without confirming its source",
         ),
     ],
 )
 def test_a_review_that_does_not_judge_every_item_once_is_a_problem(
     text: str | None, problem: str
 ) -> None:
-    found = read_verdicts(text, [True, False])
+    givens = [Given("a record"), Given(), Given(verified=EARLIER)]
+    found = read_verdicts(text, givens)
     assert isinstance(found, str)
     assert found.startswith(problem)
-    assert check_review(text, [True, False]) == (found,)
+    assert check_review(text, givens) == (found,)
 
 
 def test_applying_a_review_drops_the_flagged_items_after_the_mechanical_drops() -> None:

@@ -72,7 +72,7 @@ def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
     assert find_output(data, key()) is None
     first = file_output(data, key(), record())
     assert first.pointer.startswith(f"{RESEARCH}/")
-    assert first.record["schema"] == 5
+    assert first.record["schema"] == 6
     assert first.record["instant"] == "2026-12-01T13:30:00Z"
     again = file_output(data, key(), record(outcome=FAILED))
     assert again == first
@@ -131,14 +131,14 @@ def test_a_symbols_company_files_are_listed_oldest_first_each_saying_if_it_met_t
     "bad",
     [
         {"schema": 1},
-        {"schema": 6},
+        {"schema": 7},
         {"product": "gossip"},
         {"instant": "yesterday"},
         {"sections": [{"heading": "News"}]},
     ],
 )
 def test_a_record_that_is_not_an_output_is_refused(bad: dict[str, Any]) -> None:
-    good = {"schema": 5, **key().head(), **record()}
+    good = {"schema": 6, **key().head(), **record()}
     with pytest.raises(LedgerError, match="not a research output"):
         _output(FiledRecord("research/x:1", {**good, **bad}))
 
@@ -159,6 +159,16 @@ def test_a_schema_4_record_without_evidence_or_source_verdicts_still_loads() -> 
     assert "evidence" not in output.record
     assert "verdicts" not in output.record
     assert output.cited()["News"] == (Source("news", "2026-11-30", "https://example.com/a"),)
+
+
+def test_a_schema_5_record_without_verified_counts_or_instants_still_loads() -> None:
+    rounds = [{"items": 1, "dropped": 0, "reviewed": 1, "recorded": 1, "on_record": 1}]
+    verdict = {"section": "News", "source": "confirmed", "checked": "record", "verdict": "keep"}
+    old = {"schema": 5, **key().head(), **record(rounds=rounds, verdicts=[verdict])}
+    output = _output(FiledRecord("research/x:1", old))
+    assert output.saved
+    assert "verified" not in output.record["rounds"][0]
+    assert "verified" not in output.record["verdicts"][0]
 
 
 def test_a_schema_3_record_without_the_company_file_given_still_loads() -> None:
