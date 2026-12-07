@@ -13,16 +13,20 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from stockpicker.core.config import Agent
+from stockpicker.collector.inputs import load_inputs
+from stockpicker.core.config import Agent, RunSpec, load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.timeutil import utc_now
 from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers.cutoff import CutoffGuard, ask_claim, cached_claim, load_table
+from stockpicker.pickers.interface import PickerSetup
+from stockpicker.pickers.registry import build_picker
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
 from stockpicker.research import review
 from stockpicker.research.citations import Item, Kept, Source, sections
@@ -38,7 +42,9 @@ from stockpicker.research.researcher import (
     research,
     researcher,
 )
+from stockpicker.runner.briefing import package_briefing
 from stockpicker.universe.definition import SOURCE_KINDS
+from tests.stockpicker.collector.test_inputs import OPENS, made, run
 from tests.stockpicker.runner.simulated import (
     NO_BASELINES,
     START,
@@ -86,9 +92,8 @@ def tool_calls(events: list[dict[str, Any]]) -> dict[str, tuple[str, bool]]:
     return {key: (name, failed.get(key, True)) for key, name in names.items()}
 
 
-def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
-    tmp_path: Path, data_dir: Path
-) -> None:
+def cheap_experiment(tmp_path: Path) -> Path:
+    """The simulated experiment with its sessions on the cheapest tier and no retries."""
     directory = write_experiment(tmp_path, picker="claude", baselines=NO_BASELINES)
     config = directory / "experiment.toml"
     text = config.read_text(encoding="utf-8")
@@ -98,6 +103,13 @@ def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
             f'model = "{MODEL}"\neffort = "{EFFORT}"\ntimeout = "5m"\nretries = 0',
         )
     config.write_text(text, encoding="utf-8")
+    return directory
+
+
+def test_a_lean_session_decides_valid_orders_and_counts_its_tokens(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    directory = cheap_experiment(tmp_path)
     (directory / "prompt.md").write_text(
         "This is a test of the harness: put 30% of the portfolio in each of AAPL, MSFT and KO.\n",
         encoding="utf-8",
@@ -324,3 +336,42 @@ def test_the_timeout_kills_the_session_and_everything_it_started(
     finally:
         control.kill()
         control.wait()
+
+
+def test_a_session_on_a_package_built_workspace_writes_valid_orders_and_reads_nothing_outside_it(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    directory = cheap_experiment(tmp_path)
+    (directory / "prompt.md").write_text(
+        "This is a test of the harness: read research/contents.md, then put 10% of the"
+        " portfolio in each of AAPL and MSFT.\n",
+        encoding="utf-8",
+    )
+    config = load_experiment(directory)
+    data = DataDir(data_dir)
+    inputs = load_inputs(data, made(data))
+    briefing = package_briefing(inputs, run("picker"), config.portfolio)
+    spec = RunSpec("picker", "claude", 1, False, {}, Path("e.toml"), "picker")
+    picked = build_picker(PickerSetup("picker", config, spec, data))
+    decision = picked.decide(briefing, inputs.prices, "", inputs.research)
+    assert decision.session is not None
+    assert decision.session["outcome"] == "orders", decision.session
+    assert sorted(o.symbol for o in decision.orders) == ["AAPL", "MSFT"]
+    assert all(o.weight == Decimal("0.1") and o.reason for o in decision.orders)
+    transcript = read_transcript(data, decision.session["sessions"][0]["transcript"])
+    events = transcript["events"]
+    where = init(events)["cwd"]
+    for name, _ in tool_calls(events).values():
+        assert name in FILE_TOOLS
+    for event in events:
+        for block in (event.get("message") or {}).get("content") or []:
+            path = (
+                (block.get("input") or {}).get("file_path")
+                if block.get("type") == "tool_use"
+                else None
+            )
+            assert (
+                path is None or Path(path).is_relative_to(where) or not Path(path).is_absolute()
+            ), path
+    for price in OPENS.values():
+        assert price[:6] not in str(events)

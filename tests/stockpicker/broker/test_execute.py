@@ -3,7 +3,7 @@ from decimal import Decimal, Inexact
 
 import pytest
 
-from stockpicker.broker.execute import Execution, RejectReason, Side, execute
+from stockpicker.broker.execute import Execution, RejectReason, Side, execute, execute_at_open
 from stockpicker.broker.rules import Rules
 from stockpicker.core.types import (
     Money,
@@ -299,3 +299,62 @@ def test_a_fill_that_would_round_money_fails_instead() -> None:
     sixty_digits = "9" * 12 + "." + "9" * 48
     with pytest.raises(Inexact):
         execute(state(sixty_digits, AAPL=1), snapshot(AAPL=1), [target(AAPL, "0")], RULES)
+
+
+def opens(**prices: str | int) -> dict[Symbol, Decimal]:
+    return {Symbol(s): d(p) for s, p in prices.items()}
+
+
+def test_fills_at_the_opening_prices_with_weights_of_the_value_at_the_open() -> None:
+    # Held 100 AAPL, worth 20,000 at the open of 200; value 100,050 with 80,050 cash.
+    result = execute_at_open(
+        state(80_050, AAPL=100),
+        opens(AAPL=200, MSFT=400),
+        AS_OF,
+        [target(AAPL, "0.1"), target(MSFT, "0.1")],
+        RULES,
+    )
+    assert traded(result) == [
+        ("AAPL", Side.SELL, d(50), d(10_000), d(5)),
+        ("MSFT", Side.BUY, d(25), d(10_000), d(5)),
+    ]
+    assert all(f.price == f.notional.amount / f.order.quantity for f in result.fills)
+    assert result.portfolio == state(80_040, AAPL=50, MSFT=25)
+    assert result.rejections == ()
+
+
+def test_an_open_fill_matches_a_snapshot_fill_at_the_same_prices() -> None:
+    portfolio = state(50_000, KO=100, MSFT=40)
+    prices = {Symbol("AAPL"): d("187.43"), Symbol("KO"): d("61.5"), Symbol("MSFT"): d("415.2")}
+    targets = [target(AAPL, "0.2"), target(KO, "0"), target(MSFT, "0.15")]
+    at_open = execute_at_open(portfolio, prices, AS_OF, targets, RULES)
+    assert at_open == execute(portfolio, PriceSnapshot(AS_OF, prices), targets, RULES)
+
+
+def test_an_order_for_a_symbol_with_no_opening_price_is_rejected_and_the_rest_fill() -> None:
+    result = execute_at_open(
+        state(10_000),
+        opens(AAPL=100, MSFT=100),
+        AS_OF,
+        [target(IBM, "0.1"), target(MSFT, "0.1")],
+        RULES,
+    )
+    assert reasons(result) == [("IBM", RejectReason.NO_OPENING_PRICE)]
+    assert result.rejections[0].detail == "IBM has no opening price in the tick's fill prices"
+    assert sides(result) == [("MSFT", Side.BUY)]
+
+
+def test_a_holding_with_no_opening_price_rejects_every_target() -> None:
+    held = state(10_000, IBM=5)
+    result = execute_at_open(
+        held, opens(AAPL=100), AS_OF, [target(AAPL, "0.1"), target(IBM, "0")], RULES
+    )
+    assert reasons(result) == [
+        ("AAPL", RejectReason.UNPRICED_HOLDING),
+        ("IBM", RejectReason.UNPRICED_HOLDING),
+    ]
+    assert (
+        result.rejections[0].detail == "no opening price for holdings IBM, so no value at the open"
+    )
+    assert result.fills == ()
+    assert result.portfolio is held
