@@ -4,6 +4,8 @@ fake `claude` and a fake clock."""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -26,10 +28,19 @@ from tests.stockpicker.cli.run_harness import (
 )
 from tests.stockpicker.data.fakes import FakeMarket, FakeOpens, FakeSource
 from tests.stockpicker.pickers.fake_claude_install import Settings
-from tests.stockpicker.runner.simulated import HISTORIES, HOUR, KO, OPENS, PICKER, TICKS
+from tests.stockpicker.runner.simulated import (
+    HISTORIES,
+    HOUR,
+    KO,
+    MEMBERS,
+    OPENS,
+    PICKER,
+    TICKS,
+)
 
 ONE_TICK = ("--from", "2026-12-01T00:00:00Z", "--to", at(TICKS[0]))
 REPEATED = PICKER.replace("repeats = 1", "repeats = 2")
+NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
 def test_orders_fill_at_the_open_no_picker_sees_and_a_symbol_without_one_is_rejected(
@@ -55,13 +66,13 @@ def test_orders_fill_at_the_open_no_picker_sees_and_a_symbol_without_one_is_reje
     rejected = shown.index("      detail: KO has no opening price in the tick's fill prices")
     assert shown[rejected + 1] == "      reason: no_opening_price"
 
-    # No picker session was served the opening prices its tick fills at.
+    # No picker session was served the opening prices its tick fills at, in any file.
     for call, instant in zip(harness.claude.calls(), TICKS, strict=False):
+        texts = [*call["price_files"].values(), *call["research"].values()]
         served = {
-            value
-            for text in call["price_files"].values()
-            for line in text.splitlines()
-            for value in line.split(",")
+            n
+            for text in (*texts, call["notes.md"], call["CLAUDE.md"])
+            for n in NUMBER.findall(text)
         }
         assert not served & {str(price) for price in opens[opening(instant)].values()}
 
@@ -133,19 +144,28 @@ def test_a_replay_run_walks_the_saved_packages_and_a_live_run_takes_the_newest(
         assert max(e.tick for e in harness.events(run)) == 3
 
 
-def table(path: Path, cutoff: str) -> Path:
-    path.write_text(
-        f'margin = "30d"\n\n[[models]]\nid = "claude-sonnet-5-5"\ncutoff = "{cutoff}"\n'
-        'source = "https://example.com/models"\n',
-        encoding="utf-8",
-    )
-    return path
+@pytest.fixture
+def cutoff_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Sets the cutoff table every session's guard loads, for this test, to one listing
+    sonnet's exact ID with the given cutoff month. The picker and researcher guards both
+    load the table by calling `load_table()` with no path, so its default is replaced."""
+
+    def use(cutoff: str) -> None:
+        path = tmp_path / "models.toml"
+        path.write_text(
+            f'margin = "30d"\n\n[[models]]\nid = "claude-sonnet-5-5"\ncutoff = "{cutoff}"\n'
+            'source = "https://example.com/models"\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(load_table, "__defaults__", (path,))
+
+    return use
 
 
 @dataclass(frozen=True)
 class Guarded:
     """A cutoff-guard case: the fake's settings, the table's sonnet cutoff month (the
-    repo's table if empty), and what the refusal says (empty: no refusal)."""
+    repo's table if empty), and how the refusal ends (empty: no refusal)."""
 
     settings: Settings
     cutoff: str
@@ -155,36 +175,54 @@ class Guarded:
 @pytest.mark.parametrize(
     "case",
     [
-        Guarded(Settings(model="claude-unknown-9"), "", "the model claude-unknown-9 is not in"),
-        Guarded(Settings(claim="2026-11"), "", "claims a cutoff of 2026-11, later than its"),
+        Guarded(
+            Settings(model="claude-unknown-9"), "", "claude-unknown-9 is not in the cutoff table"
+        ),
+        Guarded(
+            Settings(claim="2026-11"),
+            "",
+            "claims a cutoff of 2026-11, later than its published 2026-06;"
+            " refused at 2026-12-01T13:30:00Z",
+        ),
         Guarded(
             Settings(),
             "2026-11",
-            "published cutoff of 2026-11, so with the margin it runs only after"
-            " 2026-12-31T00:00:00Z, not at 2026-12-01T13:30:00Z",
+            "so with the margin it runs only after 2026-12-31T00:00:00Z,"
+            " not at 2026-12-01T13:30:00Z",
         ),
         Guarded(Settings(claim="2025-01"), "", ""),
     ],
     ids=["unknown-id", "later-claim", "within-the-margin", "earlier-claim"],
 )
 def test_the_cutoff_guard_refuses_a_model_that_may_know_the_tick_by_the_id_it_reports(
-    world: World,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    case: Guarded,
+    world: World, cutoff_table: Callable[[str], None], case: Guarded
 ) -> None:
     settings, cutoff, refused = case.settings, case.cutoff, case.refused
     if cutoff:
-        monkeypatch.setattr(load_table, "__defaults__", (table(tmp_path / "models.toml", cutoff),))
+        cutoff_table(cutoff)
     harness = world(Setup(settings=settings))
     result = harness.at(LATER).run(*ONE_TICK)
     assert result.code == 0, result.err
+    # Researcher and reviewer sessions: each refused output is a gap of the package.
+    [package] = packages(result)
+    lines = harness.sp("package", "show", package).out
+    gaps = [line for line in lines if ": refused: " in line]
+    if refused:
+        # The market feed and every company file; with no company file, every member is
+        # withheld, its ticker feed with it.
+        assert len(gaps) == 1 + len(MEMBERS)
+        guarded = ": refused: refused by the cutoff guard: the model "
+        assert all(guarded in line and line.endswith(refused) for line in gaps), gaps
+        assert "  withheld: AAPL, KO, MSFT" in lines
+    else:
+        assert gaps == []
+        assert "  withheld: none" in lines
     lean = run_of(harness, "lean")
     shown = harness.sp("tick", "show", lean, "1").out
     errors = [line for line in shown if line.startswith("  error: ")]
     if refused:
         [error] = errors
-        assert refused in error
+        assert error.endswith(refused)
         assert fills(harness.events(lean), 1) == {}
     else:
         assert errors == ["  error: null"]

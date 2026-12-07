@@ -87,6 +87,8 @@ def test_results_are_one_table_the_report_spreads_repeats_beside_baselines_by_mo
     assert len(rows) == 5 * 3  # five runs, three ticks each
     assert {row[3] for row in rows} == {"replay"}
     assert all(all(row[5:9]) for row in rows)  # the four IDs
+    assert all(None not in (row[9], row[10], row[11]) for row in rows)  # value, return, tokens
+    assert any(row[11] > 0 for row in rows)  # the Claude runs' sessions
     assert sorted({(row[8].split("-")[0], row[2]) for row in rows}) == [
         ("index", 1),
         ("lean", 1),

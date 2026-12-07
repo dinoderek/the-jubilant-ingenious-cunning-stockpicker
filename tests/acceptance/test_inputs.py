@@ -49,7 +49,7 @@ def test_a_universe_answers_by_instant_keeps_its_answer_and_refuses_before_valid
     files = harness.files()
     early = harness.run("--from", "2026-09-01T00:00:00Z", "--to", "2026-09-03T00:00:00Z")
     assert early.code == 1
-    assert "valid" in early.err[0]
+    assert "before the membership's valid-from" in early.err[0]
     assert harness.files() == files
 
 
@@ -149,6 +149,7 @@ def test_every_tick_names_the_content_ids_of_what_it_was_served(
 
     # The same inputs in a fresh data directory get the same IDs; an edited prompt is a
     # new picker configuration, with runs of its own.
+    # A second data directory, on purpose: only the same content can give the same IDs.
     harness.data = harness.root / "fresh"
     monkeypatch.setenv("STOCKPICKER_DATA", str(harness.data))
     again = harness.run(*ONE_TICK)
