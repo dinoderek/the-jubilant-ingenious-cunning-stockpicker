@@ -22,17 +22,19 @@ from stockpicker.research.products import (
     structure,
     template,
 )
+from stockpicker.universe.definition import Budget
 
 CUTOFF = datetime(2026, 12, 1, 13, 30, tzinfo=UTC)
 SINCE = CUTOFF - timedelta(days=1)
 ALL = ("filing", "company", "news")
 SUBJECTS = {MARKET_PRODUCT.name: MARKET, TICKER_PRODUCT.name: "AAPL", COMPANY_PRODUCT.name: "AAPL"}
+BUDGET = Budget(searches=7, fetches=9, turns=30)
 
 
 @pytest.mark.parametrize("product", PRODUCTS.values(), ids=PRODUCTS.keys())
 def test_each_prompt_names_the_cutoff_and_window_and_forbids_figures(product: Product) -> None:
     subject = SUBJECTS[product.name]
-    text = prompt(product, subject, (SINCE, CUTOFF), ("filing", "news"))
+    text = prompt(product, subject, (SINCE, CUTOFF), ("filing", "news"), BUDGET)
     assert f"The cutoff is {format_instant(CUTOFF)}" in text
     assert NO_FIGURES in text
     assert "valuation multiples" in NO_FIGURES
@@ -45,6 +47,19 @@ def test_each_prompt_names_the_cutoff_and_window_and_forbids_figures(product: Pr
     assert text.endswith(template(product, subject, CUTOFF))
     if product is not COMPANY_PRODUCT:
         assert format_instant(SINCE) in text
+
+
+@pytest.mark.parametrize("product", PRODUCTS.values(), ids=PRODUCTS.keys())
+def test_each_prompt_states_its_budget_and_what_every_fetch_asks_for(product: Product) -> None:
+    text = " ".join(prompt(product, SUBJECTS[product.name], (SINCE, CUTOFF), ALL, BUDGET).split())
+    assert "Your budget is 7 web searches and 9 web fetches" in text
+    assert "once it is spent, write the file with what you have" in text
+    assert (
+        "Ask every web fetch for the page's publication date as the page shows it, its"
+        " publisher, and the passage you use, quoted." in text
+    )
+    other = prompt(product, SUBJECTS[product.name], (SINCE, CUTOFF), ALL, Budget(3, 4, 5))
+    assert "3 web searches and 4 web fetches" in " ".join(other.split())
 
 
 @pytest.mark.parametrize("product", PRODUCTS.values(), ids=PRODUCTS.keys())

@@ -71,7 +71,7 @@ def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
     assert find_output(data, key()) is None
     first = file_output(data, key(), record())
     assert first.pointer.startswith(f"{RESEARCH}/")
-    assert first.record["schema"] == 2
+    assert first.record["schema"] == 3
     assert first.record["instant"] == "2026-12-01T13:30:00Z"
     again = file_output(data, key(), record(outcome=FAILED))
     assert again == first
@@ -136,9 +136,17 @@ def test_a_symbols_company_files_are_listed_oldest_first_each_saying_if_it_met_t
     ],
 )
 def test_a_record_that_is_not_an_output_is_refused(bad: dict[str, Any]) -> None:
-    good = {"schema": 2, **key().head(), **record()}
+    good = {"schema": 3, **key().head(), **record()}
     with pytest.raises(LedgerError, match="not a research output"):
         _output(FiledRecord("research/x:1", {**good, **bad}))
+
+
+def test_a_schema_2_record_without_budgets_or_session_counts_still_loads() -> None:
+    session = {"purpose": "research", "round": 1, "outcome": "ok", "tokens": {}}
+    old = {"schema": 2, **key().head(), **record(sessions=[session])}
+    output = _output(FiledRecord("research/x:1", old))
+    assert output.saved
+    assert output.record["sessions"] == [session]
 
 
 def test_a_failed_output_has_no_flag() -> None:

@@ -25,23 +25,34 @@ sources = ["filing", "company", "news"]
 # How many earlier ticks' feeds a research set serves besides its own tick's.
 feed_lookback = 5
 
+# Each product's budget: the web searches and fetches its prompt allows, and the
+# turn limit that stops a runaway session, well above one that keeps to budget.
 [research.market_feed]
 model = "sonnet"
 effort = "medium"
 timeout = "15m"
 retries = 1
+max_searches = 10
+max_fetches = 12
+max_turns = 40
 
 [research.ticker_feed]
 model = "sonnet"
 effort = "medium"
 timeout = "15m"
 retries = 1
+max_searches = 6
+max_fetches = 6
+max_turns = 25
 
 [research.company_file]
 model = "sonnet"
 effort = "high"
 timeout = "30m"
 retries = 1
+max_searches = 12
+max_fetches = 18
+max_turns = 50
 
 [research.reviewer]
 model = "sonnet"

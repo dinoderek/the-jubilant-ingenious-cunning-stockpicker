@@ -8,8 +8,10 @@ from stockpicker.core.clock import BeforeOpenCadence
 from stockpicker.core.config import Agent, CaptureSettings
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.universe.definition import (
+    BUDGETED,
     PRODUCTS,
     SETTINGS_FILE,
+    Budget,
     load_universe,
     load_universes,
 )
@@ -44,6 +46,12 @@ def test_a_valid_directory_loads_with_its_settings(tmp_path: Path) -> None:
     assert research.agents["company_file"] == Agent("sonnet", "high", timedelta(minutes=30), 1)
     assert research.sources == ("filing", "company", "news")
     assert (research.concurrency, research.feed_lookback) == (4, 5)
+    assert research.budgets == {
+        "market_feed": Budget(10, 12, 40),
+        "ticker_feed": Budget(6, 6, 25),
+        "company_file": Budget(12, 18, 50),
+    }
+    assert list(research.budgets) == list(BUDGETED) == [p for p in PRODUCTS if p != "reviewer"]
     assert len(universe.membership.members) == 10
 
 
@@ -54,9 +62,17 @@ def test_the_research_digest_changes_with_any_setting_that_shapes_output(tmp_pat
     edit(directory, "feed_lookback = 5", "feed_lookback = 6")
     assert load_universe(directory).research.digest() != before.digest()
     assert before.to_data()["agents"]["reviewer"]["timeout"] == "15m"
+    assert before.to_data()["budgets"]["ticker_feed"] == {
+        "max_searches": 6,
+        "max_fetches": 6,
+        "max_turns": 25,
+    }
+    assert "reviewer" not in before.to_data()["budgets"]
     lookback_six = load_universe(directory).research.digest()
     edit(directory, "concurrency = 4", "concurrency = 1")
     assert load_universe(directory).research.digest() == lookback_six  # changes no output
+    edit(directory, "max_turns = 25", "max_turns = 30")
+    assert load_universe(directory).research.digest() != lookback_six
 
 
 @pytest.mark.parametrize(
@@ -79,6 +95,15 @@ def test_the_research_digest_changes_with_any_setting_that_shapes_output(tmp_pat
         ('"filing", "company"', '"filing", "blog"', r"research\.sources: expected kinds"),
         ('"filing", "company"', '"filing", "filing"', r"research\.sources: source kinds must"),
         ("schema_version = 1", "schema_version = 1\ncolour = 1", "colour: unknown key"),
+        ("max_searches = 6\n", "", r"research\.ticker_feed\.max_searches: missing"),
+        ("max_fetches = 18", "max_fetches = 0", r"company_file\.max_fetches: expected a whole"),
+        ("max_turns = 40", "max_turns = -1", r"market_feed\.max_turns: expected a whole"),
+        ("max_searches = 10", "max_searches = 1.5", r"market_feed\.max_searches: expected"),
+        (
+            '[research.reviewer]\nmodel = "sonnet"',
+            '[research.reviewer]\nmax_turns = 9\nmodel = "sonnet"',
+            r"research\.reviewer\.max_turns: unknown key",
+        ),
     ],
 )
 def test_a_missing_unknown_or_mistyped_key_is_a_config_error_naming_it(

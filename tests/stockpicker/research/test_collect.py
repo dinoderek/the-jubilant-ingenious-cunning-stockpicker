@@ -37,10 +37,11 @@ from stockpicker.research.products import (
     NO_FIGURES,
     TICKER_PRODUCT,
 )
-from stockpicker.research.researcher import Attempt
+from stockpicker.research.researcher import TURN_LIMITED, Attempt
 from stockpicker.universe.builder import ResolvedUniverse
-from stockpicker.universe.definition import load_universe
+from stockpicker.universe.definition import Budget, load_universe
 from tests.stockpicker.data.fakes import FakeEarnings
+from tests.stockpicker.pickers.fake_claude import FETCHES, SEARCHES
 from tests.stockpicker.pickers.fake_claude_install import FakeClaude, Settings, install
 
 REPO = Path(__file__).resolve().parents[3]
@@ -116,16 +117,27 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     assert (transcript["product"], transcript["subject"]) == ("company_file", "AAPL")
     assert read_transcript(data, reviewed["transcript"])["purpose"] == "review"
     assert aapl["settings"]["reviewer"] == {"model": "sonnet", "effort": "medium"}
+    budget = {"max_searches": 12, "max_fetches": 18, "max_turns": 50}
+    assert {k: aapl["settings"][k] for k in budget} == budget
+    assert (researched["searches"], researched["fetches"]) == (SEARCHES, FETCHES)
+    assert (reviewed["searches"], reviewed["fetches"]) == (0, 6)
+    turns = {"Market feed": "40", "AAPL ticker feed": "25", "AAPL company file": "50"}
     for call in claude.research_calls():
-        task = call["argv"][call["argv"].index("--print") + 1]
+        task = " ".join(call["argv"][call["argv"].index("--print") + 1].split())
         assert format_instant(CUTOFF) in task
         assert NO_FIGURES in task
+        assert "Ask every web fetch for the page's publication date" in task
+        if call["subject"] in turns:
+            assert call["argv"][call["argv"].index("--max-turns") + 1] == turns[call["subject"]]
+        if call["subject"] == "AAPL company file":
+            assert "Your budget is 12 web searches and 18 web fetches" in task
         assert call["argv"][call["argv"].index("--tools") + 1] == "WebSearch,WebFetch,Write"
 
     assert sorted(call["subject"] for call in claude.review_calls()) == sorted(FEEDS + FILES)
     for call in claude.review_calls():
         task = call["argv"][call["argv"].index("--print") + 1]
         assert format_instant(CUTOFF) in task
+        assert "--max-turns" not in call["argv"]
         assert call["argv"][call["argv"].index("--tools") + 1] == "WebFetch,Read,Write"
 
     before, calls = sizes(data), len(claude.research_calls()) + len(claude.review_calls())
@@ -234,6 +246,25 @@ def test_a_failed_or_refused_product_is_recorded_and_not_run_again(
     calls = len(claude.research_calls())
     collect_products(data, tick())
     assert len(claude.research_calls()) == calls
+
+
+def test_a_session_the_turn_limit_stopped_is_retried_and_recorded_with_its_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    fake(
+        tmp_path,
+        monkeypatch,
+        research="AAPL ticker feed=turn-limit,product;MSFT ticker feed=turn-limit",
+    )
+    products = collect_products(DataDir(data_dir), tick())
+    aapl = products.tickers[AAPL].record
+    assert aapl["outcome"] == SAVED
+    stopped, done = (s for s in aapl["sessions"] if s["purpose"] == "research")
+    assert (stopped["outcome"], stopped["problems"]) == ("turn-limit", [TURN_LIMITED])
+    assert (stopped["searches"], stopped["fetches"]) == (1, 0)
+    assert (done["outcome"], done["searches"], done["fetches"]) == ("ok", SEARCHES, FETCHES)
+    msft = products.tickers[MSFT].record
+    assert (msft["outcome"], msft["error"]) == (FAILED, TURN_LIMITED)
 
 
 def test_a_refused_session_is_recorded_as_refused(
@@ -438,3 +469,21 @@ def test_another_reviewer_or_prompt_makes_another_output_key(
     assert len(claude.review_calls()) == calls + 3
     assert again.market is not None
     assert again.market.record["settings"]["reviewer"] == {"model": "haiku", "effort": "low"}
+
+
+def test_another_budget_makes_another_output_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    claude = fake(tmp_path, monkeypatch)
+    data = DataDir(data_dir)
+    at = tick()
+    collect_products(data, at)
+    calls = len(claude.research_calls())
+    budgets = {**at.settings.budgets, "market_feed": Budget(1, 1, 5)}
+    again = collect_products(data, replace(at, settings=replace(at.settings, budgets=budgets)))
+    assert len(claude.research_calls()) == calls + 1
+    assert again.market is not None
+    assert again.market.record["settings"]["max_turns"] == 5
+    # A soft budget: a session over it still files its output, and its counts show it.
+    assert again.market.saved
+    assert again.market.record["sessions"][0]["searches"] == SEARCHES > 1

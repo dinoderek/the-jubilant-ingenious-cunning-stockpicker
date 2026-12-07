@@ -10,7 +10,7 @@ user's, or any above the workspace; the kickoff has the agent read the
 workspace's own), plugins, hooks or custom agents. There are no MCP servers,
 no slash commands or skills, and no saved session. A researcher session
 (`stockpicker.research.researcher`) uses the same launch with its own prompt
-and tools.
+and tools, and a turn limit (`--max-turns`); the picker's has none.
 
 `run_session` starts the command in the workspace, in a process group of its
 own, with stdin closed and the parent's `CLAUDE*` variables removed but for
@@ -31,6 +31,8 @@ decides. The outcome:
   never reported a model ID. Final: the caller does not retry, and uses
   nothing the session wrote.
 - `timeout`: killed at the timeout.
+- `turn-limit`: the turn limit stopped it: its last result event's subtype is
+  `error_max_turns`, whatever its exit status.
 - `ok`: exited 0 with a last result event that is not an error, whatever else
   it reported.
 - `usage-limit`: otherwise, the CLI said the account's usage limit is reached
@@ -75,6 +77,7 @@ STDERR_KEPT = 20_000
 # the group can still hold it open.
 READ_GRACE = timedelta(seconds=5)
 USAGE_LIMIT_STATUS = 429
+MAX_TURNS = "error_max_turns"
 
 Clock = Callable[[], float]
 Guard = Callable[[str], str | None]
@@ -89,6 +92,7 @@ class Outcome(StrEnum):
     REFUSED = "refused"
     CRASH = "crash"
     TIMEOUT = "timeout"
+    TURN_LIMIT = "turn-limit"
     USAGE_LIMIT = "usage-limit"
 
 
@@ -150,16 +154,17 @@ class SessionResult:
 def command(
     model: str,
     effort: str,
-    binary: str = BINARY,
     *,
     prompt: str = KICKOFF,
     tools: Sequence[str] = FILE_TOOLS,
+    max_turns: int | None = None,
 ) -> list[str]:
     """The lean launch's command line: by default the picker's, with its kickoff and file
-    tools; a researcher passes its own prompt and tools."""
+    tools and no turn limit; a researcher passes its own prompt, tools and turn limit."""
     allowed = ",".join(tools)
+    limit = () if max_turns is None else ("--max-turns", str(max_turns))
     return [
-        *(binary, "--print", prompt),
+        *(BINARY, "--print", prompt),
         *("--output-format", "stream-json", "--verbose"),
         *("--model", model, "--effort", effort),
         *("--tools", allowed, "--allowedTools", allowed, "--permission-prompts", "none"),
@@ -169,6 +174,7 @@ def command(
         *("--setting-sources", ""),
         "--disable-slash-commands",
         "--no-session-persistence",
+        *limit,
     ]
 
 
@@ -374,6 +380,8 @@ def _outcome(code: int | None, events: Sequence[Mapping[str, Any]]) -> Outcome:
     if code is None:
         return Outcome.TIMEOUT
     results = [e for e in events if e.get("type") == "result"]
+    if results and results[-1].get("subtype") == MAX_TURNS:
+        return Outcome.TURN_LIMIT
     if code == 0 and results and results[-1].get("is_error") is False:
         return Outcome.OK
     if any(_limited(e) for e in events):

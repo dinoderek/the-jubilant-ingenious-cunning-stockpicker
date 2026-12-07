@@ -60,7 +60,13 @@ def test_the_launch_has_file_tools_only_and_the_designed_flags() -> None:
     ):
         assert switch in argv
     assert "--dangerously-skip-permissions" not in argv
-    assert command("sonnet", "high", binary="/opt/claude")[0] == "/opt/claude"
+    assert "--max-turns" not in argv
+
+
+def test_a_turn_limit_adds_max_turns_and_changes_nothing_else() -> None:
+    limited = command("haiku", "low", max_turns=25)
+    assert limited[-2:] == ["--max-turns", "25"]
+    assert limited[:-2] == command("haiku", "low")
 
 
 def test_the_session_environment_drops_the_parents_claude_variables() -> None:
@@ -121,6 +127,7 @@ def test_tokens_come_from_the_result_or_else_each_message() -> None:
 
 
 OK = {"type": "result", "is_error": False}
+TURN = Outcome.TURN_LIMIT
 
 
 @pytest.mark.parametrize(
@@ -153,6 +160,10 @@ OK = {"type": "result", "is_error": False}
         (1, [{"type": "assistant", "error": "overloaded"}], Outcome.CRASH),
         (1, [{"type": "result", "is_error": True, "api_error_status": 429}], Outcome.USAGE_LIMIT),
         (1, [{"type": "result", "is_error": True, "api_error_status": 500}], Outcome.CRASH),
+        (1, [{"type": "result", "subtype": "error_max_turns", "is_error": True}], TURN),
+        (0, [{"type": "result", "subtype": "error_max_turns", "is_error": False}], TURN),
+        (None, [{"type": "result", "subtype": "error_max_turns"}], Outcome.TIMEOUT),
+        (0, [{"type": "result", "subtype": "error_max_turns"}, OK], Outcome.OK),
     ],
 )
 def test_the_outcome_follows_the_exit_and_the_events(

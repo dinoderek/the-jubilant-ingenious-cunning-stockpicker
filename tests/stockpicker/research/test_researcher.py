@@ -13,19 +13,21 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.pickers.cutoff import CutoffGuard
 from stockpicker.pickers.session import Outcome, command
 from stockpicker.research.products import MISSING, TICKER_PRODUCT, prompt, structure
-from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
+from stockpicker.research.researcher import TOOLS, TURN_LIMITED, Attempt, Launch, attempts
+from stockpicker.universe.definition import Budget
 from tests.stockpicker.pickers.fake_claude_install import Settings, install
 
 CUTOFF = datetime(2026, 12, 2, 13, 30, tzinfo=UTC)
 WINDOW = (CUTOFF - timedelta(days=1), CUTOFF)
 SUBJECT = "AAPL ticker feed"
 NO_FILE = f"{TICKER_PRODUCT.output} {MISSING}"
+BUDGET = Budget(searches=6, fetches=6, turns=25)
 
 
 def launch(symbol: str = "AAPL", retries: int = 1, timeout: int = 20) -> Launch:
     agent = Agent("sonnet", "medium", timedelta(seconds=timeout), retries)
-    task = prompt(TICKER_PRODUCT, symbol, WINDOW, ("news",))
-    argv = command(agent.model, agent.effort, prompt=task, tools=TOOLS)
+    task = prompt(TICKER_PRODUCT, symbol, WINDOW, ("news",), BUDGET)
+    argv = command(agent.model, agent.effort, prompt=task, tools=TOOLS, max_turns=BUDGET.turns)
     return Launch(argv, TICKER_PRODUCT.output, agent)
 
 
@@ -86,6 +88,19 @@ def test_a_failed_session_is_tried_again_within_the_retries(
         assert (first.result.outcome, first.problems) == (Outcome.CRASH, ())
     else:
         assert (first.result.outcome, first.problems) == (Outcome.OK, (NO_FILE,))
+
+
+def test_a_session_the_turn_limit_stopped_is_a_failed_attempt_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install(tmp_path, monkeypatch, "ok", research=f"{SUBJECT}=turn-limit,product")
+    first, second = run()
+    assert (first.result.outcome, first.output) == (Outcome.TURN_LIMIT, None)
+    assert first.problems == (TURN_LIMITED,)
+    assert second.output is not None
+    assert [c["behaviour"] for c in fake.research_calls()] == ["turn-limit", "product"]
+    argv = launch().argv
+    assert argv[argv.index("--max-turns") + 1] == "25"
 
 
 def test_a_session_past_its_timeout_is_killed_and_tried_again(

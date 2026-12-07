@@ -83,6 +83,7 @@ HOUR = timedelta(hours=1)
 
 MEMBERS = ("AAPL", "MSFT", "KO")
 AGENT = 'model = "sonnet"\neffort = "medium"\ntimeout = "15m"\nretries = 1'
+BUDGET = "max_searches = 6\nmax_fetches = 6\nmax_turns = 25"
 PICKER = """
 [pickers.lean]
 prompt = "prompt.md"
@@ -114,9 +115,10 @@ def write_universe(root: Path, name: str = "sim", members: dict[str, str] | None
         for symbol, left in (members or dict.fromkeys(MEMBERS, "")).items()
     )
     research = "".join(
-        f"\n[research.{product}]\n{AGENT}\n"
-        for product in ("market_feed", "ticker_feed", "company_file", "reviewer")
+        f"\n[research.{product}]\n{AGENT}\n{BUDGET}\n"
+        for product in ("market_feed", "ticker_feed", "company_file")
     )
+    research += f"\n[research.reviewer]\n{AGENT}\n"
     settings = f"""\
 schema_version = 1
 calendar = "XNYS"

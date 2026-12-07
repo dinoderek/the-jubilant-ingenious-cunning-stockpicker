@@ -29,7 +29,7 @@ lane is local-only.
 | `versions` | the pins agree, and the gates run on the pinned Python | `pyproject.toml`, `uv.lock` |
 | `docs-check` | the doc rules below | `scripts/doc-budgets.tsv` |
 | `live-yahoo` | extra: real Yahoo's bars, splits, dividends, opens, earnings dates, missing symbols | `tests/live/live_yahoo.py` |
-| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, no shell, web or outside reads; research outputs; cutoff guard | `tests/live/live_claude.py` |
+| `live-claude` | extra: the real Claude CLI's lean launch, valid orders, tokens, timeout kill, turn limit, no shell, web or outside reads; research outputs; cutoff guard | `tests/live/live_claude.py` |
 
 Every threshold is a flag on its lane's command in `scripts/lanes.tsv` alone.
 
@@ -39,7 +39,7 @@ cognitive complexity; nesting counts `if`, loops, `try` and `match`, not
 is measured on its own.
 
 `imports` reads every import in `src/stockpicker/` and `devtools/`, including
-those under `TYPE_CHECKING` and inside functions; tests are not checked.
+those under `TYPE_CHECKING` and inside functions; not tests.
 
 `versions` requires `requires-python` to pin one minor version, every direct
 dependency to be pinned with `==` to the version `uv.lock` holds, and no

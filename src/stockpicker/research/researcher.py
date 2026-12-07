@@ -7,7 +7,8 @@ reviewer (`stockpicker.research.collect`) give it its task and the file it write
 
 `attempts` runs a launch up to `1 + retries` times, each in a fresh, empty
 workspace, until one session writes a file the caller's check passes. A crash, a
-timeout or a file that fails the check is tried again; the usage limit stops at once
+timeout, a session the turn limit stopped (its problem, `TURN_LIMITED`, says so)
+or a file that fails the check is tried again; the usage limit stops at once
 and sets the shared `halted` flag, so no further session starts. Every session passes
 the given guard; a refused one stops at once, with no output.
 """
@@ -25,6 +26,7 @@ from stockpicker.core.config import Agent
 from stockpicker.pickers.session import Clock, Guard, Outcome, SessionResult, run_session
 
 TOOLS = ("WebSearch", "WebFetch", "Write")
+TURN_LIMITED = "the turn limit stopped the session"
 
 
 @dataclass(frozen=True)
@@ -65,7 +67,7 @@ def attempts(
             workspace = Path(scratch)
             result = run_session(launch.argv, workspace, launch.agent.timeout, guard, clock)
             text = _read(workspace / launch.output) if result.outcome is Outcome.OK else None
-        problems = checker(text) if result.outcome is Outcome.OK else ()
+        problems = _problems(result.outcome, checker, text)
         passed = result.outcome is Outcome.OK and not problems
         found.append(Attempt(launch.argv, result, text if passed else None, problems))
         if result.outcome is Outcome.USAGE_LIMIT:
@@ -73,6 +75,14 @@ def attempts(
         if passed or result.outcome in (Outcome.USAGE_LIMIT, Outcome.REFUSED):
             break
     return found
+
+
+def _problems(
+    outcome: Outcome, checker: Callable[[str | None], tuple[str, ...]], text: str | None
+) -> tuple[str, ...]:
+    if outcome is Outcome.TURN_LIMIT:
+        return (TURN_LIMITED,)
+    return checker(text) if outcome is Outcome.OK else ()
 
 
 def _read(path: Path) -> str | None:

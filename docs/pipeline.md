@@ -38,10 +38,10 @@ naming it.
   follows daylight saving and late opens.
 - **Research settings.** `[research.<product>]` sets a session's model,
   effort, timeout and retries for `market_feed`, `ticker_feed`,
-  `company_file` and `reviewer`. `sources` lists the allowed kinds,
+  `company_file` and `reviewer`, and a product's budget (`research.md`). `sources` lists the allowed kinds,
   `SOURCE_KINDS` in `src/stockpicker/universe/definition.py`. `feed_lookback`
-  counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` digests the
-  settings that shape research output, so `concurrency` is left out.
+  counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` leaves out
+  `concurrency`, which shapes no output.
 
 ## Resolved universes
 

@@ -11,8 +11,13 @@ product's file (`Product.output`) in a fresh, empty workspace, filling the
 template, which is headed by the cutoff it is assembled for. Every item ends
 with a source tag (`stockpicker.research.citations`); the prompt names the
 cutoff, the allowed kinds and the feed's window, and forbids price and
-valuation figures. A written product must keep the template's title first
-and every heading in order (`structure`). A ticker feed's flag section holds
+valuation figures. It states the session's budget of web searches and
+fetches (`stockpicker.universe.definition.Budget`), a soft one: a session
+over it still files its product, and its launch's turn limit is the hard
+stop. It asks every web fetch for the page's publication date, its publisher
+and the passage used, so the fetch's result shows them. A written product
+must keep the template's title first and every heading in order
+(`structure`). A ticker feed's flag section holds
 one line, `Update: yes. <why>` or `Update: no.` (`read_flag`): whether the
 company file needs rewriting. `PROMPT_VERSION` versions the prompts and
 templates; change it with their text.
@@ -27,8 +32,9 @@ from datetime import datetime
 
 from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import NOTHING, Section, sections
+from stockpicker.universe.definition import Budget
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 MARKET = "market"
 MARKET_FEED, TICKER_FEED, COMPANY_FILE = "market_feed", "ticker_feed", "company_file"
 MISSING = "is missing or not UTF-8 text"
@@ -163,6 +169,11 @@ cutoff, and never mention anything that happened later.
 
 {task}
 
+Your budget is {searches} web searches and {fetches} web fetches: plan them, stay
+within it, and once it is spent, write the file with what you have. Ask every web
+fetch for the page's publication date as the page shows it, its publisher, and
+the passage you use, quoted.
+
 Use web search and web fetch, then write the file `{output}` in the current
 directory, filling the template below. Keep its title, its first line and
 every `##` heading, in order. Under each heading, write one bullet point per
@@ -200,13 +211,19 @@ def template(product: Product, subject: str, cutoff: datetime) -> str:
 
 
 def prompt(
-    product: Product, subject: str, window: tuple[datetime, datetime], allowed: Sequence[str]
+    product: Product,
+    subject: str,
+    window: tuple[datetime, datetime],
+    allowed: Sequence[str],
+    budget: Budget,
 ) -> str:
     """The session's whole task: `product` for `subject`, over the window from the previous
-    cutoff to this one, citing only `allowed` source kinds."""
+    cutoff to this one, citing only `allowed` source kinds, within `budget`."""
     since, cutoff = (format_instant(at) for at in window)
     return PROMPT.format(
         cutoff=cutoff,
+        searches=budget.searches,
+        fetches=budget.fetches,
         task=product.task.format(subject=subject, since=since, cutoff=cutoff),
         output=product.output,
         kinds="\n".join(f"  - {KIND_TEXT[kind]}" for kind in allowed),
