@@ -1,9 +1,10 @@
 """Items, citations and the mechanical check of a research product.
 
 A product is Markdown: a `#` title, then `##` sections. Under a section, each
-bullet (`- ` or `* `) is one item, and so is each paragraph of other text;
-indented lines continue the item above. A line reading `Nothing material.`
-says the section has nothing to report and is not an item.
+bullet (`- `, `* ` or `1. `) is one item, and so is each paragraph of other
+text; indented lines continue the item above. A line reading `Nothing
+material.`, bulleted or not, says the section has nothing to report and is
+not an item.
 
 Every item cites its source with a tag, and every tag in an item must pass:
 
@@ -32,8 +33,8 @@ from typing import Any
 from stockpicker.core.timeutil import format_instant
 
 NOTHING = "Nothing material."
-_NOTHING = re.compile(r"nothing material\.?", re.IGNORECASE)
-_BULLET = re.compile(r"[-*] ")
+_NOTHING = re.compile(r"(?:[-*] )?nothing material\.?", re.IGNORECASE)
+_BULLET = re.compile(r"(?:[-*]|\d+\.) ")
 _TAG = re.compile(r"\[source:([^\]]*)\]", re.IGNORECASE)
 _URL = re.compile(r"https?://\S+")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z)?")

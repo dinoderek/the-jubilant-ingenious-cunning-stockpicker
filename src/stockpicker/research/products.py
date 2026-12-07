@@ -135,7 +135,7 @@ COMPANY_PRODUCT = Product(
     ),
     guide=f"""\
 - {BUSINESS}: what it sells, its segments and their share of revenue, its
-  geography; cite the latest annual report.
+  geography; cite the latest annual report, at most 400 days old.
 - {LATEST_QUARTER}: the most recently reported quarter: revenue, earnings per
   share, margins and segment figures against a year earlier; guidance; the
   main points from the earnings call. Cite that quarter's report or filing.
@@ -144,7 +144,13 @@ COMPANY_PRODUCT = Product(
   regulatory decision, current at the cutoff.
 - {DEBATES}: the main bull and bear arguments, and the known risks.
 - {MATERIAL_EVENTS}: deals, management changes and guidance changes since
-  the latest quarter's report; `{NOTHING}` if there were none.""",
+  the latest quarter's report; `{NOTHING}` if there were none.
+
+{LATEST_QUARTER}, {BALANCE_SHEET} and {COMING_EVENTS} must each cite at
+least one source that shows its date and was published on or after the
+latest quarterly report, within 120 days of the cutoff; a page without a
+date, such as an events calendar, does not count. Every other section but
+{MATERIAL_EVENTS} must cite at least one dated source.""",
     words=1200,
 )
 PRODUCTS = {p.name: p for p in (MARKET_PRODUCT, TICKER_PRODUCT, COMPANY_PRODUCT)}

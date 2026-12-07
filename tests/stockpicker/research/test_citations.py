@@ -119,3 +119,17 @@ def test_nothing_material_is_not_an_item_and_a_missing_section_keeps_nothing() -
     checked = check(found, ["News", "Missing"], ALLOWED, CUTOFF)
     assert checked.kept == (("News", ()), ("Missing", ()))
     assert checked.drops == ()
+
+
+def test_a_numbered_item_stands_alone_and_a_bulleted_nothing_material_is_no_item() -> None:
+    text = (
+        "# T\n\n## News\n\n- Nothing material.\n\n## Other\n\n"
+        "1. One. [source: news 2026-11-30 https://e.com/1]\n2. Two, uncited.\n"
+    )
+    news, other = sections(text)
+    assert news.nothing
+    assert news.items() == []
+    assert [i.text for i in other.items()] == [
+        "1. One. [source: news 2026-11-30 https://e.com/1]",
+        "2. Two, uncited.",
+    ]

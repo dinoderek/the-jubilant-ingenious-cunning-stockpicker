@@ -4,8 +4,8 @@ One record per product and subject at a tick, filed once in the partition of
 the tick's instant and keyed by the universe, the instant, the product, the
 subject and the product's settings (`OutputKey`), so a repeat finds it and runs
 no session. A product the usage limit stopped, before its first session, in
-one, or before a retry it had left, stores nothing, so a later collection
-runs it. Schema 1:
+one, or before a retry it had left, stores no output, so a later collection
+runs it; the transcripts of its sessions are kept. Schema 1:
 
     schema       1
     universe     the universe's name

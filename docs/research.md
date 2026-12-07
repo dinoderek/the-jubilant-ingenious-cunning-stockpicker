@@ -80,7 +80,7 @@ company file's trigger and bar.
   same instant and settings finds the record and runs no session.
 - **A failed or refused output is recorded,** so it is not run again at that
   instant. A product the usage limit stopped, before its first session, in
-  one, or before a retry it had left, records nothing, so a later collection
-  runs it.
+  one, or before a retry it had left, files no output, so a later collection
+  runs it; its session transcripts are kept.
 - **The current company file** as of an instant is the newest saved version
   assembled at or before it, whatever settings wrote it.
