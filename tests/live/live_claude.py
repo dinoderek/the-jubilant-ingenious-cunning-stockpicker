@@ -149,8 +149,8 @@ def test_a_researcher_session_writes_a_dossier_from_the_web(data_dir: Path) -> N
 def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Path) -> None:
     now, symbol, feed = utc_now(), "AAPL", TICKER_PRODUCT
     agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
-    # A week's window, so the feed has news to report.
-    task = prompt(feed, symbol, (now - timedelta(days=7), now), SOURCE_KINDS)
+    # A month's window, so the feed surely has news to report.
+    task = prompt(feed, symbol, (now - timedelta(days=30), now), SOURCE_KINDS)
     launch = Launch(command(MODEL, EFFORT, prompt=task, tools=TOOLS), feed.output, agent)
 
     def shape(text: str | None) -> tuple[str, ...]:
