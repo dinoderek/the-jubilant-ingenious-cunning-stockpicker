@@ -21,8 +21,9 @@ first tick is the first of the universe's cadence at or after it. The event's da
                    start; false for a live run, which consumes the newest package
 
 A run is active while an experiment on its universe and research settings lists its
-picker configuration: an edit makes a new configuration, with new runs, and the old
-runs stop being ticked and keep their results. Experiments that list one
+picker configuration with at least its repeat number: an edit makes a new
+configuration, with new runs, and the old runs stop being ticked and keep their
+results; so do the repeats beyond a lowered `repeats`. Experiments that list one
 configuration on one universe share its runs from one start.
 """
 
@@ -132,7 +133,7 @@ def active_runs(
     ledger: Ledger, config: ExperimentConfig, universe: UniverseDefinition
 ) -> list[Run]:
     """The runs in the ledger, by ID, of the experiment's picker configurations on its
-    universe and research settings."""
+    universe and research settings, up to each configuration's `repeats`."""
     pickers = {p.id: p for p in config.pickers}
     digest = universe.research.digest()
     active: list[Run] = []
@@ -144,7 +145,9 @@ def active_runs(
             continue
         if data.get("research") != digest or start.kind != RUN:
             continue
-        active.append(Run(run, picker, _repeat(run, data), start.at, data.get("replay") is True))
+        repeat = _repeat(run, data)
+        if repeat <= picker.repeats:
+            active.append(Run(run, picker, repeat, start.at, data.get("replay") is True))
     return active
 
 

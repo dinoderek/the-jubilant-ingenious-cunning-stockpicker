@@ -165,3 +165,15 @@ def test_a_run_event_without_a_repeat_number_is_a_ledger_error(
     )
     with pytest.raises(LedgerError, match="run odd: its run event has no repeat number"):
         active_runs(ledger, config, universe)
+
+
+def test_lowering_repeats_stops_the_repeats_above_it(tmp_path: Path, data_dir: Path) -> None:
+    experiment = write_experiment(tmp_path / "e", pickers=TWO)
+    universe = load_universe(write_universe(tmp_path / "u"))
+    data = DataDir(data_dir)
+    created = [r for r, _ in create_runs(data, load_experiment(experiment), universe, START, False)]
+    edit(experiment, "repeats = 2", "repeats = 1")
+    active = active_runs(Ledger(data), load_experiment(experiment), universe)
+    lean = [r for r in created if r.picker.name == "lean"]
+    assert sorted(r.run for r in active) == sorted(r.run for r in created if r not in lean[1:])
+    assert all(r.repeat == 1 for r in active)

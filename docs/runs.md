@@ -16,10 +16,12 @@ those. So:
 
 - **An edit makes new runs,** and so does renaming a configuration, whose
   name is part of its ID. The old runs stop being ticked and keep their
-  results; nothing migrates.
+  results; nothing migrates. Lowering `repeats` stops the repeats above it
+  the same way; raising it adds runs.
 - **Runs are shared.** Experiments listing the same configuration on the same
   universe from the same start share its runs; the report groups a run by the
-  experiment in its `run` event.
+  experiment in its `run` event. A shared run ticks with the timeout and
+  retries of the first such experiment the runner is given.
 - **Baselines are runs** like any other, with one repeat.
 
 ## The tick runner
