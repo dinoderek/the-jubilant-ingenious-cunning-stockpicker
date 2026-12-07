@@ -45,5 +45,7 @@ universe's cadence. Its module docstring lists the steps each tick records.
   Its `run` event and every tick's `package` event say `replay`.
 - **Every tick names its inputs.** The `package` event records the package,
   universe, price set and research set IDs, the picker configuration's ID and
-  the repeat, so a result traces back to exactly what was served.
+  the repeat, so a result traces back to exactly what was served. A run's
+  `run` event also holds its configuration's settings and the portfolio rules;
+  the results tables (`results.md`) list them.
 - **One runner at a time** per data directory, under a lock.

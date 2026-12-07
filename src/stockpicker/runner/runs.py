@@ -14,6 +14,8 @@ first tick is the first of the universe's cadence at or after it. The event's da
     name           the configuration's name
     kind           its picker kind
     baseline       whether it is a baseline
+    settings       what shapes its decisions (`PickerConfig.describe`)
+    portfolio      the portfolio rules it trades under (`Portfolio.to_data`)
     universe       the universe's name
     research       the research settings' digest
     repeat         the repeat number, from 1
@@ -122,6 +124,8 @@ def _run_event(plan: Run, config: ExperimentConfig, universe: UniverseDefinition
         name=plan.picker.name,
         kind=plan.picker.kind,
         baseline=plan.picker.baseline,
+        settings=plan.picker.describe(),
+        portfolio=config.portfolio.to_data(),
         universe=universe.name,
         research=universe.research.digest(),
         repeat=plan.repeat,

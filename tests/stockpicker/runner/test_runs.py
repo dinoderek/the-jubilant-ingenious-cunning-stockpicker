@@ -8,7 +8,7 @@ import pytest
 
 from stockpicker.core.config import load_experiment
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.ids import CONTENT_ID
+from stockpicker.core.ids import CONTENT_ID, digest
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.ledger.events import LedgerError, run_event
 from stockpicker.ledger.store import Ledger
@@ -91,12 +91,19 @@ def test_creating_runs_records_each_start_once(tmp_path: Path, data_dir: Path) -
         "name": "lean",
         "kind": "claude",
         "baseline": False,
+        "settings": {
+            "model": "sonnet",
+            "effort": "medium",
+            "prompt": digest(b"Pick well.\n")[:8],
+        },
+        "portfolio": config.portfolio.to_data(),
         "universe": "sim",
         "research": universe.research.digest(),
         "repeat": 2,
         "replay": True,
     }
-    assert ledger.events(created[3][0].run)[0].data["baseline"] is True
+    baseline = ledger.events(created[3][0].run)[0].data
+    assert (baseline["baseline"], baseline["settings"]) == (True, {"seed": 7})
     again = create_runs(data, config, universe, START, replay=True)
     assert [new for _, new in again] == [False] * 4
     with pytest.raises(ValueError, match="exists, and is not a live run"):

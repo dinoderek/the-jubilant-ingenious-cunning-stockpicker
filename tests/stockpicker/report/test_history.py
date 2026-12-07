@@ -80,6 +80,10 @@ def test_token_use_adds_up() -> None:
     assert TokenUse(1, 2, 3, 4, 5) + TokenUse(10, 20, 30, 40, 50) == TokenUse(11, 22, 33, 44, 55)
 
 
+def test_token_use_totals_every_count_but_the_sessions() -> None:
+    assert TokenUse(7, 2, 3, 4, 5).total == 14
+
+
 @pytest.mark.parametrize(
     "used",
     [None, {"input": 1}, {"input": -1, "output": 0, "cache_creation": 0, "cache_read": 0}],

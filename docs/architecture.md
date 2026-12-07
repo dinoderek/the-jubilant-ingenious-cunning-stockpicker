@@ -15,7 +15,7 @@
 | `universe` | Universes, resolved by instant |
 | `collector` | Packages per universe and tick |
 | `runner` | Creates runs and ticks them |
-| `report` | Equity and token use, from the ledger alone |
+| `report` | Results tables and spreads, equity and tokens |
 | `cli` | The `sp` commands |
 
 ## Layers
