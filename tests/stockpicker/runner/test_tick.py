@@ -15,7 +15,7 @@ from stockpicker.core.types import Tick
 from stockpicker.ledger.events import FILL, Event, LedgerError, tick_event
 from stockpicker.ledger.replay import state_at
 from stockpicker.ledger.store import Ledger
-from stockpicker.runner.tick import LATE, TICK_LOCK, Outcome, RunnerError, run_due
+from stockpicker.runner.tick import LATE, TICK_LOCK, Outcome, RunnerError, run_due, tick_runs
 from tests.stockpicker.pickers.fake_claude_install import install
 from tests.stockpicker.runner.kinds import CALLS, SLOW, WEDGED
 from tests.stockpicker.runner.simulated import (
@@ -403,7 +403,7 @@ def test_only_one_tick_runner_works_on_a_data_directory(tmp_path: Path, data_dir
     sim = Simulation(tmp_path, data_dir)
     with (data_dir / TICK_LOCK).open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        with pytest.raises(RunnerError, match="another tick runner is running"):
+        with pytest.raises(RunnerError, match="another run is in progress"):
             run_due(sim.inputs)
     assert sim.step()
 
@@ -460,3 +460,21 @@ def test_a_conflicting_ledger_fails_the_run_alone(tmp_path: Path, data_dir: Path
     report = sim.report()
     assert report.ticks == []
     assert [f.run for f in report.failures] == [run]
+
+
+def test_a_caller_holding_the_lock_ticks_only_the_runs_it_selects(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    sim = Simulation(tmp_path, data_dir)
+    lean, index, random = sim.runs
+    sim.decide(TICKS[0])
+    sim.clock.current = TICKS[0] + HOUR + timedelta(hours=1)
+    sim.collector().fills(TICKS[0])
+    with (data_dir / TICK_LOCK).open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(RunnerError, match="another run is in progress"):
+            run_due(sim.inputs)
+        report = tick_runs(sim.inputs, lambda run: run.run == index)
+    assert outcomes(report.ticks) == [(index, 1, Outcome.FILLED)]
+    assert "execution" not in steps(sim.events(lean, 1))
+    assert random in sim.runs

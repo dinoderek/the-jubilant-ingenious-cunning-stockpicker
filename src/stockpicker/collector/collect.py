@@ -151,6 +151,16 @@ class Collector:
         # Research can outlast the open: fill prices go by the time they are asked for.
         return Collected(package, self._fills(tick, package.symbols, self._pacing.now()))
 
+    def check(self, instant: datetime) -> None:
+        """Raises CollectError, collecting and writing nothing, if `collect` would refuse the
+        instant at once: it is not a tick of the cadence, has not come yet, or, with no
+        package saved, is beyond the window."""
+        now = self._pacing.now()
+        tick = self._tick(instant, now)
+        settings = self._universe.research.digest()
+        if find_package(self._data, self._universe.name, tick.instant, settings) is None:
+            self._within_window(tick.instant, now)
+
     def fills(self, instant: datetime) -> FillPrices | NotYet:
         """The fill prices at the instant, collecting them if the open has printed.
 

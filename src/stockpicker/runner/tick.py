@@ -45,6 +45,10 @@ A run that cannot tick, because its picker cannot be built or a step conflicts w
 what its ledger holds, is reported and left as it is; the other runs still tick. A
 ledger event that cannot be read back, or a begun tick whose package is gone, raises
 LedgerError and stops the runner: the data directory needs attention.
+
+`run_due` holds the data directory's lock itself. `sp run` holds it for its whole call
+(`exclusive`) and ticks through `tick_runs`, which takes a filter over the runs, so it
+can tick the live runs or one replay range's runs alone.
 """
 
 from __future__ import annotations
@@ -162,36 +166,43 @@ def run_due(inputs: Inputs) -> Report:
 
     Raises RunnerError, before any run ticks, for an experiment whose universe is not
     given."""
-    with _exclusive(inputs.data):
-        # One instant for the whole call: a slow run never makes the next one late.
-        now = inputs.now()
-        ledger = Ledger(inputs.data)
-        report = Report([], [])
-        seen: set[str] = set()
-        for config in inputs.experiments.values():  # checked before any run ticks
-            if config.universe not in inputs.universes:
-                raise RunnerError(
-                    f"experiment {config.name} names universe {config.universe!r}, which is"
-                    " not defined"
-                )
-        for config in inputs.experiments.values():
-            universe = inputs.universes[config.universe]
-            runner = _Universe(inputs.data, ledger, universe, config.portfolio)
-            for run in active_runs(ledger, config, universe):
-                if run.run not in seen:
-                    seen.add(run.run)
-                    runner.advance(run, now, report)
-        return report
+    with exclusive(inputs.data):
+        return tick_runs(inputs)
+
+
+def tick_runs(inputs: Inputs, select: Callable[[Run], bool] = lambda run: True) -> Report:
+    """`run_due` for a caller that holds the data directory's lock (`exclusive`), ticking
+    only the active runs `select` accepts."""
+    # One instant for the whole call: a slow run never makes the next one late.
+    now = inputs.now()
+    ledger = Ledger(inputs.data)
+    report = Report([], [])
+    seen: set[str] = set()
+    for config in inputs.experiments.values():  # checked before any run ticks
+        if config.universe not in inputs.universes:
+            raise RunnerError(
+                f"experiment {config.name} names universe {config.universe!r}, which is not defined"
+            )
+    for config in inputs.experiments.values():
+        universe = inputs.universes[config.universe]
+        runner = _Universe(inputs.data, ledger, universe, config.portfolio)
+        for run in active_runs(ledger, config, universe):
+            if run.run not in seen and select(run):
+                seen.add(run.run)
+                runner.advance(run, now, report)
+    return report
 
 
 @contextmanager
-def _exclusive(data: DataDir) -> Iterator[None]:
+def exclusive(data: DataDir) -> Iterator[None]:
+    """Holds the data directory's lock: one runner, or one `sp run`, at a time. Raises
+    RunnerError if another holds it."""
     data.ensure()
     with (data.root / TICK_LOCK).open("a") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RunnerError(f"another tick runner is running on {data.root}") from error
+            raise RunnerError(f"another run is in progress on {data.root}") from error
         try:
             yield
         finally:

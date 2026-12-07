@@ -12,7 +12,13 @@ from stockpicker.core.ids import CONTENT_ID
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.ledger.events import LedgerError, run_event
 from stockpicker.ledger.store import Ledger
-from stockpicker.runner.runs import active_runs, create_runs, planned_runs, run_id
+from stockpicker.runner.runs import (
+    active_runs,
+    create_planned,
+    create_runs,
+    planned_runs,
+    run_id,
+)
 from stockpicker.universe.definition import load_universe
 from tests.stockpicker.runner.simulated import (
     PICKER,
@@ -177,3 +183,15 @@ def test_lowering_repeats_stops_the_repeats_above_it(tmp_path: Path, data_dir: P
     lean = [r for r in created if r.picker.name == "lean"]
     assert sorted(r.run for r in active) == sorted(r.run for r in created if r not in lean[1:])
     assert all(r.repeat == 1 for r in active)
+
+
+def test_planned_runs_are_created_alone_and_once(tmp_path: Path, data_dir: Path) -> None:
+    config = load_experiment(write_experiment(tmp_path / "e", pickers=TWO))
+    universe = load_universe(write_universe(tmp_path / "u"))
+    data = DataDir(data_dir)
+    planned = planned_runs(config, universe, START, replay=False)
+    first = create_planned(data, config, universe, planned[:1])
+    assert [(plan.run, new) for plan, new in first] == [(planned[0].run, True)]
+    rest = create_planned(data, config, universe, planned)
+    assert [new for _, new in rest] == [False, True, True, True]
+    assert Ledger(data).runs() == sorted(plan.run for plan in planned)

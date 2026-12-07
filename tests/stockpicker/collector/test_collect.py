@@ -461,3 +461,25 @@ def test_an_instant_that_is_not_a_tick_or_not_yet_come_is_refused(
     with pytest.raises(CollectError, match="no package at 2026-12-01T13:30:00Z; collect it first"):
         collected.fills(TUESDAY)
     assert sizes(data) == {}
+
+
+def test_check_refuses_what_collect_would_refuse_at_once_and_writes_nothing(
+    tmp_path: Path, data_dir: Path, claude: FakeClaude
+) -> None:
+    data, source = DataDir(data_dir), market()
+    collected, time = collector(data, universe(tmp_path), source, FRIDAY_OPEN)
+    old = datetime(2026, 11, 2, 14, 30, tzinfo=UTC) - HOUR
+    with pytest.raises(CollectError, match="beyond universe small's collection window"):
+        collected.check(old)
+    with pytest.raises(CollectError, match="is not a tick of universe small's cadence"):
+        collected.check(TUESDAY + timedelta(minutes=1))
+    with pytest.raises(CollectError, match="2026-12-07T14:30:00Z has not come yet"):
+        collected.check(datetime(2026, 12, 7, 14, 30, tzinfo=UTC))
+    collected.check(TUESDAY)
+    assert sizes(data) == {}
+    assert sessions(claude) == 0
+    assert source.bars.calls == []
+    # A saved package passes once the window has moved past it.
+    collected.collect(TUESDAY)
+    time.current = FRIDAY_OPEN + timedelta(days=60)
+    collected.check(TUESDAY)
