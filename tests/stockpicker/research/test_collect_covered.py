@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from stockpicker.core.datadir import DataDir
+from stockpicker.research.bar import NO_FILE
 from stockpicker.research.collect import collect_products
 from stockpicker.research.outputs import SAVED, Output, OutputKey, file_output
 from stockpicker.research.products import (
@@ -18,6 +19,7 @@ from stockpicker.research.products import (
 from tests.stockpicker.pickers.fake_claude_install import FakeClaude
 from tests.stockpicker.research.test_collect import AAPL, CUTOFF, MSFT, NEXT, fake, tick
 
+REASON = "fake: results are out."
 KEPT = "- A deal was agreed. [source: news 2026-11-30 https://example.com/deal]"
 DROPPED = "- A rumour with no source."
 
@@ -102,3 +104,21 @@ def test_the_next_ticks_feed_is_given_the_file_this_tick_wrote_whatever_its_outc
     told = [c["argv"] for c in claude.research_calls() if c["subject"] == "AAPL ticker feed"]
     served = first.company_files[AAPL].body(MATERIAL_EVENTS)
     assert served in told[-1][told[-1].index("--print") + 1]
+
+
+def test_a_company_file_rewritten_on_its_feeds_flag_is_told_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    research = "AAPL ticker feed=flagged;MSFT ticker feed=flagged"
+    claude = fake(tmp_path, monkeypatch, research=research)
+    data = DataDir(data_dir)
+    company_file(data, CUTOFF)
+    products = collect_products(data, tick(NEXT))
+
+    told = task(claude, "AAPL company file")
+    assert f"<flagged_news>\n{REASON}\n</flagged_news>" in told
+    trigger = products.company_files[AAPL].record["trigger"]
+    assert trigger == f"the ticker feed flags it: {REASON}"
+    # MSFT has no file: its first is written for that, and told of no flag.
+    assert "<flagged_news>" not in task(claude, "MSFT company file")
+    assert products.company_files[MSFT].record["trigger"] == NO_FILE

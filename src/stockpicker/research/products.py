@@ -37,7 +37,7 @@ from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import NOTHING, Section, sections
 from stockpicker.universe.definition import Budget
 
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 MARKET = "market"
 MARKET_FEED, TICKER_FEED, COMPANY_FILE = "market_feed", "ticker_feed", "company_file"
 MISSING = "is missing or not UTF-8 text"
@@ -230,6 +230,25 @@ def covering(product: Product, instant: datetime, events: str) -> Product:
     told = COVERED.format(
         instant=format_instant(instant), section=MATERIAL_EVENTS, events=events, news=NEWS
     )
+    return replace(product, guide=f"{product.guide}\n\n{told}")
+
+
+FLAGGED = """\
+This deep dive is being rewritten because the company's ticker feed for this
+cutoff flagged news that the previous version does not cover. The feed's reason:
+
+<flagged_news>
+{reason}
+</flagged_news>
+
+Research that news. If sources dated by the cutoff bear it out, cover it in the
+"{section}" section, so the next ticker feed finds it there."""
+
+
+def flagged(product: Product, reason: str) -> Product:
+    """The company file `product` told why its ticker feed flagged it for a rewrite,
+    `reason`, so that the rewrite covers that news under `MATERIAL_EVENTS`."""
+    told = FLAGGED.format(reason=reason, section=MATERIAL_EVENTS)
     return replace(product, guide=f"{product.guide}\n\n{told}")
 
 

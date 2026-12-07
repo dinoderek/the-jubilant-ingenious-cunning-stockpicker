@@ -208,3 +208,7 @@ def test_a_ticker_feed_given_its_company_file_flags_no_rewrite_for_a_story_it_co
     assert researched.count(("MSFT company file", "product")) == 2
     trigger = output(harness, "company_file", "MSFT", 2)["trigger"]
     assert trigger == "the ticker feed flags it: fake: results are out."
+    # The rewrite is told the flag's reason; a symbol's first file is told of none.
+    files = prompts(harness)
+    assert "<flagged_news>\nfake: results are out.\n</flagged_news>" in files["MSFT company file"]
+    assert "<flagged_news>" not in files["AAPL company file"]

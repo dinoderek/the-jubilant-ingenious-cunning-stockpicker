@@ -19,6 +19,7 @@ from stockpicker.research.products import (
     Flag,
     Product,
     covering,
+    flagged,
     prompt,
     read_flag,
     structure,
@@ -105,6 +106,22 @@ def test_a_ticker_feed_without_a_company_file_is_told_nothing_about_one() -> Non
     assert MATERIAL_EVENTS not in text
     assert "<company_file_events>" not in text
     assert "not covered in" not in text
+
+
+def test_a_company_file_rewritten_on_its_feeds_flag_is_told_the_reason() -> None:
+    reason = "A deal was agreed after the deep dive was assembled."
+    text = prompt(flagged(COMPANY_PRODUCT, reason), "AAPL", (SINCE, CUTOFF), ALL, BUDGET)
+    assert f"<flagged_news>\n{reason}\n</flagged_news>" in text
+    flat = " ".join(text.split())
+    assert "rewritten because the company's ticker feed for this cutoff flagged news" in flat
+    assert f'cover it in the "{MATERIAL_EVENTS}" section' in flat
+    assert text.endswith(template(COMPANY_PRODUCT, "AAPL", CUTOFF))
+
+
+def test_a_company_file_written_without_a_flag_is_told_of_none() -> None:
+    text = prompt(COMPANY_PRODUCT, "AAPL", (SINCE, CUTOFF), ALL, BUDGET)
+    assert "<flagged_news>" not in text
+    assert "is being rewritten" not in text
 
 
 def test_the_company_file_sections_are_the_bars() -> None:
