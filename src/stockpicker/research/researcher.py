@@ -10,8 +10,10 @@ order (`check`). `PROMPT_VERSION` versions the prompt and template; change it
 with their text. The experiment's `[researcher]` pins the model, effort,
 timeout and retries.
 
-`research` tries a subject up to `1 + retries` times, until one session
-writes a dossier that passes the check. A crash, a timeout or a bad dossier
+`attempts` is the session loop every researcher shares, the research
+products' too (`stockpicker.research.collect`). `research` runs it for a
+dossier: up to `1 + retries` times, until one session writes a dossier that
+passes the check. A crash, a timeout or a bad dossier
 is tried again; the usage limit stops at once and sets the shared `halted`
 flag, so no further session starts. Every session passes the given guard; a
 refused one stops the subject at once, with no dossier.
@@ -22,7 +24,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -136,13 +138,27 @@ def check(text: str | None, subject: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Attempt:
-    """One researcher session: what it did, the dossier it wrote if that passed the check,
+    """One researcher session: what it did, the output it wrote if that passed the check,
     and the check's problems otherwise."""
 
     argv: Sequence[str]
     result: SessionResult
-    dossier: str | None
+    output: str | None
     problems: tuple[str, ...]
+
+    @property
+    def dossier(self) -> str | None:
+        """The dossier it wrote, if that passed the check."""
+        return self.output
+
+
+@dataclass(frozen=True)
+class Launch:
+    """A researcher session to start: its command, the file it writes, and its agent."""
+
+    argv: Sequence[str]
+    output: str
+    agent: Agent
 
 
 @dataclass(frozen=True)
@@ -159,23 +175,36 @@ def research(
 ) -> list[Attempt]:
     """The subject's sessions, until one writes a dossier that passes the check, its
     retries run out, `guard` refuses one, or the usage limit halts every researcher."""
-    attempts: list[Attempt] = []
-    argv = research_command(job.agent, job.subject, job.now)
-    for _ in range(1 + job.agent.retries):
+    launch = Launch(research_command(job.agent, job.subject, job.now), OUTPUT, job.agent)
+    return attempts(launch, lambda text: check(text, job.subject), halted, guard, clock)
+
+
+def attempts(
+    launch: Launch,
+    checker: Callable[[str | None], tuple[str, ...]],
+    halted: threading.Event,
+    guard: Guard,
+    clock: Clock = time.monotonic,
+) -> list[Attempt]:
+    """A researcher's sessions, each in a fresh, empty workspace, until one writes an output
+    `checker` finds no problem with, `1 + retries` have run, `guard` refuses one, or the
+    usage limit halts every researcher (it sets `halted`)."""
+    found: list[Attempt] = []
+    for _ in range(1 + launch.agent.retries):
         if halted.is_set():
             break
         with tempfile.TemporaryDirectory(prefix="stockpicker-research-") as scratch:
             workspace = Path(scratch)
-            result = run_session(argv, workspace, job.agent.timeout, guard, clock)
-            text = _read(workspace / OUTPUT) if result.outcome is Outcome.OK else None
-        problems = check(text, job.subject) if result.outcome is Outcome.OK else ()
+            result = run_session(launch.argv, workspace, launch.agent.timeout, guard, clock)
+            text = _read(workspace / launch.output) if result.outcome is Outcome.OK else None
+        problems = checker(text) if result.outcome is Outcome.OK else ()
         passed = result.outcome is Outcome.OK and not problems
-        attempts.append(Attempt(argv, result, text if passed else None, problems))
+        found.append(Attempt(launch.argv, result, text if passed else None, problems))
         if result.outcome is Outcome.USAGE_LIMIT:
             halted.set()
         if passed or result.outcome in (Outcome.USAGE_LIMIT, Outcome.REFUSED):
             break
-    return attempts
+    return found
 
 
 def _read(path: Path) -> str | None:

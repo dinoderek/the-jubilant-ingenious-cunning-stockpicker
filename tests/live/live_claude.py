@@ -2,7 +2,7 @@
 `./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts about ten sessions, two
+the cheapest model tier at low effort; the lane starts about eleven sessions, two
 of them stopped at their init event, before the model is called.
 """
 
@@ -24,8 +24,20 @@ from stockpicker.core.timeutil import utc_now
 from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers.cutoff import CutoffGuard, ask_claim, cached_claim, load_table
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
+from stockpicker.research.citations import check as check_items
+from stockpicker.research.citations import sections
 from stockpicker.research.dossiers import store_dossier
-from stockpicker.research.researcher import TOOLS, Job, check, research, researcher
+from stockpicker.research.products import NEWS, TICKER_PRODUCT, prompt, structure
+from stockpicker.research.researcher import (
+    TOOLS,
+    Job,
+    Launch,
+    attempts,
+    check,
+    research,
+    researcher,
+)
+from stockpicker.universe.definition import SOURCE_KINDS
 from tests.stockpicker.runner.simulated import (
     NO_BASELINES,
     START,
@@ -132,6 +144,26 @@ def test_a_researcher_session_writes_a_dossier_from_the_web(data_dir: Path) -> N
     web = [name for name, failed in calls.values() if name in TOOLS[:2] and not failed]
     assert web, calls
     assert result.tokens.output > 0
+
+
+def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Path) -> None:
+    now, symbol, feed = utc_now(), "AAPL", TICKER_PRODUCT
+    agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
+    # A week's window, so the feed has news to report.
+    task = prompt(feed, symbol, (now - timedelta(days=7), now), SOURCE_KINDS)
+    launch = Launch(command(MODEL, EFFORT, prompt=task, tools=TOOLS), feed.output, agent)
+
+    def shape(text: str | None) -> tuple[str, ...]:
+        return structure(feed, symbol, text)
+
+    (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
+    assert attempt.result.outcome is Outcome.OK, attempt.result.stderr
+    assert attempt.output is not None, attempt.problems
+    checked = check_items(sections(attempt.output), feed.sections, SOURCE_KINDS, now)
+    kept = checked.items(NEWS)
+    assert kept, (attempt.output, checked.drops)
+    assert len(kept) >= len(checked.drops), (attempt.output, checked.drops)
+    assert all(k.source.latest <= now for k in kept)
 
 
 @dataclass(frozen=True)

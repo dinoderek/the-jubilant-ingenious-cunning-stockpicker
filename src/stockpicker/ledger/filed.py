@@ -33,6 +33,7 @@ UNIVERSES = "universes"
 PRICES = "prices"
 FILLS = "fills"
 EARNINGS = "earnings"
+RESEARCH = "research"
 
 Match = Callable[[Mapping[str, Any]], bool]
 """Tells whether a filed record is the one a lookup wants."""

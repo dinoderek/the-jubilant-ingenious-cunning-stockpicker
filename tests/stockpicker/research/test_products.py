@@ -1,0 +1,103 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from stockpicker.core.timeutil import format_instant
+from stockpicker.research.bar import LIMITS
+from stockpicker.research.citations import sections
+from stockpicker.research.products import (
+    COMPANY_PRODUCT,
+    COMPANY_SECTIONS,
+    FLAG_SECTION,
+    KIND_TEXT,
+    MARKET,
+    MARKET_PRODUCT,
+    NO_FIGURES,
+    PRODUCTS,
+    TICKER_PRODUCT,
+    Flag,
+    Product,
+    prompt,
+    read_flag,
+    structure,
+    template,
+)
+
+CUTOFF = datetime(2026, 12, 1, 13, 30, tzinfo=UTC)
+SINCE = CUTOFF - timedelta(days=1)
+ALL = ("filing", "company", "news")
+SUBJECTS = {MARKET_PRODUCT.name: MARKET, TICKER_PRODUCT.name: "AAPL", COMPANY_PRODUCT.name: "AAPL"}
+
+
+@pytest.mark.parametrize("product", PRODUCTS.values(), ids=PRODUCTS.keys())
+def test_each_prompt_names_the_cutoff_and_window_and_forbids_figures(product: Product) -> None:
+    subject = SUBJECTS[product.name]
+    text = prompt(product, subject, (SINCE, CUTOFF), ("filing", "news"))
+    assert f"The cutoff is {format_instant(CUTOFF)}" in text
+    assert NO_FIGURES in text
+    assert "valuation multiples" in NO_FIGURES
+    assert "share prices" in NO_FIGURES
+    assert "[source: <kind> <date> <url>]" in text
+    assert KIND_TEXT["filing"] in text
+    assert KIND_TEXT["news"] in text
+    assert KIND_TEXT["company"] not in text
+    assert f"the file `{product.output}`" in text
+    assert text.endswith(template(product, subject, CUTOFF))
+    if product is not COMPANY_PRODUCT:
+        assert format_instant(SINCE) in text
+
+
+@pytest.mark.parametrize("product", PRODUCTS.values(), ids=PRODUCTS.keys())
+def test_each_template_has_the_headings_the_check_expects(product: Product) -> None:
+    subject = SUBJECTS[product.name]
+    filled = template(product, subject, CUTOFF)
+    lines = [line for line in filled.splitlines() if line.startswith("#")]
+    assert tuple(lines) == product.headings(subject)
+    assert f"Assembled for {format_instant(CUTOFF)}." in filled
+    assert structure(product, subject, filled) == ()
+    assert [s.heading for s in sections(filled)][: len(product.sections)] == list(product.sections)
+
+
+def test_the_company_file_sections_are_the_bars() -> None:
+    assert COMPANY_PRODUCT.sections == COMPANY_SECTIONS
+    assert tuple(limit.section for limit in LIMITS) == COMPANY_SECTIONS
+    assert TICKER_PRODUCT.headings("AAPL")[-1] == f"## {FLAG_SECTION}"
+
+
+def test_the_structure_check_names_what_is_wrong() -> None:
+    product = MARKET_PRODUCT
+    assert structure(product, MARKET, None) == ("market-feed.md is missing or not UTF-8 text",)
+    assert structure(product, MARKET, "  \n") == ("market-feed.md is missing or not UTF-8 text",)
+    assert structure(product, MARKET, "# Other\n") == (
+        "market-feed.md does not start with '# Market feed'",
+    )
+    text = template(product, MARKET, CUTOFF).replace("## Rates\n", "")
+    assert structure(product, MARKET, text) == (
+        "market-feed.md lacks the heading '## Rates', in order",
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "flag"),
+    [
+        ("Update: no.", Flag(False, None)),
+        ("update: NO", Flag(False, None)),
+        ("Update: yes. Results are out.", Flag(True, "Results are out.")),
+        ("- Update: yes — a new CEO", Flag(True, "a new CEO")),
+        ("Update: yes.", f"the {FLAG_SECTION!r} flag says yes but gives no reason"),
+        (
+            "Maybe.",
+            f"the {FLAG_SECTION!r} section does not start with 'Update: yes' or 'Update: no'",
+        ),
+    ],
+)
+def test_the_flag_is_read_from_its_section(line: str, flag: Flag | str) -> None:
+    text = template(TICKER_PRODUCT, "AAPL", CUTOFF).replace("Update: no.", line)
+    assert read_flag(sections(text)) == flag
+    problems = structure(TICKER_PRODUCT, "AAPL", text)
+    assert problems == (() if isinstance(flag, Flag) else (flag,))
+
+
+def test_a_feed_without_its_flag_section_has_no_flag() -> None:
+    assert isinstance(read_flag(sections("# AAPL ticker feed\n\n## News\n")), str)
+    assert Flag(True, "why").to_data() == {"update": True, "reason": "why"}
