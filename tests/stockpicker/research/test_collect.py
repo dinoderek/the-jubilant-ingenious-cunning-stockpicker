@@ -20,7 +20,6 @@ from stockpicker.research.collect import (
     ResearchTick,
     _file,
     _job,
-    _Round,
     _Run,
     collect_products,
 )
@@ -38,6 +37,7 @@ from stockpicker.research.products import (
     TICKER_PRODUCT,
 )
 from stockpicker.research.researcher import TURN_LIMITED, Attempt
+from stockpicker.research.rounds import Round
 from stockpicker.universe.builder import ResolvedUniverse
 from stockpicker.universe.definition import Budget, load_universe
 from tests.stockpicker.data.fakes import FakeEarnings
@@ -53,12 +53,17 @@ FEEDS = ["Market feed", "AAPL ticker feed", "MSFT ticker feed"]
 FILES = ["AAPL company file", "MSFT company file"]
 
 
-def tick(at: datetime = CUTOFF, concurrency: int = 4) -> ResearchTick:
+NEVER = 2**32
+"""A `sample_one_in` that samples no item: more than the hash it divides can reach."""
+
+
+def tick(at: datetime = CUTOFF, concurrency: int = 4, one_in: int = NEVER) -> ResearchTick:
+    """A tick under the starter's research settings, but sampling one item in `one_in`:
+    none by default, so a test says when it samples."""
     settings = load_universe(REPO / "universes" / "starter").research
+    settings = replace(settings, concurrency=concurrency, sample_one_in=one_in)
     universe = ResolvedUniverse("universes/x:1", "small", at, "small-00000000", (AAPL, MSFT))
-    return ResearchTick(
-        universe, replace(settings, concurrency=concurrency), at - timedelta(days=1)
-    )
+    return ResearchTick(universe, settings, at - timedelta(days=1))
 
 
 def tally(
@@ -66,7 +71,8 @@ def tally(
 ) -> dict[str, int]:
     """A round's tally: the items written and dropped; those judged on their record or by a
     fetch; those given a record (`recorded`, by default those judged on it); and those
-    given as verified (`verified`, by default none), each also judged."""
+    given as verified (`verified`, by default none), each also judged; and those sampled
+    (`sampled`, by default none)."""
     verified = given.get("verified", 0)
     return {
         "items": items,
@@ -76,6 +82,7 @@ def tally(
         "verified": verified,
         "on_record": on_record,
         "fetched": fetched,
+        "sampled": given.get("sampled", 0),
     }
 
 
@@ -140,9 +147,10 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
         {"url": "https://example.com/fact", "prompt": "fake: the date", "text": page}
     ]
     stamp = format_instant(CUTOFF)
-    confirmed = {"source": "confirmed", "checked": "verified", "verdict": "keep", "verified": stamp}
+    confirmed = {"source": "confirmed", "checked": "verified", "verdict": "keep"}
+    judged: dict[str, str | None] = {**confirmed, "agreement": None, "verified": stamp}
     assert aapl["verdicts"] == [
-        {"section": heading, **SOURCE, **confirmed} for heading in COMPANY_SECTIONS
+        {"section": heading, **SOURCE, **judged} for heading in COMPANY_SECTIONS
     ]
     researched, reviewed = aapl["sessions"]
     assert [(s["purpose"], s["round"]) for s in (researched, reviewed)] == [
@@ -153,7 +161,9 @@ def test_one_ticks_products_are_saved_and_a_repeat_runs_no_session_and_writes_no
     transcript = read_transcript(data, researched["transcript"])
     assert (transcript["product"], transcript["subject"]) == ("company_file", "AAPL")
     assert read_transcript(data, reviewed["transcript"])["purpose"] == "review"
-    assert aapl["settings"]["reviewer"] == {"model": "sonnet", "effort": "medium"}
+    assert aapl["disagreements"] == []
+    reviewer = {"model": "sonnet", "effort": "medium", "sample_one_in": NEVER}
+    assert aapl["settings"]["reviewer"] == reviewer
     budget = {"max_searches": 12, "max_fetches": 18, "max_turns": 50}
     assert {k: aapl["settings"][k] for k in budget} == budget
     assert (researched["searches"], researched["fetches"]) == (SEARCHES, FETCHES)
@@ -343,13 +353,13 @@ def test_a_retry_the_usage_limit_cut_short_files_nothing_but_spent_retries_file_
     halted = _Run(data, at, lambda _: None, lambda: 0.0)
     halted.halted.set()
     # Another job hit the usage limit before this one's retry (`retries = 1`) started.
-    assert _file(halted, job, [_Round([crashed])]) is None
+    assert _file(halted, job, [Round([crashed])]) is None
     assert find_output(data, job.key) is None
-    spent = _file(halted, job, [_Round([crashed, crashed])])
+    spent = _file(halted, job, [Round([crashed, crashed])])
     assert spent is not None
     assert spent.record["outcome"] == FAILED
     other = _job(at, TICKER_PRODUCT, MSFT)
-    unhalted = _file(_Run(data, at, lambda _: None, lambda: 0.0), other, [_Round([crashed])])
+    unhalted = _file(_Run(data, at, lambda _: None, lambda: 0.0), other, [Round([crashed])])
     assert unhalted is not None
     assert unhalted.record["outcome"] == FAILED
 
@@ -369,7 +379,11 @@ def test_another_reviewer_or_prompt_makes_another_output_key(
     # The three feeds run again; the files, kept whatever the settings, do not.
     assert len(claude.review_calls()) == calls + 3
     assert again.market is not None
-    assert again.market.record["settings"]["reviewer"] == {"model": "haiku", "effort": "low"}
+    assert again.market.record["settings"]["reviewer"] == {
+        "model": "haiku",
+        "effort": "low",
+        "sample_one_in": NEVER,
+    }
 
 
 def test_another_budget_makes_another_output_key(

@@ -178,11 +178,11 @@ def test_an_item_an_earlier_review_confirmed_is_given_as_verified_with_no_record
     ]
     words = " ".join(prompt("AAPL ticker feed", CUTOFF, ("news",), items, givens).split())
     assert "the instant an earlier review confirmed this same url, date and kind, or null" in words
-    assert "For every item whose `verified` is null, check its source" in words
+    assert "Check the source of every item whose `verified` is null" in words
     assert (
-        "An item whose `verified` is an instant has its source confirmed already: do not "
-        "open its page or check its source again. Write its source `confirmed`, checked "
-        "`verified`, and judge only its wording."
+        "An item whose `verified` is an instant and whose `sample` is false has its source "
+        "confirmed already: do not open its page or check its source again. Write its "
+        "source `confirmed`, checked `verified`, and judge only its wording."
     ) in words
 
 
@@ -230,6 +230,7 @@ def test_a_review_judges_every_item_once_with_its_source_verdict() -> None:
         "source": "unconfirmed",
         "checked": "fetch",
         "verdict": "drop",
+        "agreement": None,
     }
 
 
@@ -317,3 +318,74 @@ def test_applying_a_review_drops_the_flagged_items_after_the_mechanical_drops() 
     ]
     assert apply(first, [keep] * 3).drops == first.drops
     assert apply(first, [Verdict(False, False, FETCH, "a")] * 3).items(NEWS) == ()
+
+
+SAMPLED = Given("a record", sampled=True)
+
+
+def test_the_prompt_marks_a_sampled_item_and_asks_whether_its_page_agrees() -> None:
+    items = items_of(checked())
+    givens = [SAMPLED, Given(), Given(verified=EARLIER, sampled=True)]
+    task = prompt("AAPL ticker feed", CUTOFF, ("news",), items, givens)
+    records, listed = listed_in(task)
+    # A sampled item still comes with its evidence, to be compared with the page.
+    assert [row["text"] for row in records] == ["a record"]
+    assert [(row["record"], row["verified"] is None, row["sample"]) for row in listed] == [
+        (1, True, True),
+        (None, True, False),
+        (None, False, True),
+    ]
+    words = " ".join(task.split())
+    assert "and of every item whose `sample` is true" in words
+    assert "Whatever its record or `verified` says, open its cited page with web fetch" in words
+    assert "checked `fetch`" in words
+    for value in ("`agrees`", "`disagrees`", "`unknown`", "Add `difference`"):
+        assert value in words
+
+
+def test_a_sampled_item_is_fetched_and_says_whether_its_page_agrees() -> None:
+    text = verdicts(
+        row(1, agreement="disagrees", difference=" the page says 29 November. "),
+        row(2, "drop", reason="no page", source="unconfirmed", agreement="unknown"),
+        row(3, agreement="agrees", difference="ignored"),
+        # Another item's agreement is not asked for, and not kept.
+        row(4, agreement="nonsense"),
+    )
+    givens = [SAMPLED, SAMPLED, Given(verified=EARLIER, sampled=True), Given()]
+    assert read_verdicts(text, givens) == [
+        Verdict(True, True, FETCH, agreement="disagrees", difference="the page says 29 November."),
+        Verdict(False, False, FETCH, "no page", agreement="unknown"),
+        Verdict(True, True, FETCH, agreement="agrees"),
+        Verdict(True, True, FETCH),
+    ]
+    assert Verdict(True, True, FETCH, agreement="agrees").to_data()["agreement"] == "agrees"
+
+
+@pytest.mark.parametrize(
+    ("judged", "problem"),
+    [
+        (
+            row(1, checked="record", agreement="agrees"),
+            "review.json judges sampled items [1] without a fetch",
+        ),
+        (
+            row(1, checked="verified", agreement="agrees"),
+            "review.json judges sampled items [1] without a fetch",
+        ),
+        (row(1), "review.json sampled item 1 has the agreement None, not 'agrees', "),
+        (row(1, agreement="yes"), "review.json sampled item 1 has the agreement 'yes'"),
+        (row(1, agreement=["agrees"]), "review.json sampled item 1 has the agreement ['agrees']"),
+        (row(1, agreement="disagrees"), "review.json says item 1 disagrees without the difference"),
+        (
+            row(1, agreement="disagrees", difference="  "),
+            "review.json says item 1 disagrees without the difference",
+        ),
+    ],
+)
+def test_a_sampled_item_judged_without_a_fetch_or_an_agreement_is_a_problem(
+    judged: dict[str, object], problem: str
+) -> None:
+    givens = [Given("a record", verified=EARLIER, sampled=True)]
+    found = read_verdicts(verdicts(judged), givens)
+    assert isinstance(found, str)
+    assert found.startswith(problem)

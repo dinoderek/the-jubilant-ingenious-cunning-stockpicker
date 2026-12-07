@@ -15,7 +15,7 @@
 | `universe` | Universes, resolved by instant |
 | `collector` | Packages per universe and tick |
 | `runner` | Creates runs and ticks them |
-| `report` | Results tables and spreads, equity and tokens |
+| `report` | Results tables and spreads, equity, tokens, research |
 | `cli` | The `sp` commands |
 
 ## Layers

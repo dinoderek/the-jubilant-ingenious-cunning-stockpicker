@@ -6,13 +6,15 @@ start, the product, the subject and the product's settings (`OutputKey`), so
 a repeat finds it and runs no session. A product the usage limit stopped,
 before its first session, in one, or before a retry it had left, stores no
 output, so a later collection runs it; the transcripts of its sessions are
-kept. Schema 6. A schema 5 record, which lacks the rounds' and verdicts'
-`verified`, still loads, as does a schema 4 one, which also lacks `evidence`,
+kept. Schema 7. A schema 6 record, which lacks `disagreements`, the rounds'
+`sampled`, the verdicts' `agreement` and the reviewer's `sample_one_in`, still
+loads, as does a schema 5 one, which also lacks the rounds' and verdicts'
+`verified`, a schema 4 one, which also lacks `evidence`,
 `verdicts` and the rounds' `recorded`, `on_record` and `fetched`, a schema 3
 one, which also lacks `company_file`, and a schema 2 one, which also lacks the
 budget settings and each session's `searches` and `fetches`:
 
-    schema       6
+    schema       7
     universe     the universe's name
     universe_id  the resolved universe's ID
     instant      the cutoff the product was assembled for
@@ -21,7 +23,8 @@ budget settings and each session's `searches` and `fetches`:
     product      `market_feed`, `ticker_feed` or `company_file`
     subject      `market` for the market feed, else the symbol
     settings     {prompt_version, review_version, model, effort, max_searches,
-                 max_fetches, max_turns, sources, reviewer: {model, effort}}
+                 max_fetches, max_turns, sources,
+                 reviewer: {model, effort, sample_one_in}}
     outcome      `saved`; `failed`, with no output that passed the structure check, or
                  no review; `refused` by the cutoff guard; or `rejected`, having lost
                  more than half its items twice
@@ -32,21 +35,30 @@ budget settings and each session's `searches` and `fetches`:
                  published, url}; empty unless saved
     drops        each dropped item of the last round: {section, text, reason}
     rounds       each round that wrote a product: {items, dropped, reviewed, recorded,
-                 verified, on_record, fetched}: the items it wrote, those dropped, and
+                 verified, on_record, fetched, sampled}: the items it wrote, those
+                 dropped, and
                  those the reviewer judged; of those, the ones given a record of their
                  source, the ones given it as verified by an earlier review
-                 (`stockpicker.research.verified`), and the ones whose source it checked
-                 on the record alone or by a fetch
+                 (`stockpicker.research.verified`), the ones whose source it checked
+                 on the record alone or by a fetch, and the ones sampled
+                 (`stockpicker.research.sample`)
     evidence     what the last round's researcher session, the one that wrote the
                  product, fetched: [{url, prompt, text}], one per URL, what the fetch
                  was asked and the fetch tool's result, capped
                  (`stockpicker.research.evidence`); empty if it wrote none
     verdicts     the reviewer's verdict on each item of the last round, in item order:
-                 {section, kind, published, url, source, checked, verdict, verified}:
+                 {section, kind, published, url, source, checked, verdict, agreement,
+                 verified}:
                  `source` `confirmed` or `unconfirmed`; `checked` `record`, `fetch`, or
                  `verified` if taken as an earlier review confirmed it; `verdict` `keep`
-                 or `drop`; `verified` the instant of that earlier review if the item was
-                 given it, else null; empty if no reviewer gave one
+                 or `drop`; `agreement` of a sampled item, `agrees`, `disagrees` or
+                 `unknown`, else null; `verified` the instant of that earlier review if
+                 the item was given it, else null; empty if no reviewer gave one
+    disagreements  each sampled item, of any round, whose page disagreed with its
+                 evidence: {round, section, text, kind, published, url, record,
+                 verified, difference, source, verdict}: `record` the fetch result it
+                 came with, or `verified` the instant it was taken as verified at, the
+                 other null; `difference` the reviewer's sentence on what differs
     flag         a ticker feed's flag, {update, reason}; else null
     company_file a ticker feed: the pointer of the company file its researcher was
                  given, whatever the outcome; null if the symbol had none, and for
@@ -92,8 +104,8 @@ from stockpicker.ledger.filed import (
 from stockpicker.research.citations import NOTHING, Source
 from stockpicker.research.products import PRODUCTS, Flag
 
-SCHEMA = 6
-READABLE = (2, 3, 4, 5, SCHEMA)
+SCHEMA = 7
+READABLE = (2, 3, 4, 5, 6, SCHEMA)
 SAVED, FAILED, REFUSED, REJECTED = "saved", "failed", "refused", "rejected"
 NOTHING_KEPT = "Nothing kept: no item cited an allowed source dated by the cutoff."
 _COMPANY_FILES = """

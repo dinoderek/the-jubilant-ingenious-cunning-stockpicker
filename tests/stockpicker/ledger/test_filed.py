@@ -12,6 +12,7 @@ from stockpicker.core.index import current_index, rebuild_index
 from stockpicker.ledger.filed import (
     UNIVERSES,
     FiledError,
+    every_filed,
     file_once,
     find_all,
     find_filed,
@@ -118,3 +119,15 @@ def test_records_are_found_by_a_field_across_partitions_in_filing_order(tmp_path
     assert find_where(data, UNIVERSES, "id", "c") == []
     with pytest.raises(ValueError, match="identifier"):
         find_where(data, UNIVERSES, "id') = 'a' OR (1", "a")
+
+
+def test_every_record_of_a_kind_is_listed_across_partitions_in_filing_order(
+    tmp_path: Path,
+) -> None:
+    data = DataDir(tmp_path)
+    assert every_filed(data, UNIVERSES) == []
+    later = AT + timedelta(days=40)
+    last = file_once(data, UNIVERSES, later, {"n": 2}, lambda r: r.get("n") == 2)
+    first = file_once(data, UNIVERSES, AT, {"n": 1}, lambda r: r.get("n") == 1)
+    record_transcript(data, AT, {"session": 1})
+    assert every_filed(data, UNIVERSES) == [first, last]

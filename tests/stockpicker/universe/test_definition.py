@@ -10,6 +10,7 @@ from stockpicker.core.tomltable import ConfigError
 from stockpicker.universe.definition import (
     BUDGETED,
     PRODUCTS,
+    SAMPLE_ONE_IN,
     SETTINGS_FILE,
     Budget,
     load_universe,
@@ -52,6 +53,7 @@ def test_a_valid_directory_loads_with_its_settings(tmp_path: Path) -> None:
         "company_file": Budget(12, 18, 50),
     }
     assert list(research.budgets) == list(BUDGETED) == [p for p in PRODUCTS if p != "reviewer"]
+    assert research.sample_one_in == 5
     assert len(universe.membership.members) == 10
 
 
@@ -104,6 +106,13 @@ def test_the_research_digest_changes_with_any_setting_that_shapes_output(tmp_pat
             '[research.reviewer]\nmax_turns = 9\nmodel = "sonnet"',
             r"research\.reviewer\.max_turns: unknown key",
         ),
+        ("sample_one_in = 5", "sample_one_in = 0", r"reviewer\.sample_one_in: expected a whole"),
+        ("sample_one_in = 5", "sample_one_in = 0.2", r"reviewer\.sample_one_in: expected"),
+        (
+            'effort = "high"',
+            'effort = "high"\nsample_one_in = 5',
+            r"company_file\.sample_one_in: unknown key",
+        ),
     ],
 )
 def test_a_missing_unknown_or_mistyped_key_is_a_config_error_naming_it(
@@ -113,6 +122,18 @@ def test_a_missing_unknown_or_mistyped_key_is_a_config_error_naming_it(
     edit(directory, old, new)
     with pytest.raises(ConfigError, match=message):
         load_universe(directory)
+
+
+def test_the_reviewers_sample_is_one_in_five_unless_it_says_otherwise(tmp_path: Path) -> None:
+    directory = copy_starter(tmp_path)
+    before = load_universe(directory).research
+    assert before.to_data()["sample_one_in"] == SAMPLE_ONE_IN == 5
+    edit(directory, "sample_one_in = 5\n", "")
+    assert load_universe(directory).research == before
+    edit(directory, "[research.reviewer]\n", "[research.reviewer]\nsample_one_in = 3\n")
+    other = load_universe(directory).research
+    assert other.sample_one_in == 3
+    assert other.digest() != before.digest()
 
 
 def test_a_directory_needs_both_files_valid_toml_and_a_readable_name(tmp_path: Path) -> None:

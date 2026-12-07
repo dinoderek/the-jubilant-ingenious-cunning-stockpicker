@@ -27,7 +27,7 @@ readable part of its IDs.
 | `universe.toml` | `calendar`; `[cadence]`, one tick per session `before_open` the calendar's open, and its decision window; `[capture]`; the `collection_window`; `[research]` |
 | `members.toml` | `valid_from`, and one `members` row per symbol: `symbol`, `joined`, and `left` once it has left |
 
-Both load strictly: a missing, unknown or mistyped key is a `ConfigError`
+Both load strictly: a missing required, unknown or mistyped key is a `ConfigError`
 naming it.
 
 - **Membership.** A symbol is in at T when `joined <= T < left`. An instant

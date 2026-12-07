@@ -1,6 +1,6 @@
 # Results
 
-> **Owns:** the results and entity tables in the SQLite index, what each column means, and how `sp report` groups, filters and spreads them. **Not here:** the `sp report` commands and reading its output (`runbook.md`), the ledger's events and run IDs (`runs.md`), the filed records the entity tables read (`pipeline.md`, `review.md`).
+> **Owns:** the results and entity tables in the SQLite index, what each column means, how `sp report` groups, filters and spreads them, and its research tables. **Not here:** the `sp report` commands and reading its output (`runbook.md`), the ledger's events and run IDs (`runs.md`), the filed records these tables read (`pipeline.md`, `research.md`, `review.md`).
 
 ## Tables
 
@@ -59,3 +59,24 @@ columns (`COLUMNS`; default `DEFAULT_BY`).
 - **Details.** With neither option the report also shows each experiment's
   `equity` and `tokens` tables, which read run histories (`history.py`) and
   label replay runs in the heading.
+
+## Research tables
+
+With neither option, each experiment also shows the research behind its
+packages (`src/stockpicker/report/research.py`), read from the filed research
+outputs, not the index tables.
+
+- **Which outputs:** every output filed for the resolved universe and instant a
+  `package` event of one of the experiment's runs names, whatever research
+  settings filed it. So experiments served the same ticks list the same
+  research, and a feed of an earlier tick a package only looks back on is not
+  listed.
+- **`research`:** one row per session, researcher's and reviewer's, with its
+  product, subject, round and the web searches and fetches it made; then totals
+  by product and purpose. `-` is a session recorded without counts.
+- **`disagreements`:** one row per sampled item whose fetched page disagreed
+  with its evidence (`review.md`, "Sample"): the evidence (`record`, or when it
+  was verified), the verdict the page earned the item, its cited source and
+  what differs. Its note counts the items sampled and the disagreements; with
+  nothing sampled there is no table.
+

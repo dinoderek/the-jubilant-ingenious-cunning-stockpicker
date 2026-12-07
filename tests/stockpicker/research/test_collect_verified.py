@@ -56,6 +56,7 @@ def test_a_source_confirmed_at_one_tick_is_given_as_verified_at_the_next_and_not
             "source": "confirmed",
             "checked": "verified",
             "verdict": "keep",
+            "agreement": None,
             "verified": VERIFIED,
         }
     ]

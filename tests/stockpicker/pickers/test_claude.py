@@ -24,8 +24,8 @@ from stockpicker.pickers.session import FILE_TOOLS, command
 from stockpicker.runner.briefing import package_briefing
 from stockpicker.runner.tick import TickResult
 from tests.stockpicker.collector.test_inputs import PORTFOLIO, made, run
-from tests.stockpicker.pickers.fake_claude import USAGE
 from tests.stockpicker.pickers.fake_claude_install import Settings, install
+from tests.stockpicker.pickers.fake_events import USAGE
 from tests.stockpicker.pickers.test_baselines import NOW, PRICES, REPO, briefing
 from tests.stockpicker.runner.simulated import NO_BASELINES, PICKER, Simulation, write_experiment
 

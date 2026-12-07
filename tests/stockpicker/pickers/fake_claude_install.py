@@ -113,9 +113,9 @@ def install(
     bin_dir.mkdir()
     state.mkdir()
     script = bin_dir / "claude"
-    script.write_text(
-        f'#!/bin/sh\nexec "{sys.executable}" "{fake_claude.__file__}" "$@"\n', encoding="utf-8"
-    )
+    repo = Path(fake_claude.__file__).resolve().parents[3]  # it imports from `tests`
+    run = f'exec "{sys.executable}" "{fake_claude.__file__}" "$@"'
+    script.write_text(f'#!/bin/sh\nexport PYTHONPATH="{repo}"\n{run}\n', encoding="utf-8")
     script.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv(PLAN, plan)
