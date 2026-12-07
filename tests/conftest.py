@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.stockpicker.pickers.fake_claude import install
+from tests.stockpicker.pickers.fake_claude_install import install
 
 REPO = Path(__file__).resolve().parent.parent
 CONFIG = REPO / "pyproject.toml"

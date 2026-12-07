@@ -22,7 +22,7 @@ concurrency = 4
 # filing: company filings; company: company press releases and investor pages;
 # news: news articles that show a publication date.
 sources = ["filing", "company", "news"]
-# How many ticks of feeds a research set serves.
+# How many earlier ticks' feeds a research set serves besides its own tick's.
 feed_lookback = 5
 
 [research.market_feed]

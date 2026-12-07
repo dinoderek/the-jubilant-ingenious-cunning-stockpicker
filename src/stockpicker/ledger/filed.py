@@ -1,14 +1,15 @@
 """Filed records: session transcripts in `sessions/`, dossiers in `dossiers/`,
 resolved universes in `universes/`, price sets in `prices/`, fill prices in `fills/`,
 earnings dates in `earnings/`, models' claimed cutoffs in `claims/`
-(`stockpicker.pickers.cutoff`), and research outputs in `research/`
-(`stockpicker.research.outputs`).
+(`stockpicker.pickers.cutoff`), research outputs in `research/`
+(`stockpicker.research.outputs`), and research sets in `researchsets/`
+(`stockpicker.research.researchset`).
 
 A record too big for a ledger event, or shared by many runs, is filed, and an
 event holds a pointer to it instead: `<kind>/<partition file>:<line>`. A record
 is appended to the partition of the instant it is filed under (a transcript's
 tick as-of, a dossier's creation, a universe's, price set's, fill prices' or research
-output's instant, an earnings record's fetch), and added to the
+output's or research set's instant, an earnings record's fetch), and added to the
 SQLite index in the same step, so the index stays current. Lines are only ever
 appended, so a pointer never moves.
 
@@ -35,6 +36,7 @@ PRICES = "prices"
 FILLS = "fills"
 EARNINGS = "earnings"
 RESEARCH = "research"
+RESEARCH_SETS = "researchsets"
 
 Match = Callable[[Mapping[str, Any]], bool]
 """Tells whether a filed record is the one a lookup wants."""
@@ -67,6 +69,19 @@ def find_filed(data: DataDir, kind: str, at: datetime, match: Match) -> FiledRec
         if match(record):
             return FiledRecord(f"{kind}/{path.name}:{line}", record)
     return None
+
+
+def find_all(data: DataDir, kind: str, at: datetime, match: Match) -> list[FiledRecord]:
+    """Every record of `kind` filed under `at`'s partition that `match` accepts, in filing
+    order."""
+    path = data.partition_path(kind, at)
+    if not path.is_file():
+        return []
+    return [
+        FiledRecord(f"{kind}/{path.name}:{line}", record)
+        for line, record in enumerate(read_jsonl(path), start=1)
+        if match(record)
+    ]
 
 
 def file_once(

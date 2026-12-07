@@ -6,7 +6,7 @@ start, the product, the subject and the product's settings (`OutputKey`), so
 a repeat finds it and runs no session. A product the usage limit stopped,
 before its first session, in one, or before a retry it had left, stores no
 output, so a later collection runs it; the transcripts of its sessions are
-kept. Schema 1:
+kept. Schema 2:
 
     schema       1
     universe     the universe's name
@@ -16,20 +16,26 @@ kept. Schema 1:
                  about starts
     product      `market_feed`, `ticker_feed` or `company_file`
     subject      `market` for the market feed, else the symbol
-    settings     {prompt_version, model, effort, sources}
-    outcome      `saved`; `failed`, with no output that passed the structure check;
-                 or `refused` by the cutoff guard
+    settings     {prompt_version, review_version, model, effort, sources,
+                 reviewer: {model, effort}}
+    outcome      `saved`; `failed`, with no output that passed the structure check, or
+                 no review; `refused` by the cutoff guard; or `rejected`, having lost
+                 more than half its items twice
     error        why it was not saved; null when saved
-    text         the product as the last session wrote it; null unless saved
+    text         the product as the last session wrote it; null unless saved or rejected
     sections     each item section in order: {heading, items: [{text, source}]}, the
-                 items the mechanical check kept, a source as {kind, published, url}
-    drops        each dropped item: {section, text, reason}
+                 items the mechanical check and the reviewer kept, a source as {kind,
+                 published, url}; empty unless saved
+    drops        each dropped item of the last round: {section, text, reason}
+    rounds       each round that wrote a product: {items, dropped, reviewed}: the items
+                 it wrote, those dropped, and those the reviewer judged
     flag         a ticker feed's flag, {update, reason}; else null
     trigger      a company file: why it was written; else null
     bar          a company file: why it is below the minimum bar at its own instant,
                  empty when it meets it; else null
-    sessions     each session: {model, outcome, exit, duration_ms, tokens, problems,
-                 transcript}, a transcript as the picker's, filed under the instant
+    sessions     each session, researcher's and reviewer's, in order: {purpose, round,
+                 model, outcome, exit, duration_ms, tokens, problems, transcript}, a
+                 transcript as the picker's, filed under the instant
 
 A symbol's current company file as of an instant is its newest saved version
 assembled at or before it (`current_company_file`); a newer version supersedes
@@ -49,12 +55,20 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.index import current_index
 from stockpicker.core.timeutil import format_instant, parse_instant
 from stockpicker.ledger.events import LedgerError
-from stockpicker.ledger.filed import RESEARCH, FiledRecord, Match, file_once, find_filed
+from stockpicker.ledger.filed import (
+    RESEARCH,
+    FiledRecord,
+    Match,
+    file_once,
+    find_all,
+    find_filed,
+    read_filed,
+)
 from stockpicker.research.citations import NOTHING, Source
 from stockpicker.research.products import PRODUCTS, Flag
 
-SCHEMA = 1
-SAVED, FAILED, REFUSED = "saved", "failed", "refused"
+SCHEMA = 2
+SAVED, FAILED, REFUSED, REJECTED = "saved", "failed", "refused", "rejected"
 NOTHING_KEPT = "Nothing kept: no item cited an allowed source dated by the cutoff."
 _COMPANY_FILES = """
 SELECT partition, line, body FROM records
@@ -151,6 +165,21 @@ def find_output(data: DataDir, key: OutputKey) -> Output | None:
     """The output filed under a key, if there is one."""
     found = find_filed(data, RESEARCH, key.instant, key.match())
     return None if found is None else _output(found)
+
+
+def find_outputs(data: DataDir, universe: str, instant: datetime) -> list[Output]:
+    """Every output of a universe filed for an instant, in filing order."""
+    stamp = format_instant(instant)
+
+    def match(record: Mapping[str, Any]) -> bool:
+        return record.get("universe") == universe and record.get("instant") == stamp
+
+    return [_output(found) for found in find_all(data, RESEARCH, instant, match)]
+
+
+def read_output(data: DataDir, pointer: str) -> Output:
+    """The output a pointer names."""
+    return _output(FiledRecord(pointer, read_filed(data, RESEARCH, pointer)))
 
 
 def file_output(data: DataDir, key: OutputKey, record: Mapping[str, Any]) -> Output:

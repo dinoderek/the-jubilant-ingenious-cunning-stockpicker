@@ -29,7 +29,7 @@ from stockpicker.pickers.cutoff import (
 )
 from stockpicker.pickers.session import command
 from tests.conftest import REPO
-from tests.stockpicker.pickers.fake_claude import Settings, install
+from tests.stockpicker.pickers.fake_claude_install import Settings, install
 
 SOURCE = "https://example.com/models"
 TABLE_ROWS = CutoffTable(timedelta(days=30), {"m-1": Published(date(2026, 6, 1), SOURCE)})

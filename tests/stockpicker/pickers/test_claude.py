@@ -21,7 +21,8 @@ from stockpicker.pickers.interface import PickerSetup
 from stockpicker.pickers.registry import build_picker
 from stockpicker.pickers.session import FILE_TOOLS, command
 from stockpicker.runner.tick import TickResult
-from tests.stockpicker.pickers.fake_claude import USAGE, Settings, install
+from tests.stockpicker.pickers.fake_claude import USAGE
+from tests.stockpicker.pickers.fake_claude_install import Settings, install
 from tests.stockpicker.pickers.test_baselines import NOW, PRICES, REPO, briefing
 from tests.stockpicker.runner.simulated import NO_BASELINES, Simulation, write_experiment
 

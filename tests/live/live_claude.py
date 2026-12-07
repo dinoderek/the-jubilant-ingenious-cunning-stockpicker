@@ -2,7 +2,7 @@
 `./dev test live-claude`.
 
 Needs a signed-in `claude` on `PATH` and network access. Every session runs on
-the cheapest model tier at low effort; the lane starts about eleven sessions, two
+the cheapest model tier at low effort; the lane starts about thirteen sessions, two
 of them stopped at their init event, before the model is called.
 """
 
@@ -12,7 +12,7 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +24,9 @@ from stockpicker.core.timeutil import utc_now
 from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers.cutoff import CutoffGuard, ask_claim, cached_claim, load_table
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
+from stockpicker.research import review
+from stockpicker.research.citations import Item, Kept, Source, sections
 from stockpicker.research.citations import check as check_items
-from stockpicker.research.citations import sections
 from stockpicker.research.dossiers import store_dossier
 from stockpicker.research.products import NEWS, TICKER_PRODUCT, prompt, structure
 from stockpicker.research.researcher import (
@@ -146,7 +147,9 @@ def test_a_researcher_session_writes_a_dossier_from_the_web(data_dir: Path) -> N
     assert result.tokens.output > 0
 
 
-def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Path) -> None:
+def real_ticker_feed(data_dir: Path) -> tuple[datetime, str]:
+    """A real researcher session's ticker feed for AAPL over the last month, and the
+    cutoff it was written for."""
     now, symbol, feed = utc_now(), "AAPL", TICKER_PRODUCT
     agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
     # A month's window, so the feed surely has news to report.
@@ -159,10 +162,46 @@ def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Pat
     (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
     assert attempt.result.outcome is Outcome.OK, attempt.result.stderr
     assert attempt.output is not None, attempt.problems
-    checked = check_items(sections(attempt.output), feed.sections, SOURCE_KINDS, now)
+    return now, attempt.output
+
+
+def test_a_real_ticker_feed_cites_items_the_mechanical_check_keeps(data_dir: Path) -> None:
+    now, text = real_ticker_feed(data_dir)
+    checked = check_items(sections(text), TICKER_PRODUCT.sections, SOURCE_KINDS, now)
     kept = checked.items(NEWS)
-    assert kept, (attempt.output, checked.drops)
+    assert kept, (text, checked.drops)
     assert all(k.source.latest <= now for k in kept)
+
+
+def test_a_real_reviewer_judges_every_item_of_a_real_ticker_feed(data_dir: Path) -> None:
+    now, text = real_ticker_feed(data_dir)
+    checked = check_items(sections(text), TICKER_PRODUCT.sections, SOURCE_KINDS, now)
+    # A few of the feed's items, and one citing a page that shows no date at all.
+    planted = Kept(
+        Item(NEWS, "- Apple opened a new store. [source: news 2026-01-01 https://example.com/]"),
+        Source("news", "2026-01-01", "https://example.com/"),
+    )
+    items = [*review.items_of(checked)[:3], planted]
+    task = review.prompt("AAPL ticker feed", now, SOURCE_KINDS, items)
+    argv = command(MODEL, EFFORT, prompt=task, tools=review.TOOLS)
+    agent = Agent(MODEL, EFFORT, timedelta(minutes=10), 0)
+    launch = Launch(argv, review.OUTPUT, agent)
+
+    def shape(written: str | None) -> tuple[str, ...]:
+        return review.check(written, len(items))
+
+    (attempt,) = attempts(launch, shape, threading.Event(), guard(data_dir))
+    result = attempt.result
+    assert result.outcome is Outcome.OK, result.stderr
+    assert attempt.output is not None, attempt.problems
+    verdicts = review.read_verdicts(attempt.output, len(items))
+    assert isinstance(verdicts, list), verdicts
+    assert len(verdicts) == len(items)
+    assert sorted(init(result.events)["tools"]) == sorted(review.TOOLS)
+    calls = tool_calls(result.events)
+    assert any(name == "WebFetch" and not failed for name, failed in calls.values()), calls
+    assert not any(name == "WebSearch" for name, _ in calls.values()), calls
+    assert not verdicts[-1].keep, verdicts[-1]
 
 
 @dataclass(frozen=True)

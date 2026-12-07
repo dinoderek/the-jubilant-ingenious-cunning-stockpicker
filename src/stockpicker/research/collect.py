@@ -12,13 +12,21 @@
 Every session is a fresh researcher session (`stockpicker.research.researcher`
 `attempts`): web search, web fetch and file writing only, past the cutoff
 guard at the cutoff, tried `1 + retries` times until it writes a product of
-the right shape (`stockpicker.research.products.structure`). The
-mechanical check (`stockpicker.research.citations.check`) then drops the
-items without an allowed source dated by the cutoff, and each output is filed
-with its drops (`stockpicker.research.outputs`) as soon as it and every
-earlier job of its stage have finished, so the files' order never depends on
-timing. An output already filed for the instant, window and settings is
-reused, so a repeat runs no session and writes nothing.
+the right shape (`stockpicker.research.products.structure`). Its product is
+then reviewed in two steps. The mechanical check
+(`stockpicker.research.citations.check`) drops the items without an allowed
+source dated by the cutoff; the reviewer (`stockpicker.research.review`), a
+fresh session of its own with web fetch and file tools only, opens the cited
+pages of the rest and drops the items it flags. A round that loses more than
+half its items, to both steps together, is run once more from a fresh
+researcher session; losing more than half again records the output as rejected,
+with no items served. A reviewer that cannot give a verdict on every item fails
+the output.
+
+Each output is filed with its drops (`stockpicker.research.outputs`) as soon as
+it and every earlier job of its stage have finished, so the files' order never
+depends on timing. An output already filed for the instant, window and
+settings is reused, so a repeat runs no session and writes nothing.
 """
 
 from __future__ import annotations
@@ -37,11 +45,12 @@ from stockpicker.data.earnings import earnings_as_of
 from stockpicker.ledger.filed import record_transcript
 from stockpicker.pickers.cutoff import CutoffGuard
 from stockpicker.pickers.session import Clock, Guard, Outcome, command
-from stockpicker.research import bar
-from stockpicker.research.citations import Checked, check, sections
+from stockpicker.research import bar, review
+from stockpicker.research.citations import Checked, Kept, check, sections
 from stockpicker.research.outputs import (
     FAILED,
     REFUSED,
+    REJECTED,
     SAVED,
     Output,
     OutputKey,
@@ -61,6 +70,7 @@ from stockpicker.research.products import (
     structure,
 )
 from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
+from stockpicker.research.review import REVIEWER
 from stockpicker.universe.builder import ResolvedUniverse
 from stockpicker.universe.definition import ResearchSettings
 
@@ -90,6 +100,10 @@ class Products:
     company_files: Mapping[Symbol, Output]
 
 
+ROUNDS = 2
+"""How often a product is tried: once, and once more if it lost more than half its items."""
+
+
 @dataclass(frozen=True)
 class _Job:
     product: Product
@@ -107,6 +121,33 @@ class _Run:
     halted: threading.Event = field(default_factory=threading.Event)
 
 
+@dataclass(frozen=True)
+class _Round:
+    """One try at a product: the researcher's sessions, the mechanical check's verdict on
+    what it wrote, the reviewer's sessions, and the product after review. Each is empty
+    or None once an earlier step gave nothing to go on."""
+
+    research: Sequence[Attempt]
+    checked: Checked | None = None
+    review: Sequence[Attempt] = ()
+    final: Checked | None = None
+
+    @property
+    def items(self) -> list[Kept]:
+        """The items the reviewer was asked about."""
+        return [] if self.checked is None else review.items_of(self.checked)
+
+    @property
+    def written(self) -> int:
+        """How many items the researcher wrote."""
+        return 0 if self.checked is None else len(self.checked.drops) + len(self.items)
+
+    @property
+    def lossy(self) -> bool:
+        """Whether both steps together dropped more than half the items written."""
+        return self.final is not None and 2 * len(self.final.drops) > self.written
+
+
 def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.monotonic) -> Products:
     """Collects the tick's research products (module docstring)."""
     run = _Run(data, tick, CutoffGuard(data, tick.cutoff), clock)
@@ -120,12 +161,14 @@ def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.mono
 
 
 def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None = None) -> _Job:
-    agent = tick.settings.agents[product.name]
+    agent, reviewer = tick.settings.agents[product.name], tick.settings.agents[REVIEWER]
     settings = {
         "prompt_version": PROMPT_VERSION,
+        "review_version": review.REVIEW_VERSION,
         "model": agent.model,
         "effort": agent.effort,
         "sources": list(tick.settings.sources),
+        "reviewer": {"model": reviewer.model, "effort": reviewer.effort},
     }
     key = OutputKey(
         tick.universe.universe, tick.cutoff, tick.since, product.name, subject, settings
@@ -154,13 +197,41 @@ def _stage(run: _Run, jobs: Sequence[_Job | None]) -> dict[str, Output]:
     found = {job.subject: find_output(run.data, job.key) for job in wanted}
     todo = [job for job in wanted if found[job.subject] is None]
     with ThreadPoolExecutor(max_workers=run.tick.settings.concurrency) as pool:
-        futures = [pool.submit(_sessions, run, job) for job in todo]
+        futures = [pool.submit(_produce, run, job) for job in todo]
         for job, future in zip(todo, futures, strict=True):
             found[job.subject] = _file(run, job, future.result())
     return {subject: output for subject, output in found.items() if output is not None}
 
 
-def _sessions(run: _Run, job: _Job) -> list[Attempt]:
+def _produce(run: _Run, job: _Job) -> list[_Round]:
+    """The job's rounds: one, and a second if the first lost more than half its items."""
+    rounds: list[_Round] = []
+    for _ in range(ROUNDS):
+        rounds.append(_round(run, job))
+        if not rounds[-1].lossy:
+            break
+    return rounds
+
+
+def _round(run: _Run, job: _Job) -> _Round:
+    """A fresh researcher session loop, the mechanical check of what it wrote, and the
+    reviewer's verdict on the items that passed."""
+    done = _research(run, job)
+    text = done[-1].output if done else None
+    if text is None:
+        return _Round(done)
+    tick = run.tick
+    checked = check(sections(text), job.product.sections, tick.settings.sources, tick.cutoff)
+    items = review.items_of(checked)
+    if not items:
+        return _Round(done, checked, (), checked)
+    judged = _review(run, job, items)
+    verdicts = review.read_verdicts(judged[-1].output if judged else None, len(items))
+    final = review.apply(checked, verdicts) if isinstance(verdicts, list) else None
+    return _Round(done, checked, judged, final)
+
+
+def _research(run: _Run, job: _Job) -> list[Attempt]:
     tick = run.tick
     agent = tick.settings.agents[job.product.name]
     task = prompt(job.product, job.subject, (tick.since, tick.cutoff), tick.settings.sources)
@@ -174,70 +245,131 @@ def _sessions(run: _Run, job: _Job) -> list[Attempt]:
     return attempts(launch, shape, run.halted, run.guard, run.clock)
 
 
-def _file(run: _Run, job: _Job, done: Sequence[Attempt]) -> Output | None:
+def _review(run: _Run, job: _Job, items: Sequence[Kept]) -> list[Attempt]:
+    tick = run.tick
+    agent = tick.settings.agents[REVIEWER]
+    title = job.product.headings(job.subject)[0].removeprefix("# ")
+    task = review.prompt(title, tick.cutoff, tick.settings.sources, items)
+    argv = command(agent.model, agent.effort, prompt=task, tools=review.TOOLS)
+
+    def shape(text: str | None) -> tuple[str, ...]:
+        return review.check(text, len(items))
+
+    return attempts(Launch(argv, review.OUTPUT, agent), shape, run.halted, run.guard, run.clock)
+
+
+def _file(run: _Run, job: _Job, rounds: Sequence[_Round]) -> Output | None:
     """Files the job's transcripts and its output; None when the usage limit stopped it,
     or cut its retries short, or it never started, so nothing is filed for it."""
-    sessions = [_transcript(run, job, number, a) for number, a in enumerate(done, start=1)]
-    if _halted(run, job, done):
+    sessions = _transcripts(run, job, rounds)
+    if _halted(run, job, rounds[-1]):
         return None
-    last = done[-1]
     record: dict[str, Any] = {
         "universe_id": run.tick.universe.id,
         "outcome": SAVED,
         "error": None,
-        "text": last.output,
+        "text": None,
         "sections": [],
         "drops": [],
         "flag": None,
         "trigger": job.trigger,
         "bar": None,
+        "rounds": _tally(rounds),
         "sessions": sessions,
     }
-    if last.output is None:
-        refused = last.result.outcome is Outcome.REFUSED
-        record["outcome"] = REFUSED if refused else FAILED
-        record["error"] = _error(last)
-    else:
-        record.update(_checked(run, job, last.output))
+    record.update(_outcome(run, job, rounds[-1]))
     return file_output(run.data, job.key, record)
 
 
-def _halted(run: _Run, job: _Job, done: Sequence[Attempt]) -> bool:
+def _halted(run: _Run, job: _Job, last: _Round) -> bool:
     """Whether the usage limit stopped the job before it was done: before its first
-    session, in its last one, or before a retry it had left."""
+    session, in its last one, or before a retry it had left, in the researcher's sessions
+    or the reviewer's."""
+    agents = run.tick.settings.agents
+    if _stopped(run, last.research, agents[job.product.name].retries):
+        return True
+    return bool(last.items) and _stopped(run, last.review, agents[REVIEWER].retries)
+
+
+def _stopped(run: _Run, done: Sequence[Attempt], retries: int) -> bool:
     if not done:
         return True
     last = done[-1]
     if last.result.outcome is Outcome.USAGE_LIMIT:
         return True
     final = last.output is not None or last.result.outcome is Outcome.REFUSED
-    retries = run.tick.settings.agents[job.product.name].retries
     return run.halted.is_set() and not final and len(done) < 1 + retries
 
 
-def _checked(run: _Run, job: _Job, text: str) -> dict[str, Any]:
-    """The mechanical check's verdict on a written product, and a company file's bar or a
-    ticker feed's flag."""
+def _outcome(run: _Run, job: _Job, last: _Round) -> dict[str, Any]:
+    """The last round's verdict as the output's fields: failed or refused with no product
+    or no review, rejected if it lost more than half its items, else saved."""
+    text = last.research[-1].output
+    if text is None:
+        return _failure(last.research[-1], "")
+    if last.final is None:
+        return _failure(last.review[-1], "the reviewer: ")
+    drops = [drop.to_data() for drop in last.final.drops]
+    if last.lossy:
+        error = f"it lost {len(drops)} of the {last.written} items it wrote, more than half"
+        return {"outcome": REJECTED, "error": error, "text": text, "drops": drops}
+    return {"text": text, "drops": drops, **_extras(run, job, text, last.final)}
+
+
+def _failure(last: Attempt, who: str) -> dict[str, Any]:
+    """A failed or refused output, and why, from its last session."""
+    refused = last.result.outcome is Outcome.REFUSED
+    return {"outcome": REFUSED if refused else FAILED, "error": who + _error(last)}
+
+
+def _extras(run: _Run, job: _Job, text: str, final: Checked) -> dict[str, Any]:
+    """The reviewed product's items, and a ticker feed's flag or a company file's bar."""
     tick = run.tick
-    found = sections(text)
-    checked: Checked = check(found, job.product.sections, tick.settings.sources, tick.cutoff)
-    extra: dict[str, Any] = {
-        "sections": checked.sections_data(),
-        "drops": [drop.to_data() for drop in checked.drops],
-    }
+    extra: dict[str, Any] = {"sections": final.sections_data()}
     if job.product is TICKER_PRODUCT:
-        flag = read_flag(found)
+        flag = read_flag(sections(text))
         extra["flag"] = None if isinstance(flag, str) else flag.to_data()
     if job.product is COMPANY_PRODUCT:
-        cited = {heading: tuple(k.source for k in items) for heading, items in checked.kept}
+        cited = {heading: tuple(k.source for k in items) for heading, items in final.kept}
         earnings = earnings_as_of(run.data, Symbol(job.subject), tick.cutoff) or ()
         extra["bar"] = list(bar.problems(tick.cutoff, cited, earnings))
     return extra
 
 
-def _transcript(run: _Run, job: _Job, number: int, attempt: Attempt) -> dict[str, Any]:
+def _tally(rounds: Sequence[_Round]) -> list[dict[str, int]]:
+    """Each round that was reviewed: the items it wrote, dropped and had judged."""
+    return [
+        {"items": r.written, "dropped": len(r.final.drops), "reviewed": len(r.items)}
+        for r in rounds
+        if r.final is not None
+    ]
+
+
+@dataclass(frozen=True)
+class _Session:
+    """Which session of a round a transcript is: its purpose, round and number."""
+
+    purpose: str
+    round: int
+    number: int
+
+
+def _transcripts(run: _Run, job: _Job, rounds: Sequence[_Round]) -> list[dict[str, Any]]:
+    """Files every session's transcript, in the order they ran, and summarises each."""
+    filed: list[dict[str, Any]] = []
+    for number, one in enumerate(rounds, start=1):
+        for purpose, done in (("research", one.research), ("review", one.review)):
+            for session, attempt in enumerate(done, start=1):
+                where = _Session(purpose, number, session)
+                filed.append(_transcript(run, job, where, attempt))
+    return filed
+
+
+def _transcript(run: _Run, job: _Job, where: _Session, attempt: Attempt) -> dict[str, Any]:
     result = attempt.result
     summary = {
+        "purpose": where.purpose,
+        "round": where.round,
         "model": result.model,
         "outcome": result.outcome.value,
         "exit": result.exit,
@@ -249,8 +381,7 @@ def _transcript(run: _Run, job: _Job, number: int, attempt: Attempt) -> dict[str
         "universe": run.tick.universe.universe,
         "product": job.product.name,
         "subject": job.subject,
-        "session": number,
-        "purpose": "research",
+        "session": where.number,
         "argv": list(attempt.argv),
         **summary,
         "refusal": result.refusal,

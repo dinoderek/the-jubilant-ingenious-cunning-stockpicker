@@ -1,0 +1,64 @@
+# Research review and research sets
+
+> **Owns:** the review every research output goes through, a rejected output, and the research set. **Not here:** the products, the citation rule, the mechanical check and how outputs are stored (`research.md`), universes and research settings (`pipeline.md`), where code goes (`project-structure.md`).
+
+## Review
+
+`collect_products` reviews each output in two steps, in
+`src/stockpicker/research/collect.py`:
+
+1. **The mechanical check** drops every item without an allowed, dated source
+   (`research.md`, "Citation rule").
+2. **The reviewer** (`src/stockpicker/research/review.py`) is a fresh session of
+   the researcher's lean launch with web fetch and file tools only, in an empty
+   workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
+   its model, effort, timeout and retries. It is given the items that passed,
+   numbered with their sources, and opens every cited page. It keeps an item
+   only if the page shows the cited date, at or before the cutoff, is the
+   cited kind of source, and the wording uses no hindsight; a page it cannot
+   open or date drops the item. It writes `review.json`, one verdict per item,
+   a drop with a reason. A file that does not judge every item once is tried
+   again like any researcher output. `REVIEW_VERSION` versions the prompt;
+   change it with its text.
+
+A flagged item is a drop, recorded after the mechanical drops as `the reviewer
+flagged it: <reason>`. A product with nothing left after the mechanical check
+goes to no reviewer.
+
+- **Rounds.** A round that loses more than half the items the researcher wrote,
+  to both steps together, is retried once: a fresh researcher session, checked
+  and reviewed again. Losing more than half again records the output as
+  `rejected`: its drops and why are kept, no item is served, and a rejected
+  company file is never the current one.
+- **A rejected output does not block the package.** Every picker sees the same
+  gap, and a rejected ticker feed gives its company file no flag.
+- **A reviewer with no usable verdict** fails the output: `failed`, or
+  `refused` if the guard refused it. The usage limit files nothing, as for the
+  researcher's.
+- **The key** holds the reviewer's model and effort and `REVIEW_VERSION`, so
+  another reviewer reviews again.
+
+## Research sets
+
+`build_research_set` in `src/stockpicker/research/researchset.py` saves what
+every picker at an instant is served, in the data directory's research-set files; its schema is in the
+module's docstring.
+
+- **Holds** the instant's market feed and ticker feeds, those of the earlier
+  ticks the caller names, up to `feed_lookback` of them, and each symbol's
+  current company file (`research.md`, "Storage and reuse"). The caller takes
+  the earlier ticks' instants, newest first, from the universe's cadence, so a
+  set never depends on which ticks were collected. A feed of an earlier tick
+  is the newest saved one for that instant, whatever settings wrote it.
+- **Universe symbols only.** A dropped symbol a run still holds gets prices
+  and no research.
+- **Withheld.** A symbol with no company file at all is listed in `withheld`,
+  and none of its research is served until it has one.
+- **Gaps and drops.** Every output with nothing to serve, whether `failed`,
+  `refused`, `rejected` or never filed, is a gap with its reason, a company
+  file written at the instant included. Every item dropped from an output
+  served is recorded.
+- **The ID** is `content_id` of the universe's name over the universe ID, the
+  instant, the research settings' digest and what is served. A set is found by
+  universe, instant and settings digest before anything is computed, and
+  saved sets win: later outputs or another list of earlier ticks change none.

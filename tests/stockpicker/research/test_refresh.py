@@ -17,7 +17,7 @@ from stockpicker.ledger.filed import read_transcript
 from stockpicker.research.dossiers import MARKET, Researcher, read_dossier, store_dossier
 from stockpicker.research.refresh import INDEX, OVERVIEW, served
 from stockpicker.research.researcher import check
-from tests.stockpicker.pickers.fake_claude import FakeClaude, Settings, install
+from tests.stockpicker.pickers.fake_claude_install import FakeClaude, Settings, install
 from tests.stockpicker.pickers.test_claude import FAKE_TOKENS
 from tests.stockpicker.runner.simulated import (
     BASELINES,

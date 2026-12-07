@@ -1,6 +1,6 @@
 # Research products
 
-> **Owns:** the three research products, the citation rule, the company file's minimum bar and rewrite triggers, and how research outputs are stored and reused. **Not here:** universes, research settings and the cutoff guard (`pipeline.md`), where code goes (`project-structure.md`).
+> **Owns:** the three research products, the citation rule, the company file's minimum bar and rewrite triggers, and how research outputs are stored and reused. **Not here:** universes, research settings and the cutoff guard (`pipeline.md`), the reviewer and research sets (`review.md`), where code goes (`project-structure.md`).
 
 ## Products
 
@@ -38,7 +38,8 @@ allows; the date is the publication date shown on the source,
 `YYYY-MM-DD`, or `YYYY-MM-DDTHH:MMZ` in UTC. A date alone counts as the end
 of its UTC day, so a source from the cutoff's own day needs its time.
 
-The mechanical check (`src/stockpicker/research/citations.py`) drops an item
+The mechanical check (`src/stockpicker/research/citations.py`), the first step of
+review (`review.md`), drops an item
 with no source, or with any tag that has no URL, no kind, a disallowed kind,
 no date, or a date after the cutoff, and records each drop with its reason;
 a passing tag never rescues a failing one. The kept items stay exactly as
@@ -72,15 +73,15 @@ with why, and is rewritten at the next tick.
 Each output is one record in the data directory's research files, filed in the
 partition of its instant; the schema is in
 `src/stockpicker/research/outputs.py`. It holds the text as written, the
-kept items with their sources, the drops, and a ticker feed's flag or a
-company file's trigger and bar.
+kept items with their sources, the drops, each round's tally, and a ticker
+feed's flag or a company file's trigger and bar.
 
 - **Keyed** by universe, instant, the window's start (the previous cutoff),
   product, subject, and the product's settings: prompt version, model,
-  effort and allowed kinds. A repeat at the same instant, window and
+  effort and allowed kinds, and the reviewer's version, model and effort. A repeat at the same instant, window and
   settings finds the record and runs no session.
-- **A failed or refused output is recorded,** so it is not run again at that
-  instant. A product the usage limit stopped, before its first session, in
+- **A failed, refused or rejected output is recorded,** so it is not run again at
+  that instant. A product the usage limit stopped, before its first session, in
   one, or before a retry it had left, files no output, so a later collection
   runs it; its session transcripts are kept.
 - **The current company file** as of an instant is the newest saved version
