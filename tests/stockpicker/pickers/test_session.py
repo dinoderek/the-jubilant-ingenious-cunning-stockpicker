@@ -329,3 +329,28 @@ def test_a_guard_that_raises_kills_the_session_and_raises_in_the_caller(
     script = python(INIT + "time.sleep(600)")
     with pytest.raises(RuntimeError, match="cannot judge m-1"):
         run_session(script, tmp_path, timedelta(minutes=10), broken)
+
+
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
+def test_signalling_a_group_with_nothing_left_alive_is_not_an_error(
+    monkeypatch: pytest.MonkeyPatch, error: type[OSError]
+) -> None:
+    # ESRCH, or on macOS EPERM, once every process of the group has exited unreaped.
+    sent: list[tuple[int, int]] = []
+
+    def killpg(group: int, number: int) -> None:
+        sent.append((group, number))
+        raise error
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    session._signal_group(12345, signal.SIGSTOP)
+    assert sent == [(12345, signal.SIGSTOP)]
+
+
+def test_signalling_a_group_raises_any_other_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def killpg(group: int, number: int) -> None:
+        raise OSError("something else")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    with pytest.raises(OSError, match="something else"):
+        session._signal_group(12345, signal.SIGSTOP)

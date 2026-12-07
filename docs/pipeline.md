@@ -1,6 +1,6 @@
 # Pipeline
 
-> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, packages and the collector, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the reviewer and research sets (`review.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
+> **Owns:** the pipeline's layouts, ID rules and invariants: universes, price sets, fill prices, earnings dates, packages and the collector, how each stage stores and reuses its output, and the cutoff guard. **Not here:** the research products, citations, the company file's bar and how research outputs are stored (`research.md`), the reviewer and research sets (`review.md`), runs (`runs.md`), the `sp` commands (`runbook.md`), where code goes (`project-structure.md`).
 
 ## Content IDs
 
@@ -58,7 +58,7 @@ resolved universe's instant, split-adjusted as of it, over the symbols the calle
 passes; a past instant (below) ignores fetch time. Its ID is
 `content_id` of the universe's name over the universe ID, the instant, the
 symbols and the bars. A symbol with no bar is listed as missing. The record stores
-what it served, so a replay never refetches.
+what it served, so it is never refetched.
 
 Fill prices (`src/stockpicker/data/fills.py`) hold the opening price of the first
 session opening after the instant, as traded, per symbol, and list a symbol

@@ -1,11 +1,11 @@
 """The picker interface: given a briefing, return target-weight orders and notes.
 
 Every picker kind, the Claude CLI picker and the baselines alike, implements
-`Picker`. A kind is built once per run per `sp tick` from a `PickerSetup`, and
-asked once per tick. It sees the tick's briefing, the tick's price snapshot
-(the only prices its orders fill at), the notes it left at its last tick, and
-the research the harness fixed for the tick (`stockpicker.research`), which a
-kind may ignore.
+`Picker`. A kind is built once per run per runner call from a `PickerSetup`, and
+asked once per tick. It sees the tick's briefing, the last closes of the tick's
+package (its orders fill at the next open, at prices it never sees), the notes it
+left at its last tick, and the package's price and research files
+(`stockpicker.collector.inputs`), which a kind may ignore.
 A picker that cannot decide raises `PickerError`: the run then holds its
 positions for that tick, and the error is recorded. A picker that runs model
 sessions reports what they did as `session` data, on its decision or its
@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from stockpicker.core.config import ExperimentConfig, RunSpec
+from stockpicker.core.config import PickerConfig, Portfolio
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import PriceSnapshot, TargetWeightOrder
 from stockpicker.pickers.briefing import Briefing
@@ -47,22 +47,22 @@ class Decision:
 @dataclass(frozen=True)
 class Research:
     """The files served at a tick beside the briefing and notes: each file of a workspace's
-    `research/` directory, by file name, with its text, and, when the tick's inputs come
-    from a package, each file of its `prices/` directory the same way. `prices` is None
-    when the harness writes `prices/` itself, from the tick's snapshot."""
+    `research/` directory, by file name, with its text, and each file of its `prices/`
+    directory the same way."""
 
     files: Mapping[str, str] = field(default_factory=dict)
-    prices: Mapping[str, str] | None = None
+    prices: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class PickerSetup:
-    """What a picker kind is built from: its run, the experiment, the run's spec (whose
-    `table()` holds the kind's own settings) and the data directory."""
+    """What a picker kind is built from: its run, its picker configuration (whose `table()`
+    holds the kind's own settings), the experiment's portfolio rules and the data
+    directory."""
 
     run: str
-    config: ExperimentConfig
-    spec: RunSpec
+    picker: PickerConfig
+    portfolio: Portfolio
     data: DataDir
 
 

@@ -78,7 +78,7 @@ def fake_claude_cli(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[None]:
     """Puts the fake `claude` first on `PATH` in every test but the live ones, so none
-    reaches the real CLI: picker sessions play `ok`, researcher sessions `dossier`.
+    reaches the real CLI: picker sessions play `ok`, researcher sessions `product`.
 
     It patches on its own, so a test's `monkeypatch.undo()` keeps it in place."""
     if LIVE in request.path.parents:

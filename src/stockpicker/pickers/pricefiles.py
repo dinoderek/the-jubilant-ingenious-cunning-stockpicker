@@ -1,15 +1,17 @@
-"""The workspace's `prices/` directory: each symbol's bars up to the tick, and statistics.
+"""The workspace's `prices/` directory: each symbol's bars as a package serves them, and
+statistics.
 
-Bars are read as of the snapshot's instant, so nothing after it shows, and put
-on that instant's share basis (split-adjusted; dividends are not added back).
-At most `HISTORY_BARS` of the latest bars are written.
+`render_prices` renders the files as text from a price set's bars, which hold nothing
+after the package's instant and are on its share basis (split-adjusted; dividends are
+not added back).
 
     prices/<SYMBOL>.csv   time, open, high, low, close, volume: one bar per row,
                           oldest first; only symbols with bars get a file
-    prices/summary.csv    one row per universe symbol, in universe order:
+    prices/summary.csv    one row per symbol, in the order given:
 
         symbol         the ticker
-        price          the snapshot price: what an order for it fills at; blank if none
+        last_close     the latest bar's close, which is not a price an order fills
+                       at; blank if none
         price_time     when the latest bar closed
         bars           how many bars its file holds
         return_<n>     the close's change over the last n bars, as a fraction
@@ -18,12 +20,8 @@ At most `HISTORY_BARS` of the latest bars are written.
         high_60        the highest high of the last 60 bars
         low_60         the lowest low of the last 60 bars
 
-A statistic is blank when there are too few bars for it. Prices are rounded to
-the snapshot's places, other statistics to `STAT_PLACE`.
-
-`render_prices` renders the same files as text from bars already in hand, for a
-package's price set. There the summary's `price` column is named `last_close`:
-the latest bar's close, which is not a price an order fills at.
+A statistic is blank when there are too few bars for it. Prices are rounded to the
+store's places, other statistics to `STAT_PLACE`.
 """
 
 from __future__ import annotations
@@ -34,14 +32,11 @@ import itertools
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from decimal import ROUND_HALF_EVEN, Decimal
-from pathlib import Path
 
 from stockpicker.core.timeutil import format_instant
-from stockpicker.core.types import Bar, PriceSnapshot, Symbol
-from stockpicker.data.adjust import Adjustment
-from stockpicker.data.store import SNAPSHOT_PLACE, MarketStore
+from stockpicker.core.types import Bar, Symbol
+from stockpicker.data.store import SNAPSHOT_PLACE
 
-HISTORY_BARS = 260
 STAT_PLACE = Decimal("0.000001")
 SUMMARY = "summary.csv"
 BAR_COLUMNS = ("time", "open", "high", "low", "close", "volume")
@@ -100,18 +95,7 @@ STATISTICS: dict[str, Statistic] = {
     "low_60": _extreme(60, high=False),
 }
 LAST_CLOSE = "last_close"
-SUMMARY_COLUMNS = ("symbol", "price", "price_time", "bars", *STATISTICS)
-
-
-def write_prices(
-    directory: Path, store: MarketStore, symbols: Sequence[Symbol], snapshot: PriceSnapshot
-) -> None:
-    """Writes `directory` (which must not exist) for the symbols, as of the snapshot."""
-    bars = {s: store.bars(s, snapshot.as_of, Adjustment.SPLITS)[-HISTORY_BARS:] for s in symbols}
-    files = _render(symbols, bars, snapshot.prices, "price")
-    directory.mkdir()
-    for name, text in files.items():
-        (directory / name).write_text(text, encoding="utf-8", newline="")
+SUMMARY_COLUMNS = ("symbol", LAST_CLOSE, "price_time", "bars", *STATISTICS)
 
 
 def render_prices(
@@ -120,33 +104,21 @@ def render_prices(
     """The `prices/` files for the symbols, by file name, from their bars as served,
     oldest first: a bar file per symbol with bars, and a summary whose `last_close` is each
     symbol's latest close."""
-    closes = {symbol: found[-1].close for symbol, found in bars.items() if found}
-    return _render(symbols, bars, closes, LAST_CLOSE)
-
-
-def _render(
-    symbols: Sequence[Symbol],
-    bars: Mapping[Symbol, Sequence[Bar]],
-    prices: Mapping[Symbol, Decimal],
-    price_column: str,
-) -> dict[str, str]:
     files: dict[str, str] = {}
     rows: list[dict[str, str]] = []
     for symbol in symbols:
         found = bars.get(symbol, ())
         if found:
             files[f"{symbol}.csv"] = _csv(BAR_COLUMNS, [_bar_row(b) for b in found])
-        row = summary_row(symbol, found, prices.get(symbol))
-        rows.append({(price_column if k == "price" else k): v for k, v in row.items()})
-    columns = [price_column if c == "price" else c for c in SUMMARY_COLUMNS]
-    return {**files, SUMMARY: _csv(columns, rows)}
+        rows.append(summary_row(symbol, found))
+    return {**files, SUMMARY: _csv(SUMMARY_COLUMNS, rows)}
 
 
-def summary_row(symbol: Symbol, bars: Sequence[Bar], price: Decimal | None) -> dict[str, str]:
-    """A symbol's summary row from its bars, oldest first, and its snapshot price."""
+def summary_row(symbol: Symbol, bars: Sequence[Bar]) -> dict[str, str]:
+    """A symbol's summary row from its bars, oldest first."""
     row = {
         "symbol": symbol,
-        "price": _text(price),
+        LAST_CLOSE: _text(_price(bars[-1].close)) if bars else "",
         "price_time": format_instant(bars[-1].event_time) if bars else "",
         "bars": str(len(bars)),
     }

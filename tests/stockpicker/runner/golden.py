@@ -1,13 +1,13 @@
 """The golden end-to-end run: a simulated experiment whose whole ledger is checked in.
 
-The experiment is the simulated one (`tests.stockpicker.runner.simulated`) with
-the Claude picker, played by the fake `claude`, and all three baselines. Its
-runs tick `TICKS` times on the fake clock and fixture bars, at either cadence,
-with research written by fake researcher sessions. Its ledger, every file in
-order with each session's `duration_ms` zeroed, is the golden file for that
-cadence.
+The experiment is the simulated one (`tests.stockpicker.runner.simulated`): a Claude
+picker configuration with two repeats, played by the fake `claude`, and all three
+baselines. Its runs tick live at every fixture tick, deciding on the package the
+collector saved at the cutoff and filling at the next open, with research written by
+fake research sessions. Its ledger, every file in order with each session's
+`duration_ms` zeroed, is the golden file.
 
-Regenerating the golden files is a deliberate act, reviewed in their diff:
+Regenerating the golden file is a deliberate act, reviewed in its diff:
 
     uv run python -m tests.stockpicker.runner.golden
 """
@@ -25,16 +25,15 @@ from stockpicker.core.records import encode_json
 from stockpicker.ledger.events import Event
 from tests.stockpicker.pickers.fake_claude_install import install
 from tests.stockpicker.runner.simulated import (
-    INTERVAL,
-    SESSION,
+    PICKER,
+    TICKS,
     Simulation,
     untimed,
     write_experiment,
 )
 
-GOLDEN = Path(__file__).resolve().parent / "golden"
-CADENCES = {"session": SESSION, "five-minutes": INTERVAL}
-TICKS = 7
+GOLDEN = Path(__file__).resolve().parent / "golden" / "ledger.jsonl"
+REPEATS = 2
 BASELINES = """
 [baselines.index]
 kind = "buy-and-hold-index"
@@ -48,19 +47,13 @@ seed = 7
 """
 
 
-def golden_path(cadence: str) -> Path:
-    """The checked-in golden ledger for a cadence."""
-    return GOLDEN / f"{cadence}.jsonl"
-
-
-def simulate(experiments: Path, data: Path, cadence: str) -> Simulation:
-    """The golden experiment, written under `experiments` and ticked `TICKS` times at the
-    cadence on a ledger in `data`."""
-    experiment = write_experiment(
-        experiments, cadence=CADENCES[cadence], picker="claude", baselines=BASELINES
-    )
-    sim = Simulation(data, experiment)
-    for _ in range(TICKS):
+def simulate(root: Path, data: Path) -> Simulation:
+    """The golden experiment, written under `root` and ticked live at every fixture tick
+    on a ledger in `data`."""
+    pickers = PICKER.replace("repeats = 1", f"repeats = {REPEATS}")
+    experiment = write_experiment(root / "experiments", pickers=pickers, baselines=BASELINES)
+    sim = Simulation(root, data, experiment)
+    for _ in TICKS:
         sim.step()
     return sim
 
@@ -77,15 +70,14 @@ def ledger_text(sim: Simulation) -> str:
 
 
 def regenerate() -> None:
-    """Writes each cadence's golden file from a fresh run with the fake `claude`."""
-    GOLDEN.mkdir(exist_ok=True)
-    for cadence in CADENCES:
-        with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as patch:
-            root = Path(scratch)
-            install(root, patch, "ok")
-            sim = simulate(root / "experiments", root / "data", cadence)
-            golden_path(cadence).write_text(ledger_text(sim), encoding="utf-8")
-        sys.stdout.write(f"wrote {golden_path(cadence)}\n")
+    """Writes the golden file from a fresh run with the fake `claude`."""
+    GOLDEN.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as patch:
+        root = Path(scratch)
+        install(root, patch, "ok")
+        sim = simulate(root, root / "data")
+        GOLDEN.write_text(ledger_text(sim), encoding="utf-8")
+    sys.stdout.write(f"wrote {GOLDEN}\n")
 
 
 if __name__ == "__main__":

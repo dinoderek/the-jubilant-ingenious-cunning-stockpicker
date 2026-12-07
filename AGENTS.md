@@ -42,7 +42,7 @@
 5. **One version source.** `pyproject.toml` and `uv.lock` pin Python and
    every package. Run every verb and lane through `./dev`, which uses them.
    Docs cite those files, never a version.
-6. **The repo is public.** Market data, dossiers, transcripts and the ledger
+6. **The repo is public.** Market data, research, transcripts and the ledger
    live only in the data directory, never in the repo.
 7. **Docs describe the current state.** No history, no "previously", no
    changelog. Docs and code never cite an issue, a PR, a task or a plan, nor
@@ -68,6 +68,7 @@ Read these at each session start:
 | changes universes, collection, packages, research, the cutoff guard or results | `docs/pipeline.md` |
 | changes the research products, their citations or the company file's bar | `docs/research.md` |
 | changes what a picker is served from a package, or how orders fill at the open | `docs/picker-inputs.md` |
+| changes experiments' picker configurations, runs, the tick runner or replay | `docs/runs.md` |
 | changes research review, rejected outputs or research sets | `docs/review.md` |
 | decides something not yet settled | the drafts in the design directory; never cite them |
 

@@ -9,14 +9,13 @@ from stockpicker.core.records import append_csv_rows, read_csv
 from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Bar
 from stockpicker.data.adjust import Adjustment
-from stockpicker.data.store import ACTION_COLUMNS, BAR_COLUMNS, MarketStore, Quote, Written
+from stockpicker.data.store import ACTION_COLUMNS, BAR_COLUMNS, MarketStore, Written
 from tests.stockpicker.data.fakes import (
     AAPL,
     CLOSE_01,
     CLOSE_02,
     CLOSE_27,
     CLOSE_30,
-    KO,
     MSFT,
     OPEN_30,
     bar,
@@ -80,8 +79,8 @@ def test_an_as_of_query_excludes_records_whose_event_time_is_after_t(store: Mark
     as_of = CLOSE_01 - HOUR
     assert closes(store.bars(AAPL, as_of)) == [(CLOSE_30, 10)]
     assert store.actions(AAPL, as_of) == []
-    view = store.snapshot([AAPL], as_of, current=None)
-    assert view.prices.prices == {AAPL: Decimal(10)}  # neither the later bar nor the split
+    # Neither the later bar nor the split.
+    assert closes(store.bars(AAPL, as_of, Adjustment.SPLITS)) == [(CLOSE_30, 10)]
     # A split announced ahead is known from its ex-time on.
     assert store.actions(AAPL, CLOSE_02) == [split(CLOSE_02, "2")]
 
@@ -147,50 +146,6 @@ def test_adjustment_on_read_uses_only_splits_known_at_t(store: MarketStore) -> N
     assert closes(store.bars(AAPL, CLOSE_30 + HOUR)) == [(CLOSE_27, 400), (CLOSE_30, 101)]
 
 
-def test_the_snapshot_picks_the_latest_price_per_symbol_as_of_t(store: MarketStore) -> None:
-    store.write(
-        {
-            AAPL: history(bar(CLOSE_30, "10"), bar(CLOSE_01, "11")),
-            MSFT: history(bar(CLOSE_30, "20")),
-        },
-        CLOSE_01 + HOUR,
-        "f",
-    )
-    store.write({AAPL: history(bar(CLOSE_02, "12"))}, CLOSE_02 + HOUR, "f")
-    view = store.snapshot([AAPL, MSFT, KO], CLOSE_02 + HOUR, current=None)
-    assert view.prices.as_of == CLOSE_02 + HOUR
-    assert view.prices.prices == {AAPL: Decimal(12), MSFT: Decimal(20)}
-    assert view.quotes[MSFT] == Quote(Decimal(20), CLOSE_30, CLOSE_01 + HOUR)
-    assert view.missing == {KO}
-    assert view.stale == frozenset()
-    earlier = store.snapshot([AAPL], CLOSE_02 + HOUR - timedelta(microseconds=1), current=None)
-    assert earlier.prices.prices == {AAPL: Decimal(11)}
-
-
-def test_a_snapshot_flags_a_symbol_whose_latest_bar_is_older_than_current(
-    store: MarketStore,
-) -> None:
-    store.write(
-        {AAPL: history(bar(CLOSE_02, "12")), MSFT: history(bar(CLOSE_30, "20"))},
-        CLOSE_02 + HOUR,
-        "f",
-    )
-    view = store.snapshot([AAPL, MSFT], CLOSE_02 + HOUR, current=CLOSE_02)
-    assert view.stale == {MSFT}
-    assert view.prices.prices[MSFT] == Decimal(20)  # stale, yet still priced
-    assert view.quotes[MSFT].event_time == CLOSE_30
-
-
-def test_a_snapshot_prices_a_bar_before_a_split_on_the_post_split_basis(
-    store: MarketStore,
-) -> None:
-    store.write({AAPL: history(bar(CLOSE_27, "400"))}, CLOSE_27 + HOUR, "f")
-    store.write({AAPL: history(actions=[split(OPEN_30, "4")])}, OPEN_30, "f")
-    view = store.snapshot([AAPL], OPEN_30 + HOUR, current=None)
-    assert view.prices.prices == {AAPL: Decimal(100)}
-    assert store.snapshot([AAPL], OPEN_30 - HOUR, current=None).prices.prices == {AAPL: 400}
-
-
 def test_latest_event_times_ignore_fetch_time(store: MarketStore) -> None:
     store.write({AAPL: history(bar(CLOSE_30, "10"), bar(CLOSE_01, "11"))}, CLOSE_02, "f")
     assert store.latest_event_times([AAPL, MSFT]) == {AAPL: CLOSE_01, MSFT: None}
@@ -200,14 +155,6 @@ def test_reads_see_records_written_by_another_store(store: MarketStore) -> None:
     assert store.bars(AAPL, CLOSE_02) == []
     MarketStore(store.data).write({AAPL: history(bar(CLOSE_30, "10"))}, CLOSE_30 + HOUR, "f")
     assert closes(store.bars(AAPL, CLOSE_02)) == [(CLOSE_30, 10)]
-
-
-def test_a_snapshot_price_after_a_split_is_rounded_to_eight_places(store: MarketStore) -> None:
-    store.write({AAPL: history(bar(CLOSE_27, "100"))}, CLOSE_27 + HOUR, "f")
-    store.write({AAPL: history(actions=[split(OPEN_30, "3")])}, OPEN_30, "f")
-    view = store.snapshot([AAPL], OPEN_30 + HOUR, current=None)
-    assert view.prices.prices == {AAPL: Decimal("33.33333333")}
-    assert view.quotes[AAPL].price == Decimal("33.33333333")
 
 
 def test_ignoring_fetch_time_a_read_sees_bars_and_actions_fetched_after_the_instant(

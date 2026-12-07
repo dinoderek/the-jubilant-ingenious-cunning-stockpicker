@@ -38,8 +38,8 @@ from stockpicker.core.datadir import DataDir
 from stockpicker.core.index import current_index
 from stockpicker.core.records import append_csv_rows
 from stockpicker.core.timeutil import format_instant, parse_instant, require_utc
-from stockpicker.core.types import Bar, PriceSnapshot, Symbol
-from stockpicker.data.adjust import Adjustment, adjust, split_ratio
+from stockpicker.core.types import Bar, Symbol
+from stockpicker.data.adjust import Adjustment, adjust
 from stockpicker.data.source import ActionKind, CorporateAction, RawBar, SymbolHistory
 
 BAR_COLUMNS = (
@@ -76,10 +76,6 @@ SELECT body FROM (
     FROM bars WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :f
 ) WHERE version = 1 ORDER BY event_us
 """
-_LATEST_BAR_AS_OF = """
-SELECT body FROM bars WHERE symbol = :symbol AND event_us <= :t AND fetch_us <= :f
-ORDER BY event_us DESC, fetch_us DESC, partition DESC, line DESC LIMIT 1
-"""
 _ACTIONS_AS_OF = """
 SELECT body FROM (
     SELECT body, event_us, kind, ROW_NUMBER() OVER (
@@ -101,30 +97,6 @@ class Written:
 
     def __add__(self, other: Written) -> Written:
         return Written(self.bars + other.bars, self.actions + other.actions)
-
-
-@dataclass(frozen=True)
-class Quote:
-    """A snapshot price, and the bar it came from."""
-
-    price: Decimal
-    event_time: datetime
-    fetch_time: datetime
-
-
-@dataclass(frozen=True)
-class MarketSnapshot:
-    """A tick's prices as of one instant, and how current each one is.
-
-    A stale symbol keeps its last price, so held positions can still be valued; its
-    quote's event time says how old the price is. A missing symbol has no bar at all
-    as of the instant, so it has no price.
-    """
-
-    prices: PriceSnapshot
-    quotes: Mapping[Symbol, Quote]
-    stale: frozenset[Symbol]
-    missing: frozenset[Symbol]
 
 
 class MarketStore:
@@ -195,33 +167,6 @@ class MarketStore:
             symbol: None if micros is None else _EPOCH + timedelta(microseconds=micros)
             for symbol, micros in found.items()
         }
-
-    def snapshot(
-        self, symbols: Sequence[Symbol], as_of: datetime, current: datetime | None
-    ) -> MarketSnapshot:
-        """The latest price per symbol as of an instant, on that instant's share basis,
-        rounded to `SNAPSHOT_PLACE`.
-
-        A symbol whose latest bar closed before `current` (the close it should have, such
-        as the latest session's) is stale; with no `current`, none is.
-        """
-        t = _micros(as_of)
-        quotes: dict[Symbol, Quote] = {}
-        with self._reader() as reader:
-            for symbol in symbols:
-                rows = reader.query(_LATEST_BAR_AS_OF, symbol, t)
-                if rows:
-                    bar = _bar(rows[0])
-                    ratio = split_ratio(bar, reader.actions(symbol, t))
-                    price = (bar.close / ratio).quantize(SNAPSHOT_PLACE)
-                    quotes[symbol] = Quote(price, bar.event_time, bar.fetch_time)
-        stale = {s for s, q in quotes.items() if current is not None and q.event_time < current}
-        return MarketSnapshot(
-            prices=PriceSnapshot(as_of, {s: q.price for s, q in quotes.items()}),
-            quotes=quotes,
-            stale=frozenset(stale),
-            missing=frozenset(s for s in symbols if s not in quotes),
-        )
 
     @contextmanager
     def _reader(self) -> Iterator[_Reader]:

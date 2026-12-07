@@ -8,5 +8,5 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 dist/
-# The default data directory: market data, dossiers, transcripts and the ledger never enter the repo.
+# The default data directory: market data, research, transcripts and the ledger never enter the repo.
 stockpicker-data/

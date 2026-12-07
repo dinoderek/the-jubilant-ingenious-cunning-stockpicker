@@ -24,7 +24,7 @@ def populate(data: DataDir) -> None:
     for n, instant in enumerate([EARLY, EARLY, LATE]):
         append_jsonl(data.partition_path("events", instant), {"n": n, "kind": "tick"})
     append_jsonl(data.partition_path("sessions", EARLY), {"tokens": 12})
-    append_jsonl(data.partition_path("dossiers", LATE), {"symbol": "AAPL"})
+    append_jsonl(data.partition_path("claims", LATE), {"symbol": "AAPL"})
     for close in ("10", "11"):
         append_csv(
             data.partition_path("bars", EARLY), ["symbol", "close"], {"symbol": "A", "close": close}
@@ -46,7 +46,7 @@ def test_the_index_holds_every_record_in_file_order(tmp_path: Path) -> None:
     assert dump(rebuild_index(data)) == [
         ("bars", early, 1, '{"close":"10","symbol":"A"}'),
         ("bars", early, 2, '{"close":"11","symbol":"A"}'),
-        ("dossiers", late, 1, '{"symbol":"AAPL"}'),
+        ("claims", late, 1, '{"symbol":"AAPL"}'),
         ("events", early, 1, '{"kind":"tick","n":0}'),
         ("events", early, 2, '{"kind":"tick","n":1}'),
         ("events", late, 1, '{"kind":"tick","n":2}'),

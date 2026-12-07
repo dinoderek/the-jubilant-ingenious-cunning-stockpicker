@@ -1,3 +1,6 @@
+"""Runs: their IDs, their creation, and which of them an experiment still ticks."""
+
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -5,67 +8,172 @@ import pytest
 
 from stockpicker.core.config import load_experiment
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.timeutil import format_instant
+from stockpicker.core.ids import CONTENT_ID
 from stockpicker.core.tomltable import ConfigError
-from stockpicker.ledger.events import LedgerError
+from stockpicker.ledger.events import LedgerError, run_event
 from stockpicker.ledger.store import Ledger
-from stockpicker.runner.runs import active_runs, create_runs, planned_runs
-from tests.stockpicker.runner.simulated import START, write_experiment
+from stockpicker.runner.runs import active_runs, create_runs, planned_runs, run_id
+from stockpicker.universe.definition import load_universe
+from tests.stockpicker.runner.simulated import (
+    PICKER,
+    START,
+    write_experiment,
+    write_universe,
+)
+
+TWO = PICKER.replace("repeats = 1", "repeats = 2")
 
 
-def test_runs_are_named_by_experiment_and_spec(tmp_path: Path) -> None:
-    experiment = write_experiment(tmp_path)
-    text = (experiment / "experiment.toml").read_text(encoding="utf-8")
-    (experiment / "experiment.toml").write_text(text.replace("runs = 1", "runs = 2"))
-    planned = planned_runs(load_experiment(experiment))
-    assert [(p.run, p.spec.kind) for p in planned] == [
-        ("sim.picker.1", "equal-weight"),
-        ("sim.picker.2", "equal-weight"),
-        ("sim.index", "buy-and-hold-index"),
-        ("sim.random", "random"),
+def edit(directory: Path, old: str, new: str) -> None:
+    path = directory / "experiment.toml"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_an_experiment_plans_each_repeat_of_each_configuration_then_each_baseline(
+    tmp_path: Path,
+) -> None:
+    config = load_experiment(write_experiment(tmp_path / "e", pickers=TWO))
+    universe = load_universe(write_universe(tmp_path / "u"))
+    planned = planned_runs(config, universe, START, replay=False)
+    assert [(p.picker.name, p.repeat) for p in planned] == [
+        ("lean", 1),
+        ("lean", 2),
+        ("index", 1),
+        ("random", 1),
     ]
+    for plan in planned:
+        match = CONTENT_ID.fullmatch(plan.run)
+        assert match is not None
+        assert match["name"] == f"{plan.picker.name}-r{plan.repeat}"
+        assert (plan.start, plan.replay) == (START, False)
+    assert len({p.run for p in planned}) == 4
 
 
-def test_a_run_id_the_ledger_cannot_hold_is_refused(tmp_path: Path) -> None:
-    config = load_experiment(write_experiment(tmp_path, name="x" * 60))
-    with pytest.raises(LedgerError, match="not a run ID"):
-        planned_runs(config)
+def test_a_run_id_follows_its_configuration_universe_research_start_and_repeat(
+    tmp_path: Path,
+) -> None:
+    config = load_experiment(write_experiment(tmp_path / "e"))
+    universe = load_universe(write_universe(tmp_path / "u"))
+    picker = config.pickers[0]
+    base = run_id(picker, universe, START, 1)
+    assert run_id(picker, universe, START, 1) == base
+    other = load_universe(write_universe(tmp_path / "v", name="other"))
+    research = replace(universe, research=replace(universe.research, feed_lookback=2))
+    changed = {
+        run_id(replace(picker, id="lean-00000000"), universe, START, 1),
+        run_id(picker, other, START, 1),
+        run_id(picker, research, START, 1),
+        run_id(picker, universe, START + timedelta(days=1), 1),
+        run_id(picker, universe, START, 2),
+    }
+    assert base not in changed
+    assert len(changed) == 5
+    # The name is not part of the content: a renamed configuration has its own ID anyway.
+    assert run_id(replace(picker, name="other"), universe, START, 1).startswith("other-r1-")
 
 
 def test_creating_runs_records_each_start_once(tmp_path: Path, data_dir: Path) -> None:
-    config = load_experiment(write_experiment(tmp_path))
+    config = load_experiment(write_experiment(tmp_path / "e", pickers=TWO))
+    universe = load_universe(write_universe(tmp_path / "u"))
     data = DataDir(data_dir)
-    created = create_runs(data, config, START)
-    assert [(p.run, new) for p, new in created] == [
-        ("sim.picker.1", True),
-        ("sim.index", True),
-        ("sim.random", True),
-    ]
+    created = create_runs(data, config, universe, START, replay=True)
+    assert [new for _, new in created] == [True] * 4
     ledger = Ledger(data)
-    start = ledger.events("sim.random")[0]
+    second = created[1][0]
+    start = ledger.events(second.run)[0]
     assert (start.tick, start.kind, start.at) == (0, "run", START)
     assert start.data == {
         "starting_cash": {"amount": "100000", "currency": "USD"},
         "experiment": "sim",
-        "fingerprint": config.fingerprint,
-        "kind": "random",
-        "baseline": True,
+        "picker": config.pickers[0].id,
+        "name": "lean",
+        "kind": "claude",
+        "baseline": False,
+        "universe": "sim",
+        "research": universe.research.digest(),
+        "repeat": 2,
+        "replay": True,
     }
-    assert ledger.events("sim.picker.1")[0].data["baseline"] is False
-    later = create_runs(data, config, START + timedelta(days=1))
-    assert [new for _, new in later] == [False, False, False]
-    assert format_instant(ledger.events("sim.index")[0].at) == format_instant(START)
-    assert [p.run for p in active_runs(ledger, config)] == [
-        "sim.picker.1",
-        "sim.index",
-        "sim.random",
-    ]
+    assert ledger.events(created[3][0].run)[0].data["baseline"] is True
+    again = create_runs(data, config, universe, START, replay=True)
+    assert [new for _, new in again] == [False] * 4
+    with pytest.raises(ValueError, match="exists, and is not a live run"):
+        create_runs(data, config, universe, START, replay=False)
+    active = active_runs(ledger, config, universe)
+    assert sorted(r.run for r in active) == sorted(r.run for r, _ in created)
+    assert {(r.repeat, r.replay, r.start) for r in active if r.picker.name == "lean"} == {
+        (1, True, START),
+        (2, True, START),
+    }
 
 
 def test_a_bad_kind_or_setting_creates_no_run(tmp_path: Path, data_dir: Path) -> None:
-    experiment = write_experiment(tmp_path)
-    text = (experiment / "experiment.toml").read_text(encoding="utf-8")
-    (experiment / "experiment.toml").write_text(text.replace("seed = 7", "seed = -7"))
+    experiment = write_experiment(tmp_path / "e")
+    edit(experiment, "seed = 7", "seed = -7")
+    universe = load_universe(write_universe(tmp_path / "u"))
     with pytest.raises(ConfigError, match=r"baselines\.random\.seed"):
-        create_runs(DataDir(data_dir), load_experiment(experiment), START)
+        create_runs(DataDir(data_dir), load_experiment(experiment), universe, START, False)
     assert Ledger(DataDir(data_dir)).runs() == []
+
+
+def test_runs_are_created_only_on_the_experiment_s_universe(tmp_path: Path, data_dir: Path) -> None:
+    config = load_experiment(write_experiment(tmp_path / "e"))
+    other = load_universe(write_universe(tmp_path / "u", name="other"))
+    with pytest.raises(ValueError, match="runs on sim, not other"):
+        create_runs(DataDir(data_dir), config, other, START, False)
+
+
+def test_a_removed_or_edited_configuration_s_runs_are_no_longer_active(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    experiment = write_experiment(tmp_path / "e")
+    universe = load_universe(write_universe(tmp_path / "u"))
+    data = DataDir(data_dir)
+    created = [
+        r.run for r, _ in create_runs(data, load_experiment(experiment), universe, START, False)
+    ]
+    ledger = Ledger(data)
+    edit(experiment, 'effort = "medium"', 'effort = "high"')
+    edit(experiment, "seed = 7", "seed = 8")
+    edited = load_experiment(experiment)
+    # Only the index baseline is the same configuration.
+    assert [r.run for r in active_runs(ledger, edited, universe)] == [created[1]]
+    # Another research setting is another set of runs, too.
+    research = replace(universe, research=replace(universe.research, feed_lookback=2))
+    assert active_runs(ledger, load_experiment(experiment), research) == []
+
+
+def test_a_run_event_without_a_repeat_number_is_a_ledger_error(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    config = load_experiment(write_experiment(tmp_path / "e"))
+    universe = load_universe(write_universe(tmp_path / "u"))
+    ledger = Ledger(DataDir(data_dir))
+    picker = config.pickers[0]
+    ledger.record(
+        run_event(
+            "odd",
+            START,
+            config.portfolio.starting_cash,
+            picker=picker.id,
+            universe="sim",
+            research=universe.research.digest(),
+            repeat=True,
+        )
+    )
+    with pytest.raises(LedgerError, match="run odd: its run event has no repeat number"):
+        active_runs(ledger, config, universe)
+
+
+def test_lowering_repeats_stops_the_repeats_above_it(tmp_path: Path, data_dir: Path) -> None:
+    experiment = write_experiment(tmp_path / "e", pickers=TWO)
+    universe = load_universe(write_universe(tmp_path / "u"))
+    data = DataDir(data_dir)
+    created = [r for r, _ in create_runs(data, load_experiment(experiment), universe, START, False)]
+    edit(experiment, "repeats = 2", "repeats = 1")
+    active = active_runs(Ledger(data), load_experiment(experiment), universe)
+    lean = [r for r in created if r.picker.name == "lean"]
+    assert sorted(r.run for r in active) == sorted(r.run for r in created if r not in lean[1:])
+    assert all(r.repeat == 1 for r in active)

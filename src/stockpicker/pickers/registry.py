@@ -49,10 +49,10 @@ def picker_kinds() -> dict[str, Factory]:
 def build_picker(setup: PickerSetup) -> Picker:
     """The run's picker, built by its kind; an unknown kind or a bad setting is a ConfigError."""
     kinds = picker_kinds()
-    factory = kinds.get(setup.spec.kind)
+    factory = kinds.get(setup.picker.kind)
     if factory is None:
         known = ", ".join(kinds)
-        raise setup.spec.table().fail(
-            "kind", f"unknown picker kind {setup.spec.kind!r}; known: {known}"
+        raise setup.picker.table().fail(
+            "kind", f"unknown picker kind {setup.picker.kind!r}; known: {known}"
         )
     return factory(setup)

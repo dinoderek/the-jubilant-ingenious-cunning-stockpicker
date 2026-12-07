@@ -5,11 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from stockpicker.core.datadir import DataDir
-from stockpicker.data.store import MarketStore
 from stockpicker.pickers.interface import Research
 from stockpicker.pickers.workspace import (
-    PACKAGE_PROTOCOL,
     PROTOCOL,
     Repair,
     WorkspaceInputs,
@@ -17,16 +14,16 @@ from stockpicker.pickers.workspace import (
     instructions,
     read_output,
 )
-from tests.stockpicker.pickers.test_baselines import PRICES, briefing
+from tests.stockpicker.pickers.test_baselines import briefing
 
-RESEARCH = Research({"contents.md": "# Research\n", "AAPL.md": "# AAPL\n"})
+PRICE_FILES = {"AAPL.csv": "time\n", "summary.csv": "symbol,last_close\nAAPL,1\n"}
+RESEARCH = Research({"contents.md": "# Research\n", "AAPL.md": "# AAPL\n"}, PRICE_FILES)
 
 
 def inputs(
     tmp_path: Path, notes: str = "", repair: Repair | None = None, research: Research = RESEARCH
 ) -> WorkspaceInputs:
-    store = MarketStore(DataDir(tmp_path / "data").ensure())
-    return WorkspaceInputs("Pick well.\n\n", briefing(), PRICES, notes, store, research, repair)
+    return WorkspaceInputs("Pick well.\n\n", briefing(), notes, research, repair)
 
 
 def workspace(tmp_path: Path) -> Path:
@@ -44,6 +41,7 @@ def test_the_workspace_holds_every_item_as_a_fresh_copy(tmp_path: Path) -> None:
         "briefing.json",
         "notes.md",
         "prices",
+        "prices/AAPL.csv",
         "prices/summary.csv",
         "research",
         "research/AAPL.md",
@@ -56,6 +54,8 @@ def test_the_workspace_holds_every_item_as_a_fresh_copy(tmp_path: Path) -> None:
     assert (directory / "notes.md").read_text(encoding="utf-8") == "I like AAPL.\n"
     served = {p.name: p.read_text(encoding="utf-8") for p in (directory / "research").iterdir()}
     assert served == RESEARCH.files
+    prices = {p.name: p.read_text(encoding="utf-8") for p in (directory / "prices").iterdir()}
+    assert prices == PRICE_FILES
     assert read_output(directory) == (None, "I like AAPL.\n")
 
 
@@ -96,10 +96,11 @@ def test_research_file_names_must_differ_ignoring_case(tmp_path: Path) -> None:
         build_workspace(workspace(tmp_path), inputs(tmp_path, research=research))
 
 
-def test_with_no_research_the_directory_is_empty(tmp_path: Path) -> None:
+def test_with_no_research_or_prices_the_directories_are_empty(tmp_path: Path) -> None:
     directory = workspace(tmp_path)
     build_workspace(directory, inputs(tmp_path, research=Research()))
     assert list((directory / "research").iterdir()) == []
+    assert list((directory / "prices").iterdir()) == []
 
 
 def test_unreadable_output_counts_as_missing(tmp_path: Path) -> None:
@@ -110,44 +111,14 @@ def test_unreadable_output_counts_as_missing(tmp_path: Path) -> None:
     assert read_output(directory) == (None, "")
 
 
-PRICE_FILES = {"AAPL.csv": "time\n", "summary.csv": "symbol,last_close\nAAPL,1\n"}
-
-
-def test_a_packaged_workspace_holds_the_given_price_and_research_files(tmp_path: Path) -> None:
-    directory = workspace(tmp_path)
-    packaged = Research(RESEARCH.files, PRICE_FILES)
-    build_workspace(directory, inputs(tmp_path, research=packaged))
-    served = {p.name: p.read_text(encoding="utf-8") for p in (directory / "prices").iterdir()}
-    assert served == PRICE_FILES
-    text = (directory / "CLAUDE.md").read_text(encoding="utf-8")
-    assert text == PACKAGE_PROTOCOL + "Pick well.\n"
-    assert "fill at the next market open" in text
-    assert "last_close" in text
-    assert not any(p.is_symlink() for p in directory.rglob("*"))
-
-
-def test_a_packaged_repair_workspace_keeps_the_package_protocol(tmp_path: Path) -> None:
-    directory = workspace(tmp_path)
-    packaged = Research(RESEARCH.files, PRICE_FILES)
-    build_workspace(directory, inputs(tmp_path, repair=Repair(None, ("bad",)), research=packaged))
-    text = (directory / "CLAUDE.md").read_text(encoding="utf-8")
-    assert text.startswith(PACKAGE_PROTOCOL)
-    assert "- bad\n" in text
-    assert instructions("x\n", packaged=True).startswith(PACKAGE_PROTOCOL)
-
-
-def test_the_two_protocols_differ_only_in_where_prices_come_from_and_when_orders_fill() -> None:
-    assert PROTOCOL != PACKAGE_PROTOCOL
-    assert "fill at once" in PROTOCOL
-    assert "fill at once" not in PACKAGE_PROTOCOL
-    assert (
-        PROTOCOL.split("## What to write")[1].split("Orders fill")[0]
-        == (PACKAGE_PROTOCOL.split("## What to write")[1].split("Orders fill")[0])
-    )
+def test_the_protocol_says_orders_fill_at_the_next_open_from_the_last_close() -> None:
+    assert "fill at the next market open" in PROTOCOL
+    assert "last_close" in PROTOCOL
+    assert "fill at once" not in PROTOCOL
 
 
 @pytest.mark.parametrize("name", ["../escape.csv", "sub/AAPL.csv", ".hidden"])
 def test_a_price_file_name_must_be_plain(tmp_path: Path, name: str) -> None:
-    packaged = Research(RESEARCH.files, {name: "x"})
+    packaged = Research({}, {name: "x"})
     with pytest.raises(ValueError, match="not a price file name"):
         build_workspace(workspace(tmp_path), inputs(tmp_path, research=packaged))

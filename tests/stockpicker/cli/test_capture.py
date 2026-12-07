@@ -1,5 +1,4 @@
 import io
-import shutil
 from datetime import timedelta
 from pathlib import Path
 
@@ -25,21 +24,20 @@ from tests.stockpicker.data.fakes import (
     bar,
     history,
 )
+from tests.stockpicker.runner.simulated import write_universe
 
-REPO = Path(__file__).resolve().parents[3]
 NOW = CLOSE_02 + timedelta(minutes=15)
 CLOSES = (CLOSE_24, CLOSE_25, CLOSE_27, CLOSE_30, CLOSE_01, CLOSE_02)
 
 
-def experiments(root: Path, symbols: str = '"AAPL", "MSFT"') -> Path:
-    """The MVP experiment with a two-symbol universe and no waiting between retries."""
-    directory = root / "experiments"
-    shutil.copytree(REPO / "experiments" / "mvp", directory / "mvp")
-    config = directory / "mvp" / "experiment.toml"
-    text = config.read_text(encoding="utf-8")
-    start, end = text.index("symbols = ["), text.index("]", text.index("symbols = ["))
-    text = text[:start] + f"symbols = [{symbols}" + text[end:]
-    config.write_text(text.replace('backoff = "30s"', 'backoff = "0s"'), encoding="utf-8")
+def universes(root: Path) -> Path:
+    """A universes directory holding `sim`, of AAPL and MSFT, retrying twice with no
+    waiting between retries."""
+    directory = root / "universes"
+    written = write_universe(directory, members={"AAPL": "", "MSFT": ""})
+    settings = written / "universe.toml"
+    text = settings.read_text(encoding="utf-8").replace("retries = 0", "retries = 2", 1)
+    settings.write_text(text, encoding="utf-8")
     return directory
 
 
@@ -70,11 +68,11 @@ def test_capture_writes_bars_with_fetch_times_into_the_data_directory(
     tmp_path: Path, data_dir: Path
 ) -> None:
     harness = Harness(full_source())
-    code, out = harness.run("--experiments", str(experiments(tmp_path)))
+    code, out = harness.run("--universes", str(universes(tmp_path)))
     assert code == 0
-    # An empty store starts at the experiment's 30-day lookback.
+    # An empty store starts at the universe's 30-day lookback.
     assert out.splitlines() == [
-        "mvp: 2 symbols from fake since 2026-11-02T21:15:00Z, 1 attempt",
+        "sim: 2 symbols from fake since 2026-11-02T21:15:00Z, 1 attempt",
         "  wrote 12 bars and 0 corporate actions; rejected 0 rows",
         "  missing: none",
     ]
@@ -86,9 +84,9 @@ def test_capture_writes_bars_with_fetch_times_into_the_data_directory(
 
 
 def test_a_backfill_from_a_start_time_then_a_repeat_capture(tmp_path: Path, data_dir: Path) -> None:
-    root = experiments(tmp_path)
+    root = universes(tmp_path)
     harness = Harness(full_source())
-    code, out = harness.run("--experiments", str(root), "--start", "2026-11-24T00:00:00Z")
+    code, out = harness.run("--universes", str(root), "--start", "2026-11-24T00:00:00Z")
     assert code == 0
     assert "since 2026-11-24T00:00:00Z" in out
     assert "wrote 12 bars" in out
@@ -97,7 +95,7 @@ def test_a_backfill_from_a_start_time_then_a_repeat_capture(tmp_path: Path, data
     assert [b.event_time for b in store.bars(Symbol("AAPL"), NOW)] == list(CLOSES)
     # Without a start it resumes from the newest stored bar; nothing new is written.
     harness.clock.current = NOW + timedelta(hours=1)
-    code, out = harness.run("--experiments", str(root))
+    code, out = harness.run("--universes", str(root))
     assert code == 0
     assert "since 2026-12-02T21:00:00Z" in out
     assert "wrote 0 bars" in out
@@ -108,7 +106,7 @@ def test_symbols_still_missing_are_reported_and_fail_the_command(
     tmp_path: Path, data_dir: Path
 ) -> None:
     harness = Harness(full_source({Symbol("MSFT")}, {Symbol("MSFT")}, {Symbol("MSFT")}))
-    code, out = harness.run("--experiments", str(experiments(tmp_path)), "--experiment", "mvp")
+    code, out = harness.run("--universes", str(universes(tmp_path)), "--universe", "sim")
     assert code == 1
     assert "3 attempts" in out
     assert "missing (no bar for the session closing 2026-12-02T21:00:00Z): MSFT" in out
@@ -117,13 +115,21 @@ def test_symbols_still_missing_are_reported_and_fail_the_command(
     assert harness.clock.sleeps == [0.0, 0.0]
 
 
-def test_an_unknown_experiment_is_an_error(tmp_path: Path) -> None:
+def test_an_unknown_universe_is_an_error(tmp_path: Path) -> None:
     code, out = Harness(full_source()).run(
-        "--experiments", str(experiments(tmp_path)), "--experiment", "nope"
+        "--universes", str(universes(tmp_path)), "--universe", "nope"
     )
     assert code == 2
-    assert "no experiment 'nope'" in out
-    assert "have mvp" in out
+    assert "no universe 'nope'" in out
+    assert "have sim" in out
+
+
+def test_a_universe_not_yet_valid_is_an_error(tmp_path: Path) -> None:
+    harness = Harness(full_source())
+    harness.clock.current = NOW.replace(year=2026, month=9)
+    code, out = harness.run("--universes", str(universes(tmp_path)))
+    assert code == 2
+    assert out.startswith("sp capture: ")
 
 
 def test_a_start_that_is_not_a_utc_instant_is_rejected(tmp_path: Path) -> None:

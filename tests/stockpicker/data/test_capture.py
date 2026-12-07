@@ -4,11 +4,13 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.calendar import TradingCalendar
-from stockpicker.core.config import CaptureSettings, load_experiment
+from stockpicker.core.config import CaptureSettings
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.records import read_jsonl
 from stockpicker.data.capture import Capture, Pacing, capture_universe, default_start, latest_close
 from stockpicker.data.store import MarketStore, Written
+from stockpicker.universe.definition import load_universe
+from stockpicker.universe.membership import UniverseError
 from tests.stockpicker.data.fakes import (
     AAPL,
     CLOSE_01,
@@ -24,7 +26,7 @@ from tests.stockpicker.data.fakes import (
     bar,
     history,
 )
-from tests.stockpicker.runner.simulated import write_experiment
+from tests.stockpicker.runner.simulated import write_universe
 
 START = datetime(2026, 11, 20, tzinfo=UTC)
 NOW = CLOSE_02 + timedelta(minutes=15)
@@ -193,7 +195,9 @@ def test_the_default_start_resumes_from_the_oldest_latest_bar(store: MarketStore
 def test_capture_universe_starts_from_the_default_or_a_given_start(
     tmp_path: Path, store: MarketStore
 ) -> None:
-    config = load_experiment(write_experiment(tmp_path))
+    universe = load_universe(
+        write_universe(tmp_path, members={"AAPL": "", "MSFT": "", "KO": "2026-11-01T00:00:00Z"})
+    )
     clock = FakeTime(NOW)
     calendars: list[TradingCalendar] = []
 
@@ -202,11 +206,22 @@ def test_capture_universe_starts_from_the_default_or_a_given_start(
         return FakeSource(HISTORIES)
 
     pacing = Pacing(clock.now, clock.sleep)
-    report = capture_universe(config, store, source, pacing)
-    assert report.symbols == config.universe.symbols
-    assert report.start == NOW - config.capture.lookback
+    report = capture_universe(universe, store, source, pacing)
+    assert report.symbols == (AAPL, MSFT)  # the members as of now: KO has left
+    assert report.start == NOW - universe.capture.lookback
     assert calendars[0].covers_from == report.start - timedelta(days=7)
     assert report.missing == ()
-    again = capture_universe(config, store, source, pacing, START)
+    again = capture_universe(universe, store, source, pacing, START)
     assert again.start == START
     assert calendars[1].covers_from == START - timedelta(days=7)
+
+
+def test_capture_universe_before_its_membership_is_valid_is_refused(
+    tmp_path: Path, store: MarketStore
+) -> None:
+    universe = load_universe(write_universe(tmp_path))
+    clock = FakeTime(datetime(2026, 9, 1, tzinfo=UTC))
+    with pytest.raises(UniverseError):
+        capture_universe(
+            universe, store, lambda _: FakeSource(HISTORIES), Pacing(clock.now, clock.sleep)
+        )

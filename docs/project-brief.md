@@ -5,11 +5,11 @@
 ## What
 
 A harness that runs AI stock-picking experiments on virtual portfolios and
-compares them with baselines. Each tick it fixes a price snapshot and a
-research set, gives every run's picker a workspace to read, fills the orders
-the picker writes at that snapshot, and records everything in an append-only
-ledger. A report compares each run's equity with the baselines, and its token
-use.
+compares them with baselines. A collector saves, for each universe tick, a
+package of prices and research; every run's picker reads that package in a
+workspace, its orders fill at the next open, and everything is recorded in an
+append-only ledger. A report compares each run's equity with the baselines, and
+its token use.
 
 The picker is a headless Claude CLI session with file tools only. The
 baselines (buy-and-hold index, equal weight, seeded random) use the same
@@ -18,19 +18,19 @@ picker interface and broker.
 ## State
 
 The repo has its guard rails (`./dev`, the gate lanes, CI and the docs
-check). `sp capture` stores daily Yahoo bars point in time. `sp run create`
-and `sp tick` run the Claude picker and the baselines end to end: each tick
-is captured, valued, researched, decided, filled and recorded; the ledger backs
-`sp state`, `sp tick show` and `sp report`.
+check). `sp capture` stores daily Yahoo bars point in time. The collector
+saves packages and opening prices; the tick runner decides each due run's tick
+on its package and fills it at the open, live or replaying saved packages. The
+ledger backs `sp state`, `sp tick show` and `sp report`.
 
 ## Scope
 
-In: a live clock driven by a configured cadence and an exchange calendar,
-market data captured from Yahoo Finance, immediate fills at the tick's
-snapshot, research pushed to pickers by the harness, experiment configs,
-baselines, the report, and live test lanes against the real integrations.
+In: universes with a cadence and an exchange calendar, market data from Yahoo
+Finance, fills at the next open, research pushed to pickers in packages,
+replay over saved packages, experiment configs, baselines, the report, and
+live test lanes against the real integrations.
 
-Out: replay and its sandbox, other picker CLIs, other data sources, research
+Out: a replay sandbox, other picker CLIs, other data sources, research
 on request, intraday capture, limit and stop orders, shorting and leverage,
 and sharing data between machines.
 

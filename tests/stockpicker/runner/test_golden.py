@@ -1,5 +1,6 @@
-"""End to end: the simulated experiment reproduces its golden ledger at either cadence."""
+"""End to end: the simulated experiment reproduces its golden ledger."""
 
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -7,44 +8,40 @@ import pytest
 
 from stockpicker.ledger.events import FILL, SNAPSHOT
 from tests.stockpicker.pickers.fake_claude_install import install
-from tests.stockpicker.runner.golden import CADENCES, TICKS, golden_path, ledger_text, simulate
+from tests.stockpicker.runner.golden import GOLDEN, REPEATS, ledger_text, simulate
+from tests.stockpicker.runner.simulated import OPENS, TICKS
 
-SUBJECTS = sorted(["market", "AAPL", "MSFT", "KO"])
+HOUR = timedelta(hours=1)
 
 
-@pytest.mark.parametrize("cadence", list(CADENCES))
 def test_the_simulated_run_reproduces_its_golden_ledger(
-    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch, cadence: str
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = install(tmp_path, monkeypatch, "ok")
-    sim = simulate(tmp_path / "experiments", data_dir, cadence)
-    golden = golden_path(cadence).read_text(encoding="utf-8")
+    sim = simulate(tmp_path, data_dir)
     regenerate = "if the change is meant, run: uv run python -m tests.stockpicker.runner.golden"
-    assert ledger_text(sim) == golden, regenerate
-    # The Claude picker ran one session a tick; the baselines called no model.
-    assert fake.behaviours() == ["ok"] * TICKS
-    # The first tick researched every subject; the session cadence's last, a week on, again.
-    rounds = 2 if cadence == "session" else 1
-    assert [subject for subject, _ in fake.researched()] == sorted(SUBJECTS * rounds)
+    assert ledger_text(sim) == GOLDEN.read_text(encoding="utf-8"), regenerate
+    # Each repeat of the Claude picker ran one session a tick; the baselines called no model.
+    assert fake.behaviours() == ["ok"] * REPEATS * len(TICKS)
 
 
-@pytest.mark.parametrize("cadence", list(CADENCES))
-def test_each_tick_fills_at_the_snapshot_prices_the_picker_saw(
-    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch, cadence: str
+def test_each_tick_values_at_the_last_closes_the_picker_saw_and_fills_at_the_open(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = install(tmp_path, monkeypatch, "ok")
-    sim = simulate(tmp_path / "experiments", data_dir, cadence)
+    sim = simulate(tmp_path, data_dir)
     seen = [{s: Decimal(p) for s, p in call["prices"].items()} for call in fake.calls()]
-    assert len(seen) == TICKS
+    assert len(seen) == REPEATS * len(TICKS)
     filled = 0
     for run in sim.runs:
-        for tick in range(1, TICKS + 1):
+        for tick, instant in enumerate(TICKS, start=1):
             events = sim.events(run, tick)
             (snapshot,) = [e.data["prices"] for e in events if e.kind == SNAPSHOT]
             prices = {s: Decimal(p) for s, p in snapshot.items()}
+            if run.startswith("lean-"):
+                assert prices in seen
             fills = [e.data for e in events if e.kind == FILL]
-            assert all(Decimal(fill["price"]) == prices[fill["symbol"]] for fill in fills)
+            opens = OPENS[instant + HOUR]
+            assert all(Decimal(fill["price"]) == opens[fill["symbol"]] for fill in fills)
             filled += len(fills)
-            if run == "sim.picker.1":
-                assert seen[tick - 1] == prices
     assert filled > len(sim.runs) * 3

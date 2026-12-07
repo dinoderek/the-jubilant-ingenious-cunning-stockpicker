@@ -1,104 +1,101 @@
-"""The tick runner: every due tick of every active run, safe to repeat.
+"""The tick runner: every due tick of every active run, on saved packages, safe to repeat.
 
-`run_due` takes its clock (`Pacing.now`) and its market-data source as inputs,
-so tests drive it with a fake clock and fixture bars. For each active run it
-first finishes the run's last tick if an interruption left it unfinished, then
-runs each tick the clock says is due, oldest first. A tick past its decision
-window is recorded as skipped, by its `tick` event alone. Every other tick
-records these steps, in order, each keyed by run, tick and step:
+`run_due` takes its clock (`Inputs.now`) as an input, so tests drive it with a fake
+clock, and reads it once per call: every run is ticked as of that instant, however
+long the runs before it took. It never fetches prices or runs research: each tick
+reads the package the collector saved for its universe, instant and research
+settings (`stockpicker.collector`), and fills at the opening prices the collector
+saved for that instant. A run's ticks are its universe's cadence instants from its start
+(`stockpicker.runner.runs`).
 
-1. `tick`: the clock reached it.
-2. `capture`: the experiment's bars are captured up to now, once per call, and
-   the tick's snapshot instant is fixed: when that capture finished, at or
-   after the tick's as-of. Every run of the experiment ticking at one instant
-   shares one capture. Its data: `as_of`, `expected` (the session close every
-   symbol needed a bar for), `attempts`, `missing` (symbols the capture still
-   lacked after its retries), `stale` (priced from an older bar) and
-   `unpriced` (no bar at all).
-3. `snapshot`: the latest price of each universe symbol as of that instant,
-   shared like the capture.
-4. `valuation`: the run marked to market at the snapshot.
-5. `research-set`: the research the picker is served, fixed after refreshing
-   any stale dossiers (`stockpicker.research.refresh`), shared like the
-   capture. A tick past its decision window records none.
-6. `briefing`: what the picker is told (`stockpicker.pickers.briefing`).
-7. `orders`: the decision: `picker` (its kind), `config` (the experiment's
-   fingerprint when it was made), `orders` (`stockpicker.pickers.orders`),
-   `notes`, and `error`: null, or why the picker did not decide, when the run
-   holds and its notes carry over.
-8. `session`: only for a picker that runs model sessions, what they did,
-   whether it decided or not (`stockpicker.pickers.claude`).
-9. `fill/<SYM>`: the broker's fills at the snapshot.
-10. `execution`: `fills` (their count), `rejections` (each order the broker
-    refused, with its reason) and `note` (null, or why the tick closed with no
-    capture); it marks the tick done.
+- **A live run** consumes the newest package: a tick past its decision window is
+  recorded as skipped, by its `tick` event alone, and never backfilled.
+- **A replay run** walks every tick from its start, oldest first, deciding and
+  filling each in one pass, since its opening prices are already saved.
+- **A tick with no package does not run**: nothing is recorded, and the run waits
+  there for a later call. A decided tick whose opening prices are not saved yet
+  waits the same way, holding back the run's later ticks.
 
-A resumed tick writes each step again, which the ledger keeps once, but reads
-back its capture, snapshot, research set and decision instead of redoing them,
-so it serves the same research, and fills
-from the portfolio before the tick's fills, so nothing trades twice; a
-decision an interruption left without its `session` event stays without it. A tick
-resumed after its decision window is never captured or decided late: with no
-capture recorded it closes with no trades, and with no decision recorded it
-holds; a recorded decision still fills at its recorded snapshot.
+Every tick that runs records these steps, in order, each keyed by run, tick and step:
 
-A run follows its experiment's current config. A run that cannot tick, because
-its kind or settings are now invalid or a config edit changed what an
-unfinished tick recomputes (a ledger conflict), is reported and left as it is;
-the other runs still tick. Reverting the edit lets the unfinished tick finish.
+1. `tick`: the clock reached it (`stockpicker.ledger.events`).
+2. `package`: what the tick is served: `package`, `universe`, `price_set` and
+   `research_set` (the package's ID and its three records' IDs), `picker` (the
+   picker configuration's ID), `repeat` and `replay`, the run's.
+3. `snapshot`: the package's last closes, which mark the run.
+4. `valuation`: the run marked to market at them, before trading.
+5. `briefing`: what the picker is told (`stockpicker.runner.briefing`).
+6. `orders`: the decision: `picker` (the configuration's ID), `kind`, `orders`
+   (`stockpicker.pickers.orders`), `notes`, and `error`: null, or why the picker did
+   not decide, when the run holds and its notes carry over.
+7. `session`: only for a picker that runs model sessions, what they did, whether it
+   decided or not (`stockpicker.pickers.claude`).
+8. `fill/<SYM>`: the broker's fills at the opening prices (`execute_at_open`).
+9. `execution`: `fills` (their count), `rejections` (each order the broker refused,
+   with its reason) and `session_open` (the open it filled at); it marks the tick done.
+
+A decided tick without its `execution` is unfilled: a later call reads its decision
+back instead of deciding again, and fills it once the opening prices are saved. A
+resumed tick writes each step again, which the ledger keeps once, and fills from the
+portfolio before the tick's fills, so nothing trades twice; a decision an
+interruption left without its `session` event stays without it. A live tick resumed
+after its decision window with no decision recorded holds.
+
+A run that cannot tick, because its picker cannot be built or a step conflicts with
+what its ledger holds, is reported and left as it is; the other runs still tick. A
+ledger event that cannot be read back, or a begun tick whose package is gone, raises
+LedgerError and stops the runner: the data directory needs attention.
 """
 
 from __future__ import annotations
 
 import fcntl
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from stockpicker.broker import execute as broker
 from stockpicker.broker.rules import rules_for
+from stockpicker.collector.inputs import PackageInputs, load_inputs
+from stockpicker.collector.package import Package, find_package
 from stockpicker.core.calendar import TradingCalendar
 from stockpicker.core.clock import Clock
-from stockpicker.core.config import ExperimentConfig
+from stockpicker.core.config import ExperimentConfig, Portfolio
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.timeutil import format_instant, parse_instant
+from stockpicker.core.timeutil import format_instant, parse_instant, utc_now
 from stockpicker.core.tomltable import ConfigError
-from stockpicker.core.types import PriceSnapshot, Symbol, Tick
-from stockpicker.data.capture import Pacing, SourceFactory, capture_universe
-from stockpicker.data.store import MarketStore
+from stockpicker.core.types import Tick
+from stockpicker.data.fills import find_fill_prices, next_open
 from stockpicker.ledger.events import (
     FILL,
     ORDERS,
-    RESEARCH_SET,
     SESSION,
-    SNAPSHOT,
     TICK,
     Event,
     Fill,
     LedgerError,
     fill_event,
-    read_prices,
     snapshot_event,
     tick_event,
 )
 from stockpicker.ledger.replay import replay, valuation_event
 from stockpicker.ledger.store import Ledger, LedgerConflictError
 from stockpicker.pickers.briefing import Briefing
-from stockpicker.pickers.interface import Decision, Picker, PickerError, PickerSetup, Research
+from stockpicker.pickers.interface import Decision, Picker, PickerError, PickerSetup
 from stockpicker.pickers.orders import OrdersError, orders_data, read_orders
 from stockpicker.pickers.registry import build_picker
-from stockpicker.research.refresh import ResearchInputs, fix_research_set, served
-from stockpicker.runner.briefing import build_briefing
-from stockpicker.runner.runs import PlannedRun, active_runs
+from stockpicker.runner.briefing import package_briefing, run_situation
+from stockpicker.runner.runs import Run, active_runs
+from stockpicker.universe.definition import UniverseDefinition
 
-CAPTURE = "capture"
+PACKAGE = "package"
 BRIEFING = "briefing"
 EXECUTION = "execution"
 TICK_LOCK = ".tick.lock"
 LATE = "the decision window passed before the tick was decided"
-UNCAPTURED = "the decision window passed before the tick was captured"
 
 
 class RunnerError(Exception):
@@ -107,26 +104,40 @@ class RunnerError(Exception):
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the runner reads and drives: the data directory, the experiments, the
-    market-data source and the clock."""
+    """What the runner reads: the data directory, the experiments, the universes they name,
+    and the clock."""
 
     data: DataDir
     experiments: Mapping[str, ExperimentConfig]
-    source: SourceFactory
-    pacing: Pacing = field(default_factory=Pacing)
+    universes: Mapping[str, UniverseDefinition]
+    now: Callable[[], datetime] = field(default=utc_now)
+
+
+class Outcome(StrEnum):
+    """Where a tick stands after a call."""
+
+    FILLED = "filled"
+    """Decided and filled: done."""
+    UNFILLED = "unfilled"
+    """Decided; its opening prices are not saved yet."""
+    NO_PACKAGE = "no-package"
+    """Not run: its package is not saved yet."""
+    SKIPPED = "skipped"
+    """A live tick whose decision window passed before it ran."""
 
 
 @dataclass(frozen=True)
 class TickResult:
-    """What one tick of one run did."""
+    """What one call did with one tick of one run."""
 
     run: str
     tick: Tick
-    skipped: bool = False
+    outcome: Outcome
     fills: int = 0
     rejections: int = 0
     error: str | None = None
-    missing: tuple[Symbol, ...] = ()
+    session_open: datetime | None = None
+    """When the session the tick fills in opens, once it has a package."""
 
 
 @dataclass(frozen=True)
@@ -139,21 +150,37 @@ class RunFailure:
 
 @dataclass(frozen=True)
 class Report:
-    """What one call did: the ticks it ran or skipped, and the runs it could not tick."""
+    """What one call did: the ticks it ran, skipped or left waiting, and the runs it could
+    not tick."""
 
     ticks: list[TickResult]
     failures: list[RunFailure]
 
 
 def run_due(inputs: Inputs) -> Report:
-    """Runs every due tick of every active run; one call at a time per data directory."""
+    """Runs every due tick of every active run; one call at a time per data directory.
+
+    Raises RunnerError, before any run ticks, for an experiment whose universe is not
+    given."""
     with _exclusive(inputs.data):
+        # One instant for the whole call: a slow run never makes the next one late.
+        now = inputs.now()
         ledger = Ledger(inputs.data)
         report = Report([], [])
+        seen: set[str] = set()
+        for config in inputs.experiments.values():  # checked before any run ticks
+            if config.universe not in inputs.universes:
+                raise RunnerError(
+                    f"experiment {config.name} names universe {config.universe!r}, which is"
+                    " not defined"
+                )
         for config in inputs.experiments.values():
-            runs = active_runs(ledger, config)
-            if runs:
-                _Experiment(config, inputs, ledger).advance(runs, report)
+            universe = inputs.universes[config.universe]
+            runner = _Universe(inputs.data, ledger, universe, config.portfolio)
+            for run in active_runs(ledger, config, universe):
+                if run.run not in seen:
+                    seen.add(run.run)
+                    runner.advance(run, now, report)
         return report
 
 
@@ -164,7 +191,7 @@ def _exclusive(data: DataDir) -> Iterator[None]:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RunnerError(f"another sp tick is running on {data.root}") from error
+            raise RunnerError(f"another tick runner is running on {data.root}") from error
         try:
             yield
         finally:
@@ -172,246 +199,190 @@ def _exclusive(data: DataDir) -> Iterator[None]:
 
 
 @dataclass(frozen=True)
-class _Captured:
-    as_of: datetime
-    expected: datetime | None
-    attempts: int
-    missing: tuple[Symbol, ...]
+class _Last:
+    tick: Tick
+    skipped: bool
+    done: bool
 
 
-@dataclass(frozen=True)
-class _Market:
-    prices: PriceSnapshot
-    missing: tuple[Symbol, ...]
+class _Universe:
+    """Ticks the runs of one experiment's universe and portfolio rules."""
 
-
-class _Experiment:
-    """One experiment's runs, sharing one capture per call."""
-
-    def __init__(self, config: ExperimentConfig, inputs: Inputs, ledger: Ledger):
-        self._config = config
-        self._inputs = inputs
+    def __init__(
+        self, data: DataDir, ledger: Ledger, universe: UniverseDefinition, portfolio: Portfolio
+    ):
+        self._data = data
         self._ledger = ledger
-        self._store = MarketStore(inputs.data)
-        self._rules = rules_for(config.universe.symbols, config.portfolio)
-        self._captured: _Captured | None = None
+        self._universe = universe
+        self._portfolio = portfolio
+        self._digest = universe.research.digest()
         self._calendars: dict[datetime, TradingCalendar] = {}
-        self._runs: Sequence[PlannedRun] = ()
 
-    def advance(self, runs: Sequence[PlannedRun], report: Report) -> None:
-        self._runs = runs
-        now = self._inputs.pacing.now()
-        for plan in runs:
-            try:
-                setup = PickerSetup(plan.run, self._config, plan.spec, self._inputs.data)
-                self._advance(plan, build_picker(setup), now, report.ticks)
-            except (ConfigError, LedgerConflictError) as error:
-                report.failures.append(RunFailure(plan.run, str(error)))
+    def advance(self, run: Run, now: datetime, report: Report) -> None:
+        try:
+            setup = PickerSetup(run.run, run.picker, self._portfolio, self._data)
+            report.ticks.extend(self._advance(run, build_picker(setup), now))
+        except (ConfigError, LedgerConflictError) as error:
+            report.failures.append(RunFailure(run.run, str(error)))
 
-    def _advance(
-        self, plan: PlannedRun, picker: Picker, now: datetime, results: list[TickResult]
-    ) -> None:
-        events = self._ledger.events(plan.run)
-        last = _last_tick(events)
-        timing = self._config.timing
-        if last is not None and not last[1] and not _done(events, last[0].sequence):
-            late = now > last[0].as_of + timing.decision_window
-            results.append(self._trade(plan, None if late else picker, last[0]))
-        start = events[0].at
-        clock = Clock(self._calendar(start), timing.cadence, timing.decision_window, start)
-        for due in clock.due(now, None if last is None else last[0]):
-            if due.skipped:
-                self._ledger.record(tick_event(plan.run, due.tick, skipped=True))
-                results.append(TickResult(plan.run, due.tick, skipped=True))
-            else:
-                results.append(self._trade(plan, picker, due.tick))
+    def _advance(self, run: Run, picker: Picker, now: datetime) -> list[TickResult]:
+        """The run's unfinished tick, then each due tick, oldest first, until one waits."""
+        last = _last_tick(self._ledger.events(run.run))
+        results: list[TickResult] = []
+        if last is not None and not last.skipped and not last.done:
+            late = not run.replay and now > last.tick.as_of + self._universe.timing.decision_window
+            results.append(self._resume(run, None if late else picker, last.tick))
+            if results[-1].outcome is not Outcome.FILLED:
+                return results
+        timing = self._universe.timing
+        clock = Clock(self._calendar(run.start), timing.cadence, timing.decision_window, run.start)
+        for due in clock.due(now, None if last is None else last.tick):
+            if due.skipped and not run.replay:
+                self._ledger.record(tick_event(run.run, due.tick, skipped=True))
+                results.append(TickResult(run.run, due.tick, Outcome.SKIPPED))
+                continue
+            results.append(self._tick(run, picker, due.tick))
+            if results[-1].outcome is not Outcome.FILLED:
+                break
+        return results
 
     def _calendar(self, start: datetime) -> TradingCalendar:
         if start not in self._calendars:
-            self._calendars[start] = TradingCalendar(self._config.universe.calendar, start=start)
+            self._calendars[start] = TradingCalendar(self._universe.calendar, start=start)
         return self._calendars[start]
 
-    def _trade(self, plan: PlannedRun, picker: Picker | None, tick: Tick) -> TickResult:
-        """Runs or resumes a tick; with no picker, its decision window has passed."""
-        run = plan.run
-        self._ledger.record(tick_event(run, tick, skipped=False))
-        if picker is None and _step(self._ledger.events(run, tick=tick.sequence), CAPTURE) is None:
-            self._record(run, tick, EXECUTION, {"fills": 0, "note": UNCAPTURED, "rejections": []})
-            return TickResult(run, tick, error=UNCAPTURED)
-        market = self._market(run, tick)
-        self._ledger.record(snapshot_event(run, tick, market.prices))
-        state = replay(self._pre_trade(run, tick))
-        self._ledger.record(valuation_event(state, tick))
-        research = Research() if picker is None else self._research(run, tick)
+    def _package(self, tick: Tick) -> Package | None:
+        return find_package(self._data, self._universe.name, tick.as_of, self._digest)
+
+    def _tick(self, run: Run, picker: Picker, tick: Tick) -> TickResult:
+        package = self._package(tick)
+        if package is None:
+            return TickResult(run.run, tick, Outcome.NO_PACKAGE)
+        self._ledger.record(tick_event(run.run, tick, skipped=False))
+        return self._trade(run, picker, tick, package)
+
+    def _resume(self, run: Run, picker: Picker | None, tick: Tick) -> TickResult:
+        """Finishes a tick an earlier call began; with no picker, its decision window has
+        passed."""
+        package = self._package(tick)
+        if package is None:
+            raise LedgerError(f"run {run.run} tick {tick.sequence}: its package is gone")
+        return self._trade(run, picker, tick, package)
+
+    def _trade(self, run: Run, picker: Picker | None, tick: Tick, package: Package) -> TickResult:
+        """Runs or resumes a tick: decides, or reads the decision back, then fills it if
+        the opening prices are saved."""
+        served = load_inputs(self._data, package)
+        self._record(run, tick, PACKAGE, _package_data(run, package))
+        self._ledger.record(snapshot_event(run.run, tick, served.prices))
         before = self._pre_trade(run, tick)
-        briefing = build_briefing(before, tick, self._config)
+        state = replay(before)
+        self._ledger.record(valuation_event(state, tick))
+        before = self._pre_trade(run, tick)
+        briefing = package_briefing(served, run_situation(before, tick), self._portfolio)
         self._record(run, tick, BRIEFING, briefing.to_data())
-        seen = (briefing, market.prices, research)
-        decision, error = self._decide(plan, picker, tick, before, seen)
-        execution = broker.execute(state.portfolio, market.prices, decision.orders, self._rules)
+        decision, error = self._decide(run, picker, tick, before, (briefing, served))
+        session_open = next_open(self._calendar(run.start), tick.as_of)
+        fills = find_fill_prices(self._data, self._universe.name, tick.as_of)
+        if fills is None:
+            return TickResult(
+                run.run, tick, Outcome.UNFILLED, error=error, session_open=session_open
+            )
+        rules = rules_for(briefing.constraints.universe, self._portfolio)
+        execution = broker.execute_at_open(
+            state.portfolio, fills.opens, fills.session_open, decision.orders, rules
+        )
         for fill in execution.fills:
-            self._ledger.record(fill_event(run, tick, _ledger_fill(fill)))
-        self._record(run, tick, EXECUTION, _execution_data(execution))
+            self._ledger.record(fill_event(run.run, tick, _ledger_fill(fill)))
+        self._record(run, tick, EXECUTION, _execution_data(execution, fills.session_open))
         return TickResult(
-            run,
+            run.run,
             tick,
+            Outcome.FILLED,
             fills=len(execution.fills),
             rejections=len(execution.rejections),
             error=error,
-            missing=market.missing,
+            session_open=fills.session_open,
         )
 
-    def _record(self, run: str, tick: Tick, step: str, data: Mapping[str, Any]) -> None:
-        self._ledger.record(Event(run, tick.sequence, step, step, tick.as_of, data))
+    def _record(self, run: Run, tick: Tick, step: str, data: Mapping[str, Any]) -> None:
+        self._ledger.record(Event(run.run, tick.sequence, step, step, tick.as_of, data))
 
-    def _pre_trade(self, run: str, tick: Tick) -> list[Event]:
+    def _pre_trade(self, run: Run, tick: Tick) -> list[Event]:
         """The run's events so far, without this tick's fills."""
-        events = self._ledger.events(run)
+        events = self._ledger.events(run.run)
         return [e for e in events if not (e.tick == tick.sequence and e.kind == FILL)]
-
-    def _market(self, run: str, tick: Tick) -> _Market:
-        """The tick's capture and snapshot: recorded, shared from another run's tick at the
-        same instant, or fresh."""
-        events = self._ledger.events(run, tick=tick.sequence)
-        capture, snapshot = _step(events, CAPTURE), _step(events, SNAPSHOT)
-        if capture is None:
-            shared = self._shared(tick.as_of, CAPTURE)
-            capture, snapshot = _step(shared, CAPTURE), _step(shared, SNAPSHOT)
-            data = dict(capture.data) if capture is not None else self._capture_data()
-            self._record(run, tick, CAPTURE, data)
-            capture = Event(run, tick.sequence, CAPTURE, CAPTURE, tick.as_of, data)
-        captured = _read_captured(capture)
-        if snapshot is not None:
-            return _Market(_read_snapshot(snapshot), captured.missing)
-        symbols = self._config.universe.symbols
-        prices = self._store.snapshot(symbols, captured.as_of, captured.expected).prices
-        return _Market(prices, captured.missing)
-
-    def _shared(self, at: datetime, step: str) -> list[Event]:
-        """The events at `at` of the first run of the experiment that recorded `step` for a
-        tick there, or none."""
-        for plan in self._runs:
-            events = [e for e in self._ledger.events(plan.run, until=at) if e.at == at]
-            if _step(events, step) is not None:
-                return events
-        return []
-
-    def _research(self, run: str, tick: Tick) -> Research:
-        """The tick's research: recorded, shared from another run's tick at the same
-        instant, or fixed now."""
-        recorded = _step(self._ledger.events(run, tick=tick.sequence), RESEARCH_SET)
-        if recorded is None:
-            recorded = _step(self._shared(tick.as_of, RESEARCH_SET), RESEARCH_SET)
-        if recorded is None:
-            inputs = ResearchInputs(self._config, self._inputs.data, self._inputs.pacing.now)
-            data = fix_research_set(inputs, tick.as_of)
-        else:
-            data = dict(recorded.data)
-        self._record(run, tick, RESEARCH_SET, data)
-        return served(self._inputs.data, data)
-
-    def _capture_data(self) -> dict[str, Any]:
-        """A fresh capture, once per call, as a `capture` event's data."""
-        if self._captured is None:
-            inputs = self._inputs
-            report = capture_universe(self._config, self._store, inputs.source, inputs.pacing)
-            self._captured = _Captured(
-                report.finished, report.expected, report.attempts, report.missing
-            )
-        captured = self._captured
-        symbols = self._config.universe.symbols
-        snapshot = self._store.snapshot(symbols, captured.as_of, captured.expected)
-        expected = captured.expected
-        return {
-            "as_of": format_instant(captured.as_of),
-            "expected": None if expected is None else format_instant(expected),
-            "attempts": captured.attempts,
-            "missing": list(captured.missing),
-            "stale": sorted(snapshot.stale),
-            "unpriced": sorted(snapshot.missing),
-        }
 
     def _decide(
         self,
-        plan: PlannedRun,
+        run: Run,
         picker: Picker | None,
         tick: Tick,
         before: Sequence[Event],
-        seen: tuple[Briefing, PriceSnapshot, Research],
+        seen: tuple[Briefing, PackageInputs],
     ) -> tuple[Decision, str | None]:
         """The recorded decision, or the picker's, recorded now; with no picker, a hold."""
         recorded = _step([e for e in before if e.tick == tick.sequence], ORDERS)
         if recorded is not None:
             return _read_decision(recorded)
         notes = _last_notes(before)
-        briefing, prices, research = seen
+        briefing, served = seen
         decision, error = Decision((), notes), LATE if picker is None else None
         try:
             if picker is not None:
-                decision = picker.decide(briefing, prices, notes, research)
+                decision = picker.decide(briefing, served.prices, notes, served.research)
         except PickerError as failure:
             error = str(failure) or type(failure).__name__
             decision = Decision((), notes, failure.session)
         data = {
-            "picker": plan.spec.kind,
-            "config": self._config.fingerprint,
+            "picker": run.picker.id,
+            "kind": run.picker.kind,
             "orders": orders_data(decision.orders),
             "notes": decision.notes,
             "error": error,
         }
-        self._record(plan.run, tick, ORDERS, data)
+        self._record(run, tick, ORDERS, data)
         if decision.session is not None:
-            self._record(plan.run, tick, SESSION, decision.session)
+            self._record(run, tick, SESSION, decision.session)
         return decision, error
+
+
+def _package_data(run: Run, package: Package) -> dict[str, Any]:
+    return {
+        "package": package.id,
+        "universe": package.universe_id,
+        "price_set": package.price_set,
+        "research_set": package.research_set,
+        "picker": run.picker.id,
+        "repeat": run.repeat,
+        "replay": run.replay,
+    }
 
 
 def _step(events: Sequence[Event], step: str) -> Event | None:
     return next((e for e in events if e.step == step), None)
 
 
-def _last_tick(events: Sequence[Event]) -> tuple[Tick, bool] | None:
-    """The run's latest tick and whether it was skipped, or None before its first."""
+def _last_tick(events: Sequence[Event]) -> _Last | None:
+    """The run's latest tick, whether it was skipped and whether it is done, or None
+    before its first."""
     ticks = [e for e in events if e.kind == TICK]
     if not ticks:
         return None
     event = ticks[-1]
     try:
         next_due = parse_instant(str(event.data["next_due"]))
-        return Tick(event.tick, event.at, next_due), bool(event.data["skipped"])
+        skipped = bool(event.data["skipped"])
     except (KeyError, ValueError) as error:
         raise LedgerError(f"run {event.run} tick {event.tick}: bad tick event: {error}") from error
-
-
-def _done(events: Sequence[Event], tick: int) -> bool:
-    return any(e.tick == tick and e.step == EXECUTION for e in events)
+    done = any(e.tick == event.tick and e.step == EXECUTION for e in events)
+    return _Last(Tick(event.tick, event.at, next_due), skipped, done)
 
 
 def _last_notes(events: Sequence[Event]) -> str:
     """The notes of the run's latest decision, or none."""
     decisions = [e for e in events if e.step == ORDERS]
     return str(decisions[-1].data.get("notes", "")) if decisions else ""
-
-
-def _read_captured(event: Event) -> _Captured:
-    try:
-        expected = event.data["expected"]
-        return _Captured(
-            parse_instant(str(event.data["as_of"])),
-            None if expected is None else parse_instant(str(expected)),
-            int(event.data["attempts"]),
-            tuple(Symbol(str(s)) for s in event.data["missing"]),
-        )
-    except (KeyError, TypeError, ValueError) as error:
-        raise LedgerError(
-            f"run {event.run} tick {event.tick}: bad capture event: {error}"
-        ) from error
-
-
-def _read_snapshot(event: Event) -> PriceSnapshot:
-    try:
-        return PriceSnapshot(parse_instant(str(event.data["as_of"])), read_prices(event.data))
-    except (KeyError, ValueError) as error:
-        raise LedgerError(f"run {event.run} tick {event.tick}: bad snapshot: {error}") from error
 
 
 def _read_decision(event: Event) -> tuple[Decision, str | None]:
@@ -431,10 +402,10 @@ def _ledger_fill(fill: broker.Fill) -> Fill:
     return Fill(fill.order.symbol, sign * fill.order.quantity, fill.price, fill.cost)
 
 
-def _execution_data(execution: broker.Execution) -> dict[str, Any]:
+def _execution_data(execution: broker.Execution, session_open: datetime) -> dict[str, Any]:
     return {
         "fills": len(execution.fills),
-        "note": None,
+        "session_open": format_instant(session_open),
         "rejections": [
             {
                 "symbol": r.target.symbol,

@@ -27,7 +27,6 @@ KINDS: Mapping[str, str] = {
     "bars": "csv",
     "actions": "csv",
     "captures": "jsonl",
-    "dossiers": "jsonl",
     "sessions": "jsonl",
     "universes": "jsonl",
     "prices": "jsonl",

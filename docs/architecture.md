@@ -11,7 +11,7 @@
 | `ledger` | Append-only events and queries over them |
 | `broker` | Pure: target weights to fills, with costs and constraints |
 | `pickers` | Picker interface, Claude picker and baselines |
-| `research` | Research sets and researcher sessions |
+| `research` | Research products, review and research sets |
 | `universe` | Universes, resolved by instant |
 | `collector` | Packages per universe and tick |
 | `runner` | Creates runs and ticks them |
@@ -26,27 +26,25 @@ layer never knows what drives it.
 ## Binding decisions
 
 - **Time is abstract.** Nothing is keyed by calendar date; cadence and ages
-  are durations in config. A tick past its decision window is skipped, never
-  backfilled.
+  are durations. A live tick past its window is skipped, never
+  backfilled; a replay run walks saved packages in order.
 - **Point in time.** Every stored bar carries its event and fetch times; a
   query as of T returns neither after T. Prices are stored raw with split and
   dividend records, adjusted on read.
-- **Deterministic fills.** Orders fill at one set of prices, the tick's
-  saved opens (for now its snapshot), to at most 8 decimals.
-  Weights are fractions of pre-trade value, costs included; breaking
-  targets are rejected with a reason, never scaled.
+- **Deterministic fills.** Orders fill at the tick's saved opens, to 8
+  decimals. Weights are fractions of pre-trade value, costs
+  included; breaking targets are rejected with a reason, not scaled.
 - **The ledger is the record.** State is replayed from events; writes are
-  idempotent per run, tick and step, so a repeated tick resumes, reusing
-  what it recorded.
+  idempotent per run, tick and step, so a repeated tick resumes.
 - **One picker interface.** Every picker, baselines included, turns a
-  briefing, snapshot and research into weighted orders and notes.
-- **Pushed research.** Each universe and tick instant has one reviewed
-  research set, shared by its pickers, who cannot request research.
+  briefing, prices and research into weighted orders and notes.
+- **Pushed research.** Each universe tick has one package of prices and
+  reviewed research, served alike to every run; none can ask for more.
 - **Lean sessions.** A picker session gets only file tools in a fresh
-  workspace of copies; a researcher's, only web search, web fetch and file
+  workspace of copies; a researcher's, only web search, fetch and file
   writing.
-- **Experiments are directories.** `experiments/<name>/` holds a TOML config
-  and its prompt; no code. Runs follow the current config; each decision
-  records its fingerprint.
+- **Experiments are directories.** `experiments/<name>/` names a universe,
+  picker configurations and baselines; no code. Runs are pinned to a
+  configuration's content ID, so an edit makes new runs.
 - **Data stays out of the repo,** in `$STOCKPICKER_DATA`: append-only
   time-partitioned files and a rebuildable SQLite index.

@@ -1,29 +1,26 @@
 """The `claude` picker kind: a lean headless Claude CLI session decides each tick.
 
 A decision runs up to two phases, each in a fresh workspace
-(`stockpicker.pickers.workspace`) holding fresh copies, with the experiment's
-`[picker]` model, effort and timeout (`stockpicker.pickers.session`):
+(`stockpicker.pickers.workspace`) holding fresh copies of the package's files, with
+its picker configuration's model, effort and timeout (`stockpicker.pickers.session`):
 
 1. `decide`: a session writes `orders.json` and `notes.md`. The orders are
    validated: their shape (`stockpicker.pickers.orders`), then a dry run of the
-   broker against the briefing's portfolio, so an order the broker would refuse
-   is caught too. Valid orders are the decision.
+   broker against the briefing's portfolio at the package's last closes, as the
+   picker sees them, since the opening prices it will fill at are hidden from it,
+   so an order the broker would refuse is caught too. Valid orders are the decision.
 2. `repair`, only if they were invalid: one fresh session, given the problems
    and the invalid file. Orders of the right shape are then the decision, and
    the broker refuses, with a reason, any order it still cannot fill; a file of
    the wrong shape, or none, holds the run this tick.
 
 In either phase a session that crashes or times out is tried again, up to the
-`[picker]` retries; a phase with no finished session holds the run. The usage
+configuration's retries; a phase with no finished session holds the run. The usage
 limit holds the run at once, with no retry, and so does a session the cutoff
 guard refuses (`stockpicker.pickers.cutoff`), at the briefing's `now`: its
 reason is the hold's error, and nothing it wrote is read. The notes of the last finished
-session are the decision's notes; a hold keeps the earlier ones.
-
-A tick whose inputs come from a package (`Research.prices` is set) is decided the same way,
-with the workspace's package protocol; the dry run then prices at the package's last closes,
-as the picker sees them, since the opening prices it will fill at are hidden from it. The
-tradable symbols are the briefing's, not the experiment's.
+session are the decision's notes; a hold keeps the earlier ones. The tradable symbols
+are the briefing's.
 
 Each session's transcript is filed in `sessions/` (`stockpicker.ledger.filed`),
 and the decision's `session` data, recorded as the tick's `session` event, is:
@@ -51,7 +48,6 @@ from typing import Any
 from stockpicker.broker import execute as broker
 from stockpicker.broker.rules import Rules, rules_for
 from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, TargetWeightOrder
-from stockpicker.data.store import MarketStore
 from stockpicker.ledger.filed import record_transcript
 from stockpicker.pickers.briefing import Briefing
 from stockpicker.pickers.cutoff import CutoffGuard, load_table
@@ -84,11 +80,13 @@ class ClaudePicker:
     """Asks a headless Claude CLI session for each tick's orders."""
 
     def __init__(self, setup: PickerSetup, clock: Clock = time.monotonic):
-        setup.spec.table().done()
-        config = setup.config
+        setup.picker.table().done()
+        agent = setup.picker.agent
+        if agent is None:
+            raise setup.picker.table().fail("kind", "a claude picker needs a model and effort")
         self._setup = setup
-        self._argv = command(config.picker.model, config.picker.effort)
-        self._store = MarketStore(setup.data)
+        self._agent = agent
+        self._argv = command(agent.model, agent.effort)
         self._table = load_table()
         self._clock = clock
 
@@ -97,10 +95,10 @@ class ClaudePicker:
     ) -> Decision:
         """The orders a session writes, repaired once if invalid (module docstring)."""
         log = _Log(self._setup, briefing, self._argv)
-        prompt = self._setup.config.prompt
-        inputs = WorkspaceInputs(prompt, briefing, prices, notes, self._store, research)
+        prompt = self._setup.picker.prompt
+        inputs = WorkspaceInputs(prompt, briefing, notes, research)
         text, notes = self._phase(log, DECIDE, inputs)
-        rules = rules_for(briefing.constraints.universe, self._setup.config.portfolio)
+        rules = rules_for(briefing.constraints.universe, self._setup.portfolio)
         orders, problems = validate(text, briefing, prices, rules)
         if not problems:
             return Decision(orders, notes, log.data(DECIDED))
@@ -119,13 +117,13 @@ class ClaudePicker:
         """The output of the phase's first finished session, trying again after a crash or
         a timeout; raises PickerError for the usage limit or a refusal, or when every
         attempt failed."""
-        attempts = 1 + self._setup.config.picker.retries
+        attempts = 1 + self._agent.retries
         guard = CutoffGuard(self._setup.data, inputs.briefing.now, self._table)
         for _ in range(attempts):
             with tempfile.TemporaryDirectory(prefix="stockpicker-workspace-") as scratch:
                 workspace = Path(scratch)
                 build_workspace(workspace, inputs)
-                timeout = self._setup.config.picker.timeout
+                timeout = self._agent.timeout
                 result = run_session(self._argv, workspace, timeout, guard, self._clock)
                 log.add(purpose, result)
                 if result.outcome is Outcome.REFUSED:

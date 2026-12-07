@@ -34,7 +34,7 @@ class BuyAndHoldIndex:
     """Buys the universe at price weights once, then holds."""
 
     def __init__(self, setup: PickerSetup):
-        setup.spec.table().done()
+        setup.picker.table().done()
 
     def decide(
         self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
@@ -53,7 +53,7 @@ class EqualWeight:
     """Rebalances to equal weights every tick."""
 
     def __init__(self, setup: PickerSetup):
-        setup.spec.table().done()
+        setup.picker.table().done()
 
     def decide(
         self, briefing: Briefing, prices: PriceSnapshot, notes: str, research: Research
@@ -72,7 +72,7 @@ class RandomWeights:
     """Draws weights at random each tick, reproducibly from a seed."""
 
     def __init__(self, setup: PickerSetup):
-        table = setup.spec.table()
+        table = setup.picker.table()
         self.seed = table.integer("seed", 0)
         table.done()
 

@@ -17,12 +17,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from stockpicker.core.calendar import TradingCalendar
-from stockpicker.core.config import CaptureSettings, ExperimentConfig
+from stockpicker.core.config import CaptureSettings
 from stockpicker.core.records import append_jsonl
 from stockpicker.core.timeutil import format_instant, require_utc, utc_now
 from stockpicker.core.types import Symbol
 from stockpicker.data.source import Source, SourceError, SymbolHistory
 from stockpicker.data.store import MarketStore, Written
+from stockpicker.universe.definition import UniverseDefinition
 
 SourceFactory = Callable[[TradingCalendar], Source]
 # Longer than any exchange closure, so the latest session is always in reach.
@@ -175,15 +176,17 @@ def _covers(history: SymbolHistory | None, expected: datetime | None, fetched: d
 
 
 def capture_universe(
-    config: ExperimentConfig,
+    universe: UniverseDefinition,
     store: MarketStore,
     source: SourceFactory,
     pacing: Pacing,
     start: datetime | None = None,
 ) -> CaptureReport:
-    """Captures an experiment's universe from `start`, or by default from `default_start`."""
-    symbols = config.universe.symbols
-    begin = start or default_start(store, symbols, pacing.now(), config.capture.lookback)
-    calendar = TradingCalendar(config.universe.calendar, start=begin - _CALENDAR_MARGIN)
-    capture = Capture(source(calendar), store, calendar, config.capture, pacing)
+    """Captures a universe's members as of now from `start`, or by default from
+    `default_start`; raises UniverseError if now is before its membership's valid-from."""
+    now = pacing.now()
+    symbols = universe.membership.members_at(now)
+    begin = start or default_start(store, symbols, now, universe.capture.lookback)
+    calendar = TradingCalendar(universe.calendar, start=begin - _CALENDAR_MARGIN)
+    capture = Capture(source(calendar), store, calendar, universe.capture, pacing)
     return capture.run(symbols, begin)

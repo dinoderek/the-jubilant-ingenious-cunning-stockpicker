@@ -10,7 +10,7 @@ import pytest
 
 from stockpicker.broker.rules import rules_for
 from stockpicker.collector.inputs import load_inputs
-from stockpicker.core.config import RunSpec, load_experiment
+from stockpicker.core.config import load_experiment
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.core.types import PriceSnapshot, Symbol, TargetWeightOrder
@@ -27,21 +27,16 @@ from tests.stockpicker.collector.test_inputs import PORTFOLIO, made, run
 from tests.stockpicker.pickers.fake_claude import USAGE
 from tests.stockpicker.pickers.fake_claude_install import Settings, install
 from tests.stockpicker.pickers.test_baselines import NOW, PRICES, REPO, briefing
-from tests.stockpicker.runner.simulated import NO_BASELINES, Simulation, write_experiment
+from tests.stockpicker.runner.simulated import NO_BASELINES, PICKER, Simulation, write_experiment
 
-RUN = "sim.picker.1"
 FAKE_TOKENS = {"input": 120, "output": 30, "cache_creation": 400, "cache_read": 900}
 
 
 def simulate(tmp_path: Path, data_dir: Path, timeout: str = "20m", retries: int = 2) -> Simulation:
-    directory = write_experiment(tmp_path, picker="claude", baselines=NO_BASELINES)
-    config = directory / "experiment.toml"
-    text = config.read_text(encoding="utf-8")
-    text = text.replace(
-        'timeout = "20m"\nretries = 2', f'timeout = "{timeout}"\nretries = {retries}'
-    )
-    config.write_text(text, encoding="utf-8")
-    return Simulation(data_dir, directory)
+    picker = PICKER.replace('timeout = "20m"', f'timeout = "{timeout}"')
+    picker = picker.replace("retries = 2", f"retries = {retries}")
+    directory = write_experiment(tmp_path / "experiments", pickers=picker, baselines=NO_BASELINES)
+    return Simulation(tmp_path, data_dir, directory)
 
 
 def step(sim: Simulation) -> TickResult:
@@ -50,7 +45,7 @@ def step(sim: Simulation) -> TickResult:
 
 
 def event(sim: Simulation, tick: int, step_name: str) -> Event:
-    return next(e for e in sim.events(RUN, tick) if e.step == step_name)
+    return next(e for e in sim.events(sim.runs[0], tick) if e.step == step_name)
 
 
 def session(sim: Simulation, tick: int = 1) -> dict[str, Any]:
@@ -62,7 +57,7 @@ def summaries(sim: Simulation, tick: int = 1) -> list[tuple[str, str]]:
 
 
 def fills(sim: Simulation, tick: int = 1) -> int:
-    return sum(e.kind == FILL for e in sim.events(RUN, tick))
+    return sum(e.kind == FILL for e in sim.events(sim.runs[0], tick))
 
 
 def test_a_session_that_writes_valid_orders_fills_them_and_is_recorded(
@@ -92,7 +87,7 @@ def test_a_session_that_writes_valid_orders_fills_them_and_is_recorded(
         "tokens": FAKE_TOKENS,
     }
     transcript = read_transcript(sim.data, only["transcript"])
-    assert (transcript["run"], transcript["tick"], transcript["session"]) == (RUN, 1, 1)
+    assert (transcript["run"], transcript["tick"], transcript["session"]) == (sim.runs[0], 1, 1)
     assert transcript["events"][0] == {
         "type": "system",
         "subtype": "init",
@@ -125,11 +120,14 @@ def test_the_session_runs_in_a_fresh_workspace_outside_the_repo_and_data(
         "prices/MSFT.csv",
         "prices/summary.csv",
         "research/",
+        "research/AAPL-feed-20261201T133000Z.md",
         "research/AAPL.md",
+        "research/KO-feed-20261201T133000Z.md",
         "research/KO.md",
+        "research/MSFT-feed-20261201T133000Z.md",
         "research/MSFT.md",
         "research/contents.md",
-        "research/overview.md",
+        "research/market-20261201T133000Z.md",
     ]
     assert first["CLAUDE.md"].endswith("Pick well.\n")
     assert first["cwd"] != second["cwd"]
@@ -381,12 +379,18 @@ def test_validate_names_each_order_the_broker_would_refuse() -> None:
     assert [p.split(":")[0] for p in problems] == ["AAPL", "KO", "NVDA"]
 
 
-def test_the_claude_kind_takes_no_settings_of_its_own(tmp_path: Path) -> None:
+def test_the_claude_kind_takes_no_settings_of_its_own_and_needs_an_agent(tmp_path: Path) -> None:
     config = load_experiment(REPO / "experiments" / "mvp")
-    spec = RunSpec("picker", "claude", 1, False, {"temperature": 1}, Path("e.toml"), "picker")
-    with pytest.raises(ConfigError, match=r"picker\.temperature: unknown key"):
-        build_picker(PickerSetup("r", config, spec, DataDir(tmp_path)))
-    built = build_picker(PickerSetup("r", config, replace(spec, settings={}), DataDir(tmp_path)))
+    spec = replace(config.pickers[0], settings={"temperature": 1})
+    with pytest.raises(ConfigError, match=r"pickers\.mvp\.temperature: unknown key"):
+        build_picker(PickerSetup("r", spec, config.portfolio, DataDir(tmp_path)))
+    with pytest.raises(ConfigError, match=r"pickers\.mvp\.kind: a claude picker needs a model"):
+        build_picker(
+            PickerSetup(
+                "r", replace(spec, settings={}, agent=None), config.portfolio, DataDir(tmp_path)
+            )
+        )
+    built = build_picker(PickerSetup("r", config.pickers[0], config.portfolio, DataDir(tmp_path)))
     assert isinstance(built, ClaudePicker)
 
 
@@ -397,9 +401,8 @@ def test_a_session_on_a_package_built_workspace_writes_orders_for_the_run_s_univ
     data = DataDir(data_dir)
     inputs = load_inputs(data, made(data))
     given = package_briefing(inputs, run("picker"), PORTFOLIO)
-    spec = RunSpec("picker", "claude", 1, False, {}, Path("e.toml"), "picker")
     config = load_experiment(REPO / "experiments" / "mvp")
-    picked = build_picker(PickerSetup("picker", config, spec, data))
+    picked = build_picker(PickerSetup("picker", config.pickers[0], config.portfolio, data))
 
     decision = picked.decide(given, inputs.prices, "", inputs.research)
 

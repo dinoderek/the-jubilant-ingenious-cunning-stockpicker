@@ -1,8 +1,9 @@
-"""`sp capture`: fetch an experiment's universe into the data directory.
+"""`sp capture`: fetch each universe's current members into the data directory.
 
-With no `--start`, it resumes from what is stored (`default_start`). Exit status
-1 means some symbols were still missing after the retries; their bars, and every
-other symbol's, are stored either way.
+It grows the price archive between collections. With no `--start`, it resumes
+from what is stored (`default_start`). Exit status 1 means some symbols were
+still missing after the retries; their bars, and every other symbol's, are stored
+either way.
 """
 
 from __future__ import annotations
@@ -13,13 +14,14 @@ from pathlib import Path
 from typing import TextIO
 
 from stockpicker.cli.command import Command
-from stockpicker.core.config import ExperimentConfig, load_experiments
 from stockpicker.core.datadir import DataDir, resolve_data_dir
 from stockpicker.core.timeutil import format_instant, parse_instant
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.data.capture import CaptureReport, Pacing, SourceFactory, capture_universe
 from stockpicker.data.store import MarketStore
 from stockpicker.data.yahoo import YahooSource
+from stockpicker.universe.definition import UniverseDefinition, load_universes
+from stockpicker.universe.membership import UniverseError
 
 
 def capture_command(source: SourceFactory = YahooSource, pacing: Pacing | None = None) -> Command:
@@ -28,17 +30,17 @@ def capture_command(source: SourceFactory = YahooSource, pacing: Pacing | None =
 
     def run(args: argparse.Namespace, out: TextIO) -> int:
         try:
-            configs = _chosen(args.experiments, args.experiment)
-        except ConfigError as error:
+            chosen = _chosen(args.universes, args.universe)
+            store = MarketStore(DataDir(resolve_data_dir()).ensure())
+            reports = [capture_universe(u, store, source, paced, args.start) for u in chosen]
+        except (ConfigError, UniverseError) as error:
             out.write(f"sp capture: {error}\n")
             return 2
-        store = MarketStore(DataDir(resolve_data_dir()).ensure())
-        reports = [capture_universe(c, store, source, paced, args.start) for c in configs]
-        for config, report in zip(configs, reports, strict=True):
-            out.write(_summary(config.name, report))
+        for universe, report in zip(chosen, reports, strict=True):
+            out.write(_summary(universe.name, report))
         return 1 if any(report.missing for report in reports) else 0
 
-    return Command("capture", "fetch market data for the universe", _arguments, run)
+    return Command("capture", "fetch market data for the universes", _arguments, run)
 
 
 def _arguments(parser: argparse.ArgumentParser) -> None:
@@ -47,12 +49,12 @@ def _arguments(parser: argparse.ArgumentParser) -> None:
         type=_instant,
         help="backfill from this UTC instant, such as 2025-01-01T00:00:00Z",
     )
-    parser.add_argument("--experiment", help="only this experiment's universe (default: all)")
+    parser.add_argument("--universe", help="only this universe (default: all)")
     parser.add_argument(
-        "--experiments",
+        "--universes",
         type=Path,
-        default=Path("experiments"),
-        help="the experiments directory (default: experiments)",
+        default=Path("universes"),
+        help="the universes directory (default: universes)",
     )
 
 
@@ -63,13 +65,14 @@ def _instant(text: str) -> datetime:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def _chosen(root: Path, name: str | None) -> list[ExperimentConfig]:
-    configs = load_experiments(root)
+def _chosen(root: Path, name: str | None) -> list[UniverseDefinition]:
+    universes = load_universes(root)
     if name is None:
-        return list(configs.values())
-    if name not in configs:
-        raise ConfigError(f"no experiment {name!r} in {root}; have {', '.join(configs) or 'none'}")
-    return [configs[name]]
+        return list(universes.values())
+    if name not in universes:
+        have = ", ".join(universes) or "none"
+        raise ConfigError(f"no universe {name!r} in {root}; have {have}")
+    return [universes[name]]
 
 
 def _summary(name: str, report: CaptureReport) -> str:

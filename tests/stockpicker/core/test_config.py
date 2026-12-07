@@ -6,26 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from stockpicker.core.clock import IntervalCadence, SessionCadence
 from stockpicker.core.config import (
+    CLAUDE,
     CONFIG_FILE,
     SCHEMA_VERSION,
-    CaptureSettings,
-    ExperimentConfig,
-    RunSpec,
+    Agent,
+    PickerConfig,
     load_experiment,
     load_experiments,
 )
+from stockpicker.core.ids import CONTENT_ID
 from stockpicker.core.tomltable import ConfigError
-from stockpicker.core.types import Money, parse_symbol
+from stockpicker.core.types import Money
 
 REPO = Path(__file__).resolve().parents[3]
 MVP = REPO / "experiments" / "mvp"
-DOW = [
-    *("AAPL", "AMGN", "AMZN", "AXP", "BA", "CAT", "CRM", "CSCO", "CVX", "DIS"),
-    *("GS", "HD", "HON", "IBM", "JNJ", "JPM", "KO", "MCD", "MMM", "MRK"),
-    *("MSFT", "NKE", "NVDA", "PG", "SHW", "TRV", "UNH", "V", "VZ", "WMT"),
-]
 
 
 def copy_mvp(root: Path, name: str = "mvp") -> Path:
@@ -40,160 +35,173 @@ def edit(directory: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+def ids(directory: Path) -> dict[str, str]:
+    return {p.name: p.id for p in load_experiment(directory).pickers}
+
+
 def test_the_mvp_experiment_loads_with_its_decided_values() -> None:
     config = load_experiment(MVP)
     assert config.name == "mvp"
     assert config.schema_version == SCHEMA_VERSION
-    assert [str(s) for s in config.universe.symbols] == DOW
-    assert config.universe.calendar == "XNYS"
+    assert config.universe == "starter"
     assert config.portfolio.starting_cash == Money(Decimal(100000), "USD")
     assert config.portfolio.trade_cost_bps == Decimal(5)
     assert config.portfolio.max_position_weight == Decimal("0.2")
     assert config.portfolio.long_only
     assert config.portfolio.fractional_shares
-    assert config.picker.model == config.researcher.agent.model == "sonnet"
-    assert config.picker.effort == config.researcher.agent.effort == "medium"
-    assert config.dossier_max_age == timedelta(days=7)
-    assert config.timing.cadence == SessionCadence(timedelta(minutes=15))
-    assert config.timing.decision_window == timedelta(hours=4)
-    assert config.runs == 1
-    assert config.prompt.startswith("# Your goal")
-    assert config.prompt_file == "prompt.md"
-    assert config.capture == CaptureSettings(
-        retries=2, backoff=timedelta(seconds=30), lookback=timedelta(days=30)
-    )
+    picker = config.pickers[0]
+    assert (picker.name, picker.kind, picker.baseline, picker.repeats) == ("mvp", CLAUDE, False, 3)
+    assert picker.agent == Agent("sonnet", "medium", timedelta(minutes=20), 2)
+    assert picker.prompt == (MVP / "prompt.md").read_text(encoding="utf-8")
 
 
-def test_the_mvp_experiment_names_its_picker_kind_and_baselines() -> None:
+def test_the_mvp_experiment_lists_its_three_baselines_after_its_picker() -> None:
     config = load_experiment(MVP)
-    source = MVP / CONFIG_FILE
-    assert config.run_specs == (
-        RunSpec("picker", "claude", 1, False, {}, source, "picker"),
-        RunSpec("index", "buy-and-hold-index", 1, True, {}, source, "baselines.index"),
-        RunSpec("equal-weight", "equal-weight", 1, True, {}, source, "baselines.equal-weight"),
-        RunSpec("random", "random", 1, True, {"seed": 1}, source, "baselines.random"),
-    )
+    rows = [(p.name, p.kind, p.baseline, p.repeats, dict(p.settings)) for p in config.pickers]
+    assert rows == [
+        ("mvp", "claude", False, 3, {}),
+        ("index", "buy-and-hold-index", True, 1, {}),
+        ("equal-weight", "equal-weight", True, 1, {}),
+        ("random", "random", True, 1, {"seed": 1}),
+    ]
+    assert all(p.agent is None and p.prompt == "" for p in config.pickers[1:])
+    assert [p.key for p in config.pickers] == [
+        "pickers.mvp",
+        "baselines.index",
+        "baselines.equal-weight",
+        "baselines.random",
+    ]
 
 
-def test_a_kind_s_own_settings_are_kept_for_the_kind_to_read(tmp_path: Path) -> None:
+def test_a_picker_configuration_s_id_is_its_name_and_a_content_hash(tmp_path: Path) -> None:
+    for picker in load_experiment(MVP).pickers:
+        match = CONTENT_ID.fullmatch(picker.id)
+        assert match is not None
+        assert match["name"] == picker.name
+    # Stable: the same content in another directory has the same IDs.
+    assert ids(copy_mvp(tmp_path, "again")) == ids(MVP)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "changed"),
+    [
+        ('model = "sonnet"', 'model = "opus"', {"mvp"}),
+        ('effort = "medium"', 'effort = "high"', {"mvp"}),
+        ("seed = 1", "seed = 2", {"random"}),
+        ('kind = "equal-weight"', 'kind = "random"\nseed = 1', {"equal-weight"}),
+        (
+            "trade_cost_bps = 5",
+            "trade_cost_bps = 6",
+            {"mvp", "index", "equal-weight", "random"},
+        ),
+        (
+            "max_position_weight = 0.2",
+            "max_position_weight = 0.25",
+            {"mvp", "index"} | {"random", "equal-weight"},
+        ),
+        ('timeout = "20m"', 'timeout = "30m"', set()),
+        ("retries = 2", "retries = 0", set()),
+        ("repeats = 3", "repeats = 5", set()),
+    ],
+)
+def test_any_edit_but_timeout_retries_or_repeats_makes_a_new_configuration(
+    tmp_path: Path, old: str, new: str, changed: set[str]
+) -> None:
+    before = ids(MVP)
     directory = copy_mvp(tmp_path)
-    edit(directory, 'kind = "claude"', 'kind = "claude"\ntemperature = 0.5')
-    edit(directory, "runs = 1", "runs = 2")
-    picker = load_experiment(directory).run_specs[0]
-    assert (picker.count, picker.settings) == (2, {"temperature": 0.5})
-    table = picker.table()
-    assert table.number("temperature") == Decimal("0.5")
-    table.done()
-    with pytest.raises(ConfigError, match=r"experiment\.toml: picker\.temperature: unknown key"):
-        picker.table().done()
+    edit(directory, old, new)
+    after = ids(directory)
+    assert {name for name in before if after[name] != before[name]} == changed
 
 
-def test_durations_are_typed_durations() -> None:
-    config = load_experiment(MVP)
-    for value in (
-        config.dossier_max_age,
-        config.timing.decision_window,
-        config.picker.timeout,
-        config.researcher.agent.timeout,
-        config.capture.backoff,
-        config.capture.lookback,
-    ):
-        assert isinstance(value, timedelta)
+def test_a_prompt_edit_makes_a_new_configuration(tmp_path: Path) -> None:
+    directory = copy_mvp(tmp_path)
+    (directory / "prompt.md").write_text("Pick carefully.\n", encoding="utf-8")
+    before, after = ids(MVP), ids(directory)
+    assert {name for name in before if after[name] != before[name]} == {"mvp"}
 
 
-def test_a_five_minute_cadence_needs_only_the_cadence_table_changed(tmp_path: Path) -> None:
-    directory = copy_mvp(tmp_path, "fast")
-    edit(directory, 'kind = "session"\nafter_close = "15m"', 'kind = "interval"\nevery = "5m"')
+def test_several_picker_configurations_load_in_file_order_with_their_own_prompts(
+    tmp_path: Path,
+) -> None:
+    directory = copy_mvp(tmp_path)
+    (directory / "short.md").write_text("Be brief.\n", encoding="utf-8")
+    edit(
+        directory,
+        "# Baselines:",
+        '[pickers.brief]\nprompt = "short.md"\nmodel = "haiku"\neffort = "low"\n'
+        'timeout = "5m"\nretries = 0\nrepeats = 1\n\n# Baselines:',
+    )
     config = load_experiment(directory)
-    assert config.timing.cadence == IntervalCadence(timedelta(minutes=5))
-    assert config.name == "fast"
+    brief: PickerConfig = config.pickers[1]
+    assert [p.name for p in config.pickers][:2] == ["mvp", "brief"]
+    assert (brief.prompt, brief.agent) == (
+        "Be brief.\n",
+        Agent("haiku", "low", timedelta(minutes=5), 0),
+    )
+
+
+def test_a_kind_s_own_settings_are_kept_for_the_kind_to_read() -> None:
+    random = load_experiment(MVP).pickers[3]
+    table = random.table()
+    assert table.integer("seed", 0) == 1
+    table.done()
+    with pytest.raises(ConfigError, match=r"experiment\.toml: baselines\.random\.seed: unknown"):
+        random.table().done()
 
 
 def test_a_second_experiment_directory_loads_with_no_code_change(tmp_path: Path) -> None:
     copy_mvp(tmp_path, "alpha")
     other = copy_mvp(tmp_path, "beta")
-    edit(other, "runs = 1", "runs = 3")
-    (other / "prompt.md").write_text("Pick carefully.\n", encoding="utf-8")
+    edit(other, "repeats = 3", "repeats = 1")
     (tmp_path / "README.txt").write_text("not an experiment", encoding="utf-8")
     loaded = load_experiments(tmp_path)
     assert list(loaded) == ["alpha", "beta"]
-    assert loaded["beta"].runs == 3
-    assert loaded["beta"].prompt == "Pick carefully.\n"
-    assert loaded["alpha"].runs == 1
+    assert (loaded["alpha"].pickers[0].repeats, loaded["beta"].pickers[0].repeats) == (3, 1)
 
 
 def test_the_repository_experiments_directory_loads() -> None:
     assert list(load_experiments(REPO / "experiments")) == ["mvp"]
 
 
-def test_the_fingerprint_changes_with_the_config_or_the_prompt(tmp_path: Path) -> None:
-    base = load_experiment(copy_mvp(tmp_path, "a")).fingerprint
-    assert re.fullmatch(r"[0-9a-f]{64}", base)
-    assert load_experiment(copy_mvp(tmp_path, "b")).fingerprint == base
-    edited_config = copy_mvp(tmp_path, "c")
-    edit(edited_config, "runs = 1", "runs = 2")
-    edited_prompt = copy_mvp(tmp_path, "d")
-    (edited_prompt / "prompt.md").write_text("different", encoding="utf-8")
-    prints = {
-        load_experiment(edited_config).fingerprint,
-        load_experiment(edited_prompt).fingerprint,
-    }
-    assert len(prints | {base}) == 3
-
-
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ("schema_version = 1\n", "", "schema_version: missing"),
-        ("schema_version = 1", "schema_version = 2", "schema_version: expected 1, got 2"),
-        ("runs = 1\n", "", "runs: missing"),
-        ("runs = 1", "runs = 0", "runs: expected a whole number of at least 1"),
-        ("runs = 1", 'runs = "1"', "runs: expected a whole number"),
-        ("runs = 1\n", "runs = 1\nbonus = 1\n", ": bonus: unknown key"),
-        ("[portfolio]", "bonus = 1\n[portfolio]", "cadence.bonus: unknown key"),
-        ('after_close = "15m"', 'after_close = "99999999999d"', "after_close: duration out of"),
-        ('calendar = "XNYS"', 'calendar = "NOPE"', "universe.calendar: unknown exchange"),
-        ('"AAPL", "AMGN"', '"AAPL", "AAPL"', "universe.symbols: symbols must be unique"),
-        ('"AAPL", "AMGN"', '"aapl", "AMGN"', "universe.symbols: not a ticker symbol"),
-        ("symbols = [", "tickers = [", "universe.symbols: missing"),
-        ('after_close = "15m"', 'after_close = "15 minutes"', "cadence.after_close: expected"),
-        ('after_close = "15m"', "after_close = 15", "cadence.after_close: expected a duration"),
-        ('after_close = "15m"', 'after_close = "1d"', "cadence.after_close: after_close must"),
-        ('after_close = "15m"', 'after_close = "15m"\nevery = "5m"', "cadence.every: unknown key"),
-        (
-            'kind = "session"\nafter_close = "15m"',
-            'kind = "interval"\nevery = "1d"',
-            "cadence.every: every must be positive and under one day",
-        ),
-        ('kind = "session"', 'kind = "weekly"', "cadence.kind: expected one of session, interval"),
-        ('decision_window = "4h"', 'decision_window = "0s"', "decision_window: must be positive"),
+        ("schema_version = 2\n", "", "schema_version: missing"),
+        ("schema_version = 2", "schema_version = 1", "schema_version: expected 2, got 1"),
+        ('universe = "starter"\n', "", ": universe: missing"),
+        ('universe = "starter"', 'universe = "Starter"', "universe: not a universe name"),
+        ('universe = "starter"', 'universe = "starter"\nruns = 1', ": runs: unknown key"),
+        ("[portfolio]", "[cadence]\nx = 1\n[portfolio]", ": cadence: unknown key"),
         ("starting_cash = 100000", "starting_cash = 0", "starting_cash: must be positive"),
         ("trade_cost_bps = 5", "trade_cost_bps = -1", "trade_cost_bps: cannot be negative"),
         ("trade_cost_bps = 5", "trade_cost_bps = inf", "trade_cost_bps: expected a finite"),
         ("starting_cash = 100000", "starting_cash = nan", "starting_cash: expected a finite"),
-        ("starting_cash = 100000", "starting_cash = inf", "starting_cash: expected a finite"),
-        ("max_position_weight = 0.2", "max_position_weight = nan", "weight: expected a finite"),
         ("max_position_weight = 0.2", "max_position_weight = 1.5", "max_position_weight: must be"),
         ('currency = "USD"', 'currency = "dollars"', "portfolio.currency: currency must be"),
         ("long_only = true", "long_only = 1", "long_only: expected true or false"),
-        ('dossier_max_age = "7d"', 'dossier_max_age = "0d"', "dossier_max_age: must be positive"),
-        ('effort = "medium"', 'effort = "turbo"', "picker.effort: expected one of"),
-        ('timeout = "20m"', 'timeout = "0m"', "picker.timeout: must be positive"),
-        ("retries = 2", "retries = -1", "picker.retries: expected a whole number"),
-        ("concurrency = 4", "concurrency = 0", "researcher.concurrency: expected"),
-        ("concurrency = 4", 'concurrency = 4\nmodel2 = "x"', "researcher.model2: unknown key"),
-        ("[capture]\nretries = 2", "[capture]\nretries = -1", "capture.retries: expected"),
-        ('backoff = "30s"', "backoff = 30", "capture.backoff: expected a duration"),
-        ('lookback = "30d"', 'lookback = "0s"', "capture.lookback: must be positive"),
-        ('lookback = "30d"', 'lookback = "30d"\nextra = 1', "capture.extra: unknown key"),
-        ("[capture]", "[capturing]", "capture: missing"),
-        ('kind = "claude"\n', "", "picker.kind: missing"),
-        ('kind = "claude"', 'kind = "Claude"', "picker.kind: a picker kind is lower-case"),
-        ("[baselines.index]", "[baselines.Index]", "baselines.Index: a baseline name is"),
-        ("[baselines.index]", "[baselines.picker]", "baselines.picker: a baseline name is"),
-        ("[baselines.index]", "[baselines.1]", "baselines.1: a baseline name is"),
+        ("long_only = true", "long_only = true\nleverage = 2", "portfolio.leverage: unknown key"),
+        ('effort = "medium"', 'effort = "turbo"', "pickers.mvp.effort: expected one of"),
+        ('timeout = "20m"', 'timeout = "0m"', "pickers.mvp.timeout: must be positive"),
+        ('timeout = "20m"', "timeout = 20", "pickers.mvp.timeout: expected a duration"),
+        ("retries = 2", "retries = -1", "pickers.mvp.retries: expected a whole number"),
+        (
+            "repeats = 3",
+            "repeats = 0",
+            "pickers.mvp.repeats: expected a whole number of at least 1",
+        ),
+        ("repeats = 3\n", "", "pickers.mvp.repeats: missing"),
+        ("repeats = 3", "repeats = 101", "pickers.mvp.repeats: must be at most 100, got 101"),
+        ('prompt = "prompt.md"\n', "", "pickers.mvp.prompt: missing"),
+        ("repeats = 3", 'repeats = 3\nkind = "claude"', "pickers.mvp.kind: unknown key"),
+        ("[pickers.mvp]", "[pickers.Mvp]", "pickers.Mvp: a picker configuration or baseline"),
+        ("[pickers.mvp]", "[pickers.1]", "pickers.1: a picker configuration or baseline name"),
+        ("[baselines.index]", "[baselines.mvp]", "baselines.mvp: 'mvp' names a picker"),
         ('kind = "buy-and-hold-index"\n', "", "baselines.index.kind: missing"),
+        ('kind = "buy-and-hold-index"', 'kind = "Index"', "kind: a picker kind is lower-case"),
         ("[baselines.index]", "[baselines]\nindex = 1\n[x]", "baselines.index: expected a table"),
+        ("seed = 1", "seed = nan", "baselines.random.kind: its settings must be plain TOML"),
+        ("seed = 1", "seed = 2026-12-01", "baselines.random.kind: its settings must be plain"),
     ],
 )
 def test_invalid_configs_are_rejected_with_a_clear_error(
@@ -205,20 +213,36 @@ def test_invalid_configs_are_rejected_with_a_clear_error(
         load_experiment(directory)
 
 
-def test_the_baselines_table_is_required_and_may_be_empty(tmp_path: Path) -> None:
+def without(directory: Path, start: str, end: str | None, put: str = "") -> None:
+    path = directory / CONFIG_FILE
+    text = path.read_text(encoding="utf-8")
+    cut = text.index(start)
+    path.write_text(text[:cut] + put + (text[text.index(end) :] if end else ""), encoding="utf-8")
+
+
+def test_the_pickers_and_baselines_tables_are_required_and_may_be_empty(tmp_path: Path) -> None:
     directory = copy_mvp(tmp_path)
-    text = (directory / CONFIG_FILE).read_text(encoding="utf-8")
-    start, end = text.index("[baselines.index]"), text.index("[researcher]")
-    (directory / CONFIG_FILE).write_text(text[:start] + text[end:], encoding="utf-8")
+    without(directory, "# Baselines:", None)
     with pytest.raises(ConfigError, match="baselines: missing"):
         load_experiment(directory)
-    (directory / CONFIG_FILE).write_text(text[:start] + "[baselines]\n" + text[end:])
-    assert [s.name for s in load_experiment(directory).run_specs] == ["picker"]
+    without(directory, "# Picker configurations:", None, "[pickers]\n[baselines]\n")
+    with pytest.raises(ConfigError, match="pickers: an experiment needs a picker configuration"):
+        load_experiment(directory)
+    baselines = copy_mvp(tmp_path, "baselines")
+    without(baselines, "# Picker configurations:", "# Baselines:", "[pickers]\n")
+    assert [p.name for p in load_experiment(baselines).pickers] == [
+        "index",
+        "equal-weight",
+        "random",
+    ]
+    only = copy_mvp(tmp_path, "only")
+    without(only, "# Baselines:", None, "[baselines]\n")
+    assert [p.name for p in load_experiment(only).pickers] == ["mvp"]
 
 
 def test_invalid_toml_is_a_config_error(tmp_path: Path) -> None:
     directory = copy_mvp(tmp_path)
-    (directory / CONFIG_FILE).write_text("runs = = 1", encoding="utf-8")
+    (directory / CONFIG_FILE).write_text("universe = = 1", encoding="utf-8")
     with pytest.raises(ConfigError, match="not valid TOML"):
         load_experiment(directory)
 
@@ -269,6 +293,12 @@ def test_the_prompt_must_be_non_empty_utf8(tmp_path: Path) -> None:
         load_experiment(directory)
 
 
-def test_symbols_are_parsed_into_symbol_values() -> None:
-    config: ExperimentConfig = load_experiment(MVP)
-    assert config.universe.symbols[0] == parse_symbol("AAPL")
+def test_the_portfolio_rules_read_back_as_plain_data() -> None:
+    assert load_experiment(MVP).portfolio.to_data() == {
+        "starting_cash": "100000",
+        "currency": "USD",
+        "trade_cost_bps": "5",
+        "max_position_weight": "0.2",
+        "long_only": True,
+        "fractional_shares": True,
+    }

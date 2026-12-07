@@ -1,1 +1,1 @@
-"""Research: each tick's dossier set and the researcher sessions that refresh it."""
+"""Research: each tick's research products, their review, and the research sets that serve them."""
