@@ -57,7 +57,12 @@ def _heading(experiment: ExperimentHistory) -> list[str]:
 
 
 def _names(runs: Sequence[RunHistory]) -> str:
-    return ", ".join(run.run if run.kind is None else f"{run.run} ({run.kind})" for run in runs)
+    return ", ".join(_name(run) for run in runs)
+
+
+def _name(run: RunHistory) -> str:
+    labels = [label for label in (run.kind, "replay" if run.replay else None) if label]
+    return f"{run.run} ({', '.join(labels)})" if labels else run.run
 
 
 def _count(number: int, noun: str) -> str:

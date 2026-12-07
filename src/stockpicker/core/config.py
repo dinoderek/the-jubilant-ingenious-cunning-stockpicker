@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from stockpicker.core.clock import BeforeOpenCadence
-from stockpicker.core.ids import content_id
+from stockpicker.core.ids import HASH_LENGTH, content_id, digest
 from stockpicker.core.tomltable import ConfigError, Table
 from stockpicker.core.types import Money
 
@@ -123,6 +123,14 @@ class PickerConfig:
     def table(self) -> Table:
         """The kind's own settings, as a strict table that names where they came from."""
         return Table(dict(self.settings), self.source, self.key)
+
+    def describe(self) -> dict[str, Any]:
+        """The settings that shape its decisions, as plain data for the ledger: a Claude
+        picker's model, effort and a short digest of its prompt, a baseline's own."""
+        if self.agent is None:
+            return dict(self.settings)
+        prompt = digest(self.prompt.encode("utf-8"))[:HASH_LENGTH]
+        return {"model": self.agent.model, "effort": self.agent.effort, "prompt": prompt}
 
 
 @dataclass(frozen=True)

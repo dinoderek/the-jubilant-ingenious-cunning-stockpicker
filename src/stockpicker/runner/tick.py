@@ -71,7 +71,9 @@ from stockpicker.core.types import Tick
 from stockpicker.data.fills import find_fill_prices, next_open
 from stockpicker.ledger.events import (
     FILL,
+    LATE,
     ORDERS,
+    PACKAGE,
     SESSION,
     TICK,
     Event,
@@ -91,11 +93,9 @@ from stockpicker.runner.briefing import package_briefing, run_situation
 from stockpicker.runner.runs import Run, active_runs
 from stockpicker.universe.definition import UniverseDefinition
 
-PACKAGE = "package"
 BRIEFING = "briefing"
 EXECUTION = "execution"
 TICK_LOCK = ".tick.lock"
-LATE = "the decision window passed before the tick was decided"
 
 
 class RunnerError(Exception):
