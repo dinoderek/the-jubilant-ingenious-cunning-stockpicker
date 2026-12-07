@@ -260,3 +260,17 @@ def test_report_lists_the_research_behind_the_packages_an_experiment_was_served(
         "1",
     ]
     assert table[-4].split() == ["total", "market_feed", "research", "6", "3"]
+
+
+@pytest.mark.usefixtures("results")
+@pytest.mark.parametrize("argv", [["--by", "mode"], ["--where", "mode=live"]])
+def test_report_reads_no_research_when_it_shows_no_detail_tables(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> None:
+        raise AssertionError("research was read")
+
+    monkeypatch.setattr("stockpicker.cli.report.every_filed", refuse)
+    assert sp(*argv)[0] == 0
+    with pytest.raises(AssertionError, match="research was read"):
+        sp()

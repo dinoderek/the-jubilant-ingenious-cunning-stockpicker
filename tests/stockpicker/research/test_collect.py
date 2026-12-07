@@ -54,7 +54,8 @@ FILES = ["AAPL company file", "MSFT company file"]
 
 
 NEVER = 2**32
-"""A `sample_one_in` that samples no item: more than the hash it divides can reach."""
+"""A `sample_one_in` above every hash it divides, so no item is sampled but one whose
+hash is 0, which no fixture item's is."""
 
 
 def tick(at: datetime = CUTOFF, concurrency: int = 4, one_in: int = NEVER) -> ResearchTick:

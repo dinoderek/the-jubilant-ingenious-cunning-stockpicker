@@ -12,7 +12,8 @@ both.
 from __future__ import annotations
 
 import argparse
-from typing import TextIO
+from collections.abc import Mapping
+from typing import Any, TextIO
 
 from stockpicker.cli.command import Command
 from stockpicker.cli.common import CommandError, data_dir, reporting
@@ -60,10 +61,15 @@ def _experiments(args: argparse.Namespace, histories: list[ExperimentHistory]) -
     return list(args.experiment)
 
 
+def _research(data: DataDir, detailed: bool) -> list[Mapping[str, Any]]:
+    """Every filed research output, for the detail tables; none when they are not shown."""
+    return [found.record for found in every_filed(data, RESEARCH)] if detailed else []
+
+
 def _run(args: argparse.Namespace, out: TextIO) -> int:
     data = data_dir(existing=True)
-    outputs = (found.record for found in every_filed(data, RESEARCH))
-    histories = load_histories(Ledger(data), outputs)
+    detailed = not args.by and not args.where
+    histories = load_histories(Ledger(data), _research(data, detailed))
     named = _experiments(args, histories)
     try:
         by = parse_by(args.by) if args.by else DEFAULT_BY
@@ -78,7 +84,7 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:
         out.write("no runs in the ledger\n")
         return 0
     lines = _spread(data, by, where)
-    if not args.by and not args.where:
+    if detailed:
         details = [h for h in histories if not named or h.name in named]
         lines += ["", *render_report(details, metrics())]
     out.write("".join(f"{line}\n" for line in lines))
