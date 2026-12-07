@@ -66,14 +66,12 @@ def test_orders_fill_at_the_open_no_picker_sees_and_a_symbol_without_one_is_reje
     rejected = shown.index("      detail: KO has no opening price in the tick's fill prices")
     assert shown[rejected + 1] == "      reason: no_opening_price"
 
-    # No picker session was served the opening prices its tick fills at, in any file.
+    # No picker session was served the opening prices its tick fills at, in any file it
+    # was given: the bars' opens are their closes, so only a fill price could carry one.
     for call, instant in zip(harness.claude.calls(), TICKS, strict=False):
         texts = [*call["price_files"].values(), *call["research"].values()]
-        served = {
-            n
-            for text in (*texts, call["notes.md"], call["CLAUDE.md"])
-            for n in NUMBER.findall(text)
-        }
+        texts += [call[name] for name in ("notes.md", "CLAUDE.md", "briefing.json")]
+        served = {number for text in texts for number in NUMBER.findall(text)}
         assert not served & {str(price) for price in opens[opening(instant)].values()}
 
 
@@ -203,7 +201,7 @@ def test_the_cutoff_guard_refuses_a_model_that_may_know_the_tick_by_the_id_it_re
     harness = world(Setup(settings=settings))
     result = harness.at(LATER).run(*ONE_TICK)
     assert result.code == 0, result.err
-    # Researcher and reviewer sessions: each refused output is a gap of the package.
+    # Researcher sessions: each refused output is a gap of the package.
     [package] = packages(result)
     lines = harness.sp("package", "show", package).out
     gaps = [line for line in lines if ": refused: " in line]
@@ -231,3 +229,22 @@ def test_the_cutoff_guard_refuses_a_model_that_may_know_the_tick_by_the_id_it_re
     assert harness.claude.claims() == (
         [] if "not in" in refused or cutoff else ["claude-sonnet-5-5"]
     )
+
+
+def test_the_cutoff_guard_refuses_a_reviewer_session_by_the_id_it_reports(world: World) -> None:
+    harness = world()
+    settings = harness.universe / "universe.toml"
+    text = settings.read_text(encoding="utf-8")
+    reviewer = text.index("[research.reviewer]")
+    edited = text[:reviewer] + text[reviewer:].replace('"sonnet"', '"claude-unknown-9"', 1)
+    settings.write_text(edited, encoding="utf-8")
+    result = harness.at(LATER).run(*ONE_TICK)
+    assert result.code == 0, result.err
+    [package] = packages(result)
+    lines = harness.sp("package", "show", package).out
+    gaps = [line for line in lines if ": refused: " in line]
+    # The market feed and every company file, so every member is withheld.
+    assert len(gaps) == 1 + len(MEMBERS)
+    reviewed = ": refused: the reviewer: refused by the cutoff guard: the model claude-unknown-9"
+    assert all(reviewed in line and line.endswith(" is not in the cutoff table") for line in gaps)
+    assert "  withheld: AAPL, KO, MSFT" in lines
