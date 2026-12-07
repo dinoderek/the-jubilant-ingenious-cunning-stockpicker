@@ -3,7 +3,11 @@
 `collect_products` runs at a resolved universe's instant, the tick's cutoff:
 
 1. The market feed and each symbol's ticker feed, `concurrency` sessions at a
-   time, over the window from the previous cutoff (`ResearchTick.since`).
+   time, over the window from the previous cutoff (`ResearchTick.since`). A
+   ticker feed is given the symbol's company file as it stood before the
+   cutoff, if it has one, so that it flags only news the file does not cover;
+   a company file written at this tick is never the one given, so a resumed
+   collection gives the same file.
 2. Then each symbol's company file, if `stockpicker.research.bar.trigger`
    says so: it has none, its ticker feed flags it, or its current one is
    below the bar at the cutoff, judged with the symbol's earnings dates at
@@ -37,7 +41,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -56,6 +60,7 @@ from stockpicker.research.outputs import (
     SAVED,
     Output,
     OutputKey,
+    company_file_before,
     current_company_file,
     file_output,
     find_output,
@@ -64,9 +69,11 @@ from stockpicker.research.products import (
     COMPANY_PRODUCT,
     MARKET,
     MARKET_PRODUCT,
+    MATERIAL_EVENTS,
     PROMPT_VERSION,
     TICKER_PRODUCT,
     Product,
+    covering,
     prompt,
     read_flag,
     structure,
@@ -113,6 +120,8 @@ class _Job:
     subject: str
     key: OutputKey
     trigger: str | None = None
+    given: Output | None = None
+    """A ticker feed: the company file its researcher is told about."""
 
 
 @dataclass
@@ -155,7 +164,7 @@ def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.mono
     """Collects the tick's research products (module docstring)."""
     run = _Run(data, tick, CutoffGuard(data, tick.cutoff), clock)
     symbols = tick.universe.symbols
-    feeds = [_job(tick, MARKET_PRODUCT, MARKET)] + [_job(tick, TICKER_PRODUCT, s) for s in symbols]
+    feeds = [_job(tick, MARKET_PRODUCT, MARKET)] + [_ticker_job(data, tick, s) for s in symbols]
     filed = _stage(run, feeds)
     tickers = {s: filed[s] for s in symbols if s in filed}
     written = _stage(run, [_company_job(run, s, tickers.get(s)) for s in symbols])
@@ -178,6 +187,12 @@ def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None
         tick.universe.universe, tick.cutoff, tick.since, product.name, subject, settings
     )
     return _Job(product, subject, key, trigger)
+
+
+def _ticker_job(data: DataDir, tick: ResearchTick, symbol: Symbol) -> _Job:
+    """The symbol's ticker-feed job, with the company file it had before the cutoff."""
+    given = company_file_before(data, tick.universe.universe, symbol, tick.cutoff)
+    return replace(_job(tick, TICKER_PRODUCT, symbol), given=given)
 
 
 def _company_job(run: _Run, symbol: Symbol, feed: Output | None) -> _Job | None:
@@ -239,7 +254,10 @@ def _research(run: _Run, job: _Job) -> list[Attempt]:
     tick = run.tick
     agent, budget = tick.settings.agents[job.product.name], tick.settings.budgets[job.product.name]
     window = (tick.since, tick.cutoff)
-    task = prompt(job.product, job.subject, window, tick.settings.sources, budget)
+    product, given = job.product, job.given
+    if given is not None:
+        product = covering(product, given.instant, given.body(MATERIAL_EVENTS))
+    task = prompt(product, job.subject, window, tick.settings.sources, budget)
     argv = command(agent.model, agent.effort, prompt=task, tools=TOOLS, max_turns=budget.turns)
     launch = Launch(argv, job.product.output, agent)
 
@@ -276,6 +294,7 @@ def _file(run: _Run, job: _Job, rounds: Sequence[_Round]) -> Output | None:
         "sections": [],
         "drops": [],
         "flag": None,
+        "company_file": None if job.given is None else job.given.pointer,
         "trigger": job.trigger,
         "bar": None,
         "rounds": _tally(rounds),

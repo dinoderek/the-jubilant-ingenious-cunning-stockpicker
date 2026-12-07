@@ -19,7 +19,10 @@ and the passage used, so the fetch's result shows them. A written product
 must keep the template's title first and every heading in order
 (`structure`). A ticker feed's flag section holds
 one line, `Update: yes. <why>` or `Update: no.` (`read_flag`): whether the
-company file needs rewriting. `PROMPT_VERSION` versions the prompts and
+company file needs rewriting. A ticker feed of a symbol with a company file
+is also told (`covering`) the instant that file was assembled for and its
+`MATERIAL_EVENTS` section, and flags only news the file does not cover.
+`PROMPT_VERSION` versions the prompts and
 templates; change it with their text.
 """
 
@@ -27,14 +30,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import NOTHING, Section, sections
 from stockpicker.universe.definition import Budget
 
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 MARKET = "market"
 MARKET_FEED, TICKER_FEED, COMPANY_FILE = "market_feed", "ticker_feed", "company_file"
 MISSING = "is missing or not UTF-8 text"
@@ -198,6 +201,36 @@ it under {words} words. Write the file once, then stop.
 Template:
 
 {template}"""
+
+
+COVERED = """\
+This company has a standing deep dive, assembled for {instant}. Its other
+sections, not shown here, set out the business, the latest quarter, the balance
+sheet, the coming events and the standing debates as of then, so results and
+guidance reported before then are covered. Its "{section}"
+section reads:
+
+<company_file_events>
+{events}
+</company_file_events>
+
+For this company the flag's rule is narrower: write `Update: yes. <why>` only
+for material news published after {instant} or not covered in the deep
+dive. A story it already covers is `Update: no.`, however recent the article
+about it; only a new development in that story, published after
+{instant}, is not covered. The deep dive decides the flag alone: report the
+window's news under {news} whether or not it covers it, citing pages you read,
+not its sources."""
+
+
+def covering(product: Product, instant: datetime, events: str) -> Product:
+    """The ticker feed `product` told what its symbol's company file, assembled for
+    `instant`, already covers: `events` is the file's `MATERIAL_EVENTS` section as
+    served. Its flag then marks only news the file does not cover."""
+    told = COVERED.format(
+        instant=format_instant(instant), section=MATERIAL_EVENTS, events=events, news=NEWS
+    )
+    return replace(product, guide=f"{product.guide}\n\n{told}")
 
 
 def template(product: Product, subject: str, cutoff: datetime) -> str:
