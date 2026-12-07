@@ -55,6 +55,10 @@ ORDERS = "orders"
 FILL = "fill"
 VALUATION = "valuation"
 SESSION = "session"
+PACKAGE = "package"
+LATE = "the decision window passed before the tick was decided"
+"""The `error` of an `orders` event when the decision window had passed: a hold, not a
+failure."""
 
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _STEP = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")

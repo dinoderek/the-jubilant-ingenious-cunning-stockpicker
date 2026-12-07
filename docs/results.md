@@ -1,0 +1,61 @@
+# Results
+
+> **Owns:** the results and entity tables in the SQLite index, what each column means, and how `sp report` groups, filters and spreads them. **Not here:** the `sp report` commands and reading its output (`runbook.md`), the ledger's events and run IDs (`runs.md`), the filed records the entity tables read (`pipeline.md`, `review.md`).
+
+## Tables
+
+`results_index` in `src/stockpicker/report/results.py` yields a connection to the
+index (`src/stockpicker/core/index.py`) with these tables built from its
+`records`, so from the files alone and never from a source or a model. They are
+dropped and rebuilt, in one transaction under the index lock, when
+`results_meta` holds another `SCHEMA_VERSION` or other file sizes than the index
+does now. A rebuild gives the same rows. Changing a table, or what a column
+means, needs a new `SCHEMA_VERSION`. Its module docstring holds every column.
+
+| Table | One row per | Holds |
+| --- | --- | --- |
+| `results` | run and tick | experiment, run, repeat, `mode` (`live` or `replay`), tick, instant, the universe, price set, research set and picker configuration IDs, `model_id`, `currency`, `value`, `return_since_start`, `tokens`, `status` |
+| `universes` | universe ID | name, symbols, how many instants resolved to it |
+| `price_sets` | price set ID | universe ID, instant, symbols, missing symbols |
+| `research_sets` | research set ID | universe ID, instant, settings digest, withheld symbols, `gaps`, `rejected`, `dropped`, `tokens` |
+| `pickers` | picker configuration ID | name, kind, whether a baseline, settings, portfolio rules |
+
+## What a row means
+
+- **Rows.** A tick has a row once it is decided or skipped; a tick waiting for
+  its decision, and a run's start, have none. A skipped tick was served no
+  package, so its IDs and value are null.
+- **Value.** The run marked at the package's last closes, before trading, as
+  the tick's `valuation` event holds it; null while a holding is unpriced.
+  `return_since_start` is that against the run's starting cash.
+- **Status.** `decided`: the picker decided, even to trade nothing. `held`: no
+  decision because the tick was skipped, its window had passed, the usage limit
+  was reached or the cutoff guard refused the model. `failed`: the picker's
+  sessions crashed, timed out or gave invalid orders.
+- **Model.** The exact ID the tick's last session reported; null for a baseline.
+- **Tokens.** A row counts its tick's picker sessions: fresh input, output,
+  cache writes and reads, summed. Research is shared by every run, so
+  `research_sets.tokens` counts the sessions of the research outputs filed for
+  its universe and instant, whatever research settings filed them, retries and
+  reviews included; `rejected` counts the
+  set's outputs rejected for losing too many items.
+- **Run events** without a field the pipeline writes get defaults (picker =
+  run ID, repeat 1, live); a field of the wrong type is a `LedgerError`.
+
+## The report
+
+`src/stockpicker/report/spread.py` groups the rows `--where` keeps by the `--by`
+columns (`COLUMNS`; default `DEFAULT_BY`).
+
+- **Groups** always split by `mode` and by role, so replay and live runs never
+  share a row and baselines sit beside the pickers in their own rows.
+- **A run's figure** in a group is the return of its latest priced row in it.
+  The group shows the lowest, median and highest figure over its runs, which
+  are the repeats of a picker configuration under the default grouping, and
+  `runs` counts those with a priced row. Runs last priced at different instants
+  are compared at those instants. Group by `instant` for the spread at each
+  instant.
+- **Where** `column=value`, `a,b` for either; each column once, all must match.
+- **Details.** With neither option the report also shows each experiment's
+  `equity` and `tokens` tables, which read run histories (`history.py`) and
+  label replay runs in the heading.

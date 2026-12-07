@@ -1,6 +1,6 @@
 # Operator runbook
 
-> **Owns:** operating the harness: running experiments, capturing data, and reading state, ticks, universes, packages and the report. **Not here:** how the parts fit (`architecture.md`), changing the code (`AGENTS.md`).
+> **Owns:** operating the harness: running experiments, capturing data, and reading state, ticks, universes, packages and the report. The results tables are `results.md`'s. **Not here:** how the parts fit (`architecture.md`), changing the code (`AGENTS.md`).
 
 ## Before you start
 
@@ -93,13 +93,28 @@ waiting for its opening prices.
 ## Read the report
 
 ```sh
-uv run sp report              # every experiment in the ledger
-uv run sp report mvp          # only these experiments
+uv run sp report                                  # every experiment
+uv run sp report mvp                              # only these experiments
+uv run sp report --by instant --where mode=live   # the spread at each instant
+uv run sp report --by picker_id,repeat --where universe_id=starter-3f2a91c0
 ```
 
-The report reads the ledger only; it never fetches prices or runs a model, so
-it is safe to run any time, even while the tick runner runs. For each experiment it
-lists its picker runs and baselines, then one table per report metric:
+The report reads the data directory only; it never fetches prices or runs a
+model, so it is safe to run any time, even while the tick runner runs. It
+starts with the `returns` table, from the results tables (`docs/results.md`):
+one row per group of runs with the lowest, median and highest return across
+the group's runs, and their tokens. Grouped by experiment and picker
+configuration, a configuration's repeats are one row, with the baselines in
+rows of their own beside it. A `replay` mode row is a replay run, never merged
+with live runs.
+
+`--by` takes comma-separated columns, `--where column=value` keeps rows (`a,b`
+for either; repeat it for more columns); the columns are experiment, run,
+repeat, mode, instant, universe_id, price_set_id, research_set_id, picker_id,
+model_id and status. Naming experiments is `--where experiment=…`. With `--by`
+or `--where` the report is that table alone; without them each experiment then
+lists its picker runs and baselines (replay runs say so), then one table per
+report metric:
 
 - **equity:** one row per instant any run started or was valued, one column
   per run, picker runs first. A blank cell means the run was not valued then,
@@ -110,7 +125,8 @@ lists its picker runs and baselines, then one table per report metric:
   then a total per run. `sessions` counts every session, retries and repairs
   included. `input` is fresh input; `cache write` and `cache read` are input
   written to and read from the prompt cache. Research belongs to the
-  universe's packages, not to a run, so it is not counted here.
+  universe's packages, not to a run: its tokens are in the research sets'
+  table, not in the report.
 
 An experiment that recorded no picker session has no tokens table.
 

@@ -61,6 +61,11 @@ class RunHistory:
         return kind if isinstance(kind, str) else None
 
     @property
+    def replay(self) -> bool:
+        """Whether its run event marks it a replay run."""
+        return self.events[0].data.get("replay") is True
+
+    @property
     def starting_cash(self) -> Money:
         """The cash it started with."""
         return read_money(self.events[0].data, "starting_cash")
@@ -126,6 +131,11 @@ class TokenUse:
     output: int = 0
     cache_creation: int = 0
     cache_read: int = 0
+
+    @property
+    def total(self) -> int:
+        """Fresh input, output, cache writes and cache reads, summed."""
+        return self.input + self.output + self.cache_creation + self.cache_read
 
     def __add__(self, other: TokenUse) -> TokenUse:
         return TokenUse(

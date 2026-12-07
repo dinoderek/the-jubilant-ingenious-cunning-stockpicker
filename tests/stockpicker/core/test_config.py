@@ -15,7 +15,7 @@ from stockpicker.core.config import (
     load_experiment,
     load_experiments,
 )
-from stockpicker.core.ids import CONTENT_ID
+from stockpicker.core.ids import CONTENT_ID, HASH_LENGTH, digest
 from stockpicker.core.tomltable import ConfigError
 from stockpicker.core.types import Money
 
@@ -302,3 +302,14 @@ def test_the_portfolio_rules_read_back_as_plain_data() -> None:
         "long_only": True,
         "fractional_shares": True,
     }
+
+
+def test_a_configuration_describes_what_shapes_its_decisions() -> None:
+    picker, *baselines = load_experiment(MVP).pickers
+    prompt = (MVP / "prompt.md").read_bytes()
+    assert picker.describe() == {
+        "model": "sonnet",
+        "effort": "medium",
+        "prompt": digest(prompt)[:HASH_LENGTH],
+    }
+    assert [b.describe() for b in baselines] == [dict(b.settings) for b in baselines]
