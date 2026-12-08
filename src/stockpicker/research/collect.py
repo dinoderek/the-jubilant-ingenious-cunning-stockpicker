@@ -11,7 +11,8 @@
 2. Then each symbol's company file, if `stockpicker.research.bar.trigger`
    says so: it has none, its ticker feed flags it, or its current one is
    below the bar at the cutoff, judged with the symbol's earnings dates at
-   or before it.
+   or before it. A file rewritten on its feed's flag is told the flag's reason,
+   so that the rewrite covers that news.
 
 Every session is a fresh researcher session (`stockpicker.research.researcher`
 `attempts`): web search, web fetch and file writing only, past the cutoff
@@ -83,6 +84,7 @@ from stockpicker.research.products import (
     TICKER_PRODUCT,
     Product,
     covering,
+    flagged,
     prompt,
     read_flag,
     structure,
@@ -133,6 +135,9 @@ class _Job:
     trigger: str | None = None
     given: Output | None = None
     """A ticker feed: the company file its researcher is told about."""
+    flagged: str | None = None
+    """A company file rewritten on its ticker feed's flag: the flag's reason, which its
+    researcher is told."""
 
 
 @dataclass
@@ -196,8 +201,12 @@ def _company_job(run: _Run, symbol: Symbol, feed: Output | None) -> _Job | None:
     current = current_company_file(run.data, tick.universe.universe, symbol, tick.cutoff)
     earnings = earnings_as_of(run.data, symbol, tick.cutoff) or ()
     judged = None if current is None else bar.problems(current.instant, current.cited(), earnings)
-    why = bar.trigger(judged, None if feed is None else feed.flag())
-    return None if why is None else _job(tick, COMPANY_PRODUCT, symbol, why)
+    flag = None if feed is None else feed.flag()
+    why = bar.trigger(judged, flag)
+    if why is None:
+        return None
+    reason = flag.reason if bar.flagging(flag, judged) else None
+    return replace(_job(tick, COMPANY_PRODUCT, symbol, why), flagged=reason)
 
 
 def _verified(run: _Run, earlier: Sequence[str]) -> _Run:
@@ -261,6 +270,8 @@ def _research(run: _Run, job: _Job) -> list[Attempt]:
     product, given = job.product, job.given
     if given is not None:
         product = covering(product, given.instant, given.body(MATERIAL_EVENTS))
+    if job.flagged is not None:
+        product = flagged(product, job.flagged)
     task = prompt(product, job.subject, window, tick.settings.sources, budget)
     argv = command(agent.model, agent.effort, prompt=task, tools=TOOLS, max_turns=budget.turns)
     launch = Launch(argv, job.product.output, agent)

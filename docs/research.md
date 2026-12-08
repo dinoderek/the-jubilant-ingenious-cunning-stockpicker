@@ -89,9 +89,12 @@ alone.
 
 A file is rewritten when the symbol has none, its ticker feed flags it, or
 the current one is below the bar; otherwise the current version is served
-until a newer one supersedes it. A new file is saved even below the bar,
-with why, and is rewritten at the next tick. A symbol is withheld from pickers
-until one of its files has met the bar.
+until a newer one supersedes it. A rewrite on the flag is told the flag's
+reason (`flagged`): if its sources bear the news out, results and guidance go
+under "Latest quarter", which the next feed is told covers them, and any other
+news under "Material events since the last quarter", which it is shown. A new file is saved even below the bar, with why, and is
+rewritten at the next tick. A symbol is withheld from pickers until one of its
+files has met the bar.
 
 ## Storage and reuse
 

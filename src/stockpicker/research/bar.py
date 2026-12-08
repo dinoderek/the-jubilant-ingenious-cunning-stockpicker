@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import TypeGuard
 
 from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import Source
@@ -105,13 +106,19 @@ def _stale(limit: Limit, newest: date, instant: datetime, reported: datetime | N
     return found
 
 
+def flagging(flag: Flag | None, current: tuple[str, ...] | None) -> TypeGuard[Flag]:
+    """Whether the ticker feed's flag is why the file is rewritten (`trigger`): it says
+    update, and the symbol has a file."""
+    return current is not None and flag is not None and flag.update
+
+
 def trigger(current: tuple[str, ...] | None, flag: Flag | None) -> str | None:
     """Why a symbol's company file is rewritten, given the current file's bar problems
     (None when it has no file) and its ticker feed's flag (None without one); None to
     keep the current version."""
     if current is None:
         return NO_FILE
-    if flag is not None and flag.update:
+    if flagging(flag, current):
         return f"the ticker feed flags it: {flag.reason}"
     if current:
         return "it is below the minimum bar: " + "; ".join(current)

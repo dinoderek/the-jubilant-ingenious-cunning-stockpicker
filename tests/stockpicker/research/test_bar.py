@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
-from stockpicker.research.bar import NO_FILE, problems, trigger
+from stockpicker.research.bar import NO_FILE, flagging, problems, trigger
 from stockpicker.research.citations import Source
 from stockpicker.research.products import (
     BUSINESS,
@@ -82,3 +82,12 @@ def test_a_file_is_rewritten_when_missing_flagged_or_below_the_bar_and_kept_othe
     assert trigger(("no section",), Flag(False, None)) == "it is below the minimum bar: no section"
     assert trigger((), Flag(False, None)) is None
     assert trigger((), None) is None
+
+
+def test_the_flag_is_why_a_file_is_rewritten_only_when_it_says_update_and_a_file_exists() -> None:
+    yes = Flag(True, "a new CEO")
+    assert flagging(yes, ())
+    assert flagging(yes, ("no section",))
+    assert not flagging(yes, None)
+    assert not flagging(Flag(False, None), ())
+    assert not flagging(None, ("no section",))

@@ -21,7 +21,9 @@ must keep the template's title first and every heading in order
 one line, `Update: yes. <why>` or `Update: no.` (`read_flag`): whether the
 company file needs rewriting. A ticker feed of a symbol with a company file
 is also told (`covering`) the instant that file was assembled for and its
-`MATERIAL_EVENTS` section, and flags only news the file does not cover.
+`MATERIAL_EVENTS` section, and flags only news the file does not cover. A
+company file rewritten on that flag is told its reason (`flagged`), and covers
+results and guidance under `LATEST_QUARTER`, any other news under `MATERIAL_EVENTS`.
 `PROMPT_VERSION` versions the prompts and
 templates; change it with their text.
 """
@@ -37,7 +39,7 @@ from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import NOTHING, Section, sections
 from stockpicker.universe.definition import Budget
 
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 MARKET = "market"
 MARKET_FEED, TICKER_FEED, COMPANY_FILE = "market_feed", "ticker_feed", "company_file"
 MISSING = "is missing or not UTF-8 text"
@@ -230,6 +232,28 @@ def covering(product: Product, instant: datetime, events: str) -> Product:
     told = COVERED.format(
         instant=format_instant(instant), section=MATERIAL_EVENTS, events=events, news=NEWS
     )
+    return replace(product, guide=f"{product.guide}\n\n{told}")
+
+
+FLAGGED = """\
+This deep dive is being rewritten because the company's ticker feed for this
+cutoff flagged news that the previous version does not cover. The feed's reason:
+
+<flagged_news>
+{reason}
+</flagged_news>
+
+Research that news. If sources dated by the cutoff bear it out, cover it:
+quarterly results and guidance under "{quarter}", and any other such news under
+"{section}", whatever other section it also belongs to, because that section is
+what the next ticker feed is shown of this file."""
+
+
+def flagged(product: Product, reason: str) -> Product:
+    """The company file `product` told why its ticker feed flagged it for a rewrite,
+    `reason`, so that the rewrite covers that news: results and guidance under
+    `LATEST_QUARTER`, anything else under `MATERIAL_EVENTS`, which the next feed is shown."""
+    told = FLAGGED.format(reason=reason, quarter=LATEST_QUARTER, section=MATERIAL_EVENTS)
     return replace(product, guide=f"{product.guide}\n\n{told}")
 
 
