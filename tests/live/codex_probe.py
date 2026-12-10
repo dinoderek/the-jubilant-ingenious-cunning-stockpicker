@@ -10,6 +10,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -159,9 +160,9 @@ class AppServer:
             raise TimeoutError("Codex stopped responding") from error
         assert line is not None, f"Codex exited; see {self.evidence.parent / 'stderr.log'}"
         event: dict[str, Any] = json.loads(line)
-        if event.get("id") not in self.private and not event.get("method", "").startswith(
-            "account/"
-        ):
+        method = event.get("method", "")
+        private_response = not method and event.get("id") in self.private
+        if not private_response and not method.startswith("account/"):
             self.record(line)
             self.events.append(event)
         return event
@@ -235,6 +236,7 @@ class AppServer:
         return thread_id
 
     def turn(self, thread_id: str, text: str, tools: FixtureTools) -> str:
+        checkpoint = len(self.events)
         start = self.rpc(
             "turn/start",
             {
@@ -244,8 +246,9 @@ class AppServer:
             },
         )
         turn_id = start["turn"]["id"]
+        pending = deque(self.events[checkpoint:])
         while True:
-            msg = self.receive()
+            msg = pending.popleft() if pending else self.receive()
             method = msg.get("method")
             params = msg.get("params", {})
             if method == "item/tool/call":
