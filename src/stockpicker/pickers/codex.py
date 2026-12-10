@@ -81,6 +81,8 @@ def run_codex(
                 _run(work, root, stderr, deadline, guard)
         except _StoppedError as stopped:
             outcome, problem = stopped.outcome, str(stopped)
+        except launch.UnsupportedModelError as error:
+            outcome, problem = Outcome.REFUSED, str(error)
         except TimeoutError:
             outcome, problem = Outcome.TIMEOUT, "Codex session deadline expired"
         except (OSError, ValueError) as error:
@@ -107,6 +109,8 @@ def run_codex(
 
 def _run(work: _Work, root: Path, stderr: IO[bytes], deadline: float, guard: Guard) -> None:
     request = work.request
+    if not request.model.strip():
+        raise _StoppedError(Outcome.REFUSED, "no model ID was configured for Codex")
     if request.max_turns < 1:
         raise ProtocolError("Codex max_turns must be positive")
     argv = launch.launch_args(root, stderr, deadline, request.model, request.effort)

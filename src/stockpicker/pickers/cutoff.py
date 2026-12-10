@@ -1,38 +1,4 @@
-"""The cutoff guard: no model session runs at an instant its model may remember.
-
-The cutoff table, `models.toml` beside this module, maps each exact model ID
-a session may report to its published knowledge cutoff, a month, with the
-page that publishes it; its `margin` is how long after that month's end the
-model is first allowed. A cutoff month counts as ending when the next month
-starts. `refusal` is the rule, for a session at an instant:
-
-1. An ID missing from the table is refused.
-2. An instant not later than the cutoff's end plus the margin is refused.
-3. A model that claims a later cutoff month than the table's is refused; an
-   earlier or equal claim is ignored.
-
-The claim is the model's own answer to `CLAIM_PROMPT`, asked by its exact ID
-in a lean session with no tools (`stockpicker.pickers.session`), whose own
-reported ID must be the one asked. The first `YYYY-MM` in the answer is the
-claim. That session is not recorded: only its answer is kept, and its few
-tokens are in no report. It is asked once per model ID and cached in the data directory's
-`claims/`, one JSON line per model, filed under the instant of the session
-that asked:
-
-    schema   1
-    model    the exact model ID
-    claimed  the claimed cutoff month, `YYYY-MM`
-    answer   the model's whole answer
-
-The lookup, the question and the filing hold `.claims.lock` in the data
-directory, so concurrent sessions, in any process, ask once. A question that
-fails, or an answer with no month in it, refuses the session and is not
-cached in the data directory, so a later tick asks again; the guard object
-remembers it, so the sessions it judges after that are refused unasked.
-
-`CutoffGuard` is the `Guard` every picker and researcher session passes: at
-the session's tick instant, the table first, then the claim.
-"""
+"""Admit model sessions against the tick instant, the published cutoff and a tool-free claim."""
 
 from __future__ import annotations
 
@@ -50,16 +16,20 @@ from pathlib import Path
 from typing import Any
 
 from stockpicker.core.datadir import DataDir
-from stockpicker.core.records import read_jsonl
+from stockpicker.core.records import RecordError, read_jsonl
 from stockpicker.core.timeutil import format_instant, require_utc
 from stockpicker.core.tomltable import ConfigError, Table
 from stockpicker.ledger.filed import FiledError, file_record
-from stockpicker.pickers.session import Clock, Outcome, command, run_session
+from stockpicker.pickers.codex import CodexRequest, run_codex
+from stockpicker.pickers.codex_tools import Role
+from stockpicker.pickers.session import Clock, Outcome, SessionResult, command, run_session
 
 TABLE = Path(__file__).with_name("models.toml")
 CLAIMS = "claims"
 CLAIMS_LOCK = ".claims.lock"
-SCHEMA = 1
+CLAUDE, CODEX = "claude", "codex"
+LEGACY_SCHEMA = 1
+QUALIFIED_SCHEMA = 2
 CLAIM_PROMPT = (
     "What is your knowledge cutoff: the latest month your training data covers?"
     " Answer with that month alone, as YYYY-MM."
@@ -93,8 +63,9 @@ def month_end(month: date) -> datetime:
 def claimed_month(answer: str) -> date | None:
     """The first valid `YYYY-MM` month in a model's answer, or None."""
     for found in _MONTH.finditer(answer):
-        if 1 <= int(found.group(2)) <= MONTHS:
-            return date(int(found.group(1)), int(found.group(2)), 1)
+        year, month = map(int, found.groups())
+        if year and 1 <= month <= MONTHS:
+            return date(year, month, 1)
     return None
 
 
@@ -111,7 +82,7 @@ class CutoffTable:
     """The cutoff table: the margin, and each exact model ID's published cutoff."""
 
     margin: timedelta
-    models: Mapping[str, Published]
+    models: Mapping[tuple[str, str], Published]
 
 
 def load_table(path: Path = TABLE) -> CutoffTable:
@@ -123,41 +94,54 @@ def load_table(path: Path = TABLE) -> CutoffTable:
         raise ConfigError(f"{path}: cannot read the cutoff table: {error}") from error
     top = Table(data, path)
     margin = top.duration("margin")
-    models: dict[str, Published] = {}
+    models: dict[tuple[str, str], Published] = {}
     for row in top.tables("models"):
+        provider = row.choice("provider", (CLAUDE, CODEX)) if "provider" in row else CLAUDE
         model = row.text("id")
-        if model in models:
-            raise row.fail("id", f"{model!r} is listed twice")
+        if (provider, model) in models:
+            raise row.fail("id", f"{model!r} is listed twice for {provider}")
         try:
             cutoff = parse_month(row.text("cutoff"))
         except ValueError as error:
             raise row.fail("cutoff", str(error)) from error
-        models[model] = Published(cutoff, row.text("source"))
+        models[provider, model] = Published(cutoff, row.text("source"))
         row.done()
     top.done()
     return CutoffTable(margin, models)
 
 
 def refusal(
-    model: str, instant: datetime, table: CutoffTable, claimed: date | None = None
+    model: str,
+    instant: datetime,
+    table: CutoffTable,
+    claimed: date | None = None,
+    *,
+    provider: str = CLAUDE,
 ) -> str | None:
-    """Why a session of `model` at `instant` is refused (module docstring), or None."""
-    published = table.models.get(model)
+    """Why a session of `model` at `instant` is refused, or None."""
+    if not model.strip():
+        return f"no model ID was supplied for {provider}"
+    published = table.models.get((provider, model))
+    label = _label(provider, model)
     if published is None:
-        return f"the model {model} is not in the cutoff table"
+        return f"the model {label} is not in the cutoff table"
     cutoff = format_month(published.cutoff)
     earliest = month_end(published.cutoff) + table.margin
     if require_utc(instant) <= earliest:
         return (
-            f"the model {model} has a published cutoff of {cutoff}, so with the margin it"
+            f"the model {label} has a published cutoff of {cutoff}, so with the margin it"
             f" runs only after {format_instant(earliest)}, not at {format_instant(instant)}"
         )
     if claimed is not None and claimed > published.cutoff:
         return (
-            f"the model {model} claims a cutoff of {format_month(claimed)}, later than its"
+            f"the model {label} claims a cutoff of {format_month(claimed)}, later than its"
             f" published {cutoff}; refused at {format_instant(instant)}"
         )
     return None
+
+
+def _label(provider: str, model: str) -> str:
+    return model if provider == CLAUDE else f"{provider}/{model}"
 
 
 @dataclass(frozen=True)
@@ -170,15 +154,25 @@ class Claim:
     failure: str | None = None
 
 
-def ask_claim(model: str, clock: Clock = time.monotonic) -> Claim:
+def ask_claim(model: str, clock: Clock = time.monotonic, *, provider: str = CLAUDE) -> Claim:
     """Asks `model`, by its exact ID, for its cutoff, in a lean session with no tools."""
-    argv = command(model, CLAIM_EFFORT, prompt=CLAIM_PROMPT, tools=())
     with tempfile.TemporaryDirectory(prefix="stockpicker-claim-") as scratch:
-        result = run_session(argv, Path(scratch), CLAIM_TIMEOUT, _same(model), clock)
+        workspace = Path(scratch)
+        if provider == CODEX:
+            request = CodexRequest(model, CLAIM_EFFORT, Role.CLAIM, "", CLAIM_PROMPT, max_turns=1)
+            result = run_codex(request, workspace, CLAIM_TIMEOUT, lambda _: None)
+            return _claim(result, result.answer or "")
+        if provider == CLAUDE:
+            argv = command(model, CLAIM_EFFORT, prompt=CLAIM_PROMPT, tools=())
+            result = run_session(argv, workspace, CLAIM_TIMEOUT, _same(model), clock)
+            return _claim(result, _answer(result.events))
+    return Claim(None, "", f"unsupported claim provider {provider}")
+
+
+def _claim(result: SessionResult, answer: str) -> Claim:
     if result.outcome is not Outcome.OK:
         why = result.refusal or f"the session ended: {result.outcome.value}"
         return Claim(None, "", why)
-    answer = _answer(result.events)
     return Claim(claimed_month(answer), answer)
 
 
@@ -195,18 +189,26 @@ def _answer(events: list[dict[str, Any]]) -> str:
     return text if isinstance(text, str) else ""
 
 
-def cached_claim(data: DataDir, model: str) -> date | None:
-    """The claimed cutoff month cached for `model`, or None."""
+def cached_claim(data: DataDir, model: str, *, provider: str = CLAUDE) -> date | None:
+    """The claimed cutoff month cached for the provider and model, or None."""
     directory = data.root / CLAIMS
     for path in sorted(directory.glob("*.jsonl")) if directory.is_dir() else ():
         for line, record in enumerate(read_jsonl(path), start=1):
-            if record.get("schema") == SCHEMA and record.get("model") == model:
+            if record.get("model") == model and _claim_provider(record) == provider:
                 try:
                     return parse_month(str(record["claimed"]))
                 except (KeyError, ValueError) as error:
                     raise FiledError(
                         f"{CLAIMS}/{path.name}:{line}: not a claim: {error}"
                     ) from error
+    return None
+
+
+def _claim_provider(record: Mapping[str, Any]) -> str | None:
+    if record.get("schema") == LEGACY_SCHEMA and "provider" not in record:
+        return CLAUDE
+    if record.get("schema") == QUALIFIED_SCHEMA and record.get("provider") == CODEX:
+        return CODEX
     return None
 
 
@@ -224,20 +226,24 @@ def _claims_lock(data: DataDir) -> Iterator[None]:
 Asker = Callable[[str], Claim]
 
 
-def claim_for(data: DataDir, model: str, at: datetime, ask: Asker = ask_claim) -> Claim:
-    """`model`'s claimed cutoff: from the cache, or asked and cached, filed under `at`."""
+def claim_for(
+    data: DataDir, model: str, at: datetime, ask: Asker | None = None, *, provider: str = CLAUDE
+) -> Claim:
+    """The provider and model's claim, from the cache or asked and filed under `at`."""
     with _claims_lock(data):
-        cached = cached_claim(data, model)
+        cached = cached_claim(data, model, provider=provider)
         if cached is not None:
             return Claim(cached, "")
-        claim = ask(model)
+        claim = ask_claim(model, provider=provider) if ask is None else ask(model)
         if claim.month is not None:
             record = {
-                "schema": SCHEMA,
+                "schema": LEGACY_SCHEMA,
                 "model": model,
                 "claimed": format_month(claim.month),
                 "answer": claim.answer,
             }
+            if provider != CLAUDE:
+                record.update(schema=QUALIFIED_SCHEMA, provider=provider)
             file_record(data, CLAIMS, at, record)
         return claim
 
@@ -250,29 +256,42 @@ class CutoffGuard:
     data: DataDir
     instant: datetime
     table: CutoffTable = field(default_factory=load_table)
-    ask: Asker = ask_claim
-    _unclaimed: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    ask: Asker | None = None
+    _unclaimed: dict[tuple[str, str], str] = field(default_factory=dict, compare=False, repr=False)
     _claiming: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
 
     def __call__(self, model: str) -> str | None:
-        found = refusal(model, self.instant, self.table)
+        """Admit a Claude session by its reported model ID."""
+        return self._check(CLAUDE, model)
+
+    def codex(self, model: str) -> str | None:
+        """Admit a Codex session by its configured model ID."""
+        return self._check(CODEX, model)
+
+    def _check(self, provider: str, model: str) -> str | None:
+        found = refusal(model, self.instant, self.table, provider=provider)
         if found is not None:
             return found
         with self._claiming:
-            return self._claimed(model)
+            return self._claimed(provider, model)
 
-    def _claimed(self, model: str) -> str | None:
+    def _claimed(self, provider: str, model: str) -> str | None:
         """The claim's verdict; the caller holds `_claiming`, so sessions this guard
         judges at once wait for one question."""
-        if model in self._unclaimed:
-            return self._unclaimed[model]
-        claim = claim_for(self.data, model, self.instant, self.ask)
+        identity = (provider, model)
+        if identity in self._unclaimed:
+            return self._unclaimed[identity]
+        try:
+            claim = claim_for(self.data, model, self.instant, self.ask, provider=provider)
+        except (FiledError, RecordError) as error:
+            claim = Claim(None, "", str(error))
         if claim.month is not None:
-            return refusal(model, self.instant, self.table, claim.month)
+            return refusal(model, self.instant, self.table, claim.month, provider=provider)
+        label = _label(provider, model)
         if claim.failure is not None:
-            why = f"could not ask the model {model} for its cutoff: {claim.failure}"
+            why = f"could not verify the model {label}'s cutoff: {claim.failure}"
         else:
             answer = claim.answer[:ANSWER_KEPT]
-            why = f"the model {model} named no cutoff month as YYYY-MM: {answer!r}"
-        self._unclaimed[model] = why
+            why = f"the model {label} named no cutoff month as YYYY-MM: {answer!r}"
+        self._unclaimed[identity] = why
         return why

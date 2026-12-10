@@ -7,15 +7,24 @@ import signal
 import sys
 import threading
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from stockpicker.core.datadir import DataDir
 from stockpicker.pickers import codex_launch
 from stockpicker.pickers.codex import CodexRequest, run_codex
 from stockpicker.pickers.codex_tools import WRITE, Files, Role
+from stockpicker.pickers.cutoff import (
+    CLAIM_PROMPT,
+    CODEX,
+    CutoffGuard,
+    CutoffTable,
+    Published,
+    cached_claim,
+)
 from stockpicker.pickers.session import Outcome, Tokens
 from stockpicker.research.toolcalls import tool_calls
 
@@ -132,6 +141,79 @@ def test_a_guard_refusal_never_sends_the_work_prompt(cli: Path, workspace: Path)
     assert result.tokens == Tokens(None, None, None, None)
     assert result.files == {}
     assert "private work prompt" not in json.dumps(requests(cli))
+
+
+@pytest.mark.parametrize("model", ["", "unsupported"])
+def test_empty_or_unavailable_configured_ids_are_refused(
+    cli: Path, workspace: Path, data_dir: Path, model: str
+) -> None:
+    judge = CutoffGuard(DataDir(data_dir), datetime(2027, 1, 1, tzinfo=UTC))
+    result = run_codex(replace(REQUEST, model=model), workspace, TIMEOUT, judge.codex)
+    assert result.outcome is Outcome.REFUSED
+    assert result.refusal == (
+        "configured model 'unsupported' is absent from the Codex catalog"
+        if model
+        else "no model ID was configured for Codex"
+    )
+    assert not (cli / "requests.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [("2026-13", ("named no cutoff month", None)), ("2026-07", ("later than", date(2026, 7, 1)))],
+)
+def test_cutoff_guard_refuses_before_work_and_asks_on_next_tick_only_if_uncached(
+    cli: Path, workspace: Path, data_dir: Path, answer: str, expected: tuple[str, date | None]
+) -> None:
+    reason, cached = expected
+    data = DataDir(data_dir)
+    at = datetime(2027, 1, 1, tzinfo=UTC)
+    table = CutoffTable(
+        timedelta(days=30), {(CODEX, REQUEST.model): Published(date(2026, 6, 1), "fixture")}
+    )
+    judge = CutoffGuard(data, at, table)
+    claim_answer = cli / "claim-answer"
+    claim_answer.write_text(answer, encoding="utf-8")
+    first = run_codex(REQUEST, workspace, TIMEOUT, judge.codex)
+    assert first.outcome is Outcome.REFUSED
+    assert first.refusal is not None
+    assert reason in first.refusal
+    assert (first.files, first.answer) == ({}, None)
+    assert cached_claim(data, REQUEST.model, provider=CODEX) == cached
+    assert judge.codex(REQUEST.model) == first.refusal
+    sent = requests(cli)
+    assert "private work prompt" not in json.dumps(sent)
+    starts = [msg["params"] for msg in sent if msg.get("method") == "thread/start"]
+    assert [msg["model"] for msg in starts] == [REQUEST.model, REQUEST.model]
+    assert starts[1]["dynamicTools"] == []
+    assert starts[1]["config"] == {"model_reasoning_effort": "low"}
+    assert sent_prompts(sent) == [CLAIM_PROMPT]
+    claim_answer.write_text("2026-06", encoding="utf-8")
+    next_tick = CutoffGuard(data, at + timedelta(days=1), table)
+    second = run_codex(REQUEST, workspace, TIMEOUT, next_tick.codex)
+    if cached is None:
+        assert second.outcome is Outcome.OK, second.stderr
+        assert sent_prompts(requests(cli)) == [CLAIM_PROMPT, CLAIM_PROMPT, REQUEST.prompt]
+        assert cached_claim(data, REQUEST.model, provider=CODEX) == date(2026, 6, 1)
+    else:
+        assert second.outcome is Outcome.REFUSED
+        assert second.refusal is not None
+        assert reason in second.refusal
+        assert sent_prompts(requests(cli)) == [CLAIM_PROMPT]
+
+
+def sent_prompts(sent: list[dict[str, Any]]) -> list[str]:
+    return [msg["params"]["input"][0]["text"] for msg in sent if msg.get("method") == "turn/start"]
+
+
+def test_a_configured_id_without_a_published_cutoff_never_starts_a_turn(
+    cli: Path, workspace: Path, data_dir: Path
+) -> None:
+    judge = CutoffGuard(DataDir(data_dir), datetime(2027, 1, 1, tzinfo=UTC))
+    result = run_codex(REQUEST, workspace, TIMEOUT, judge.codex)
+    assert result.outcome is Outcome.REFUSED
+    assert result.refusal == f"the model codex/{REQUEST.model} is not in the cutoff table"
+    assert sent_prompts(requests(cli)) == []
 
 
 def test_truncated_account_reply_is_redacted(cli: Path, workspace: Path) -> None:
