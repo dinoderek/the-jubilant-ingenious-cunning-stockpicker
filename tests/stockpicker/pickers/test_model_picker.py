@@ -154,6 +154,7 @@ def test_bad_orders_get_one_fresh_repair_with_the_original_problem(
         ("crash,crash,crash", ["crash"] * 3, "failed"),
         ("timeout,ok", ["timeout", "ok"], "orders"),
         ("limit", ["usage-limit"], "usage-limit"),
+        ("turn-limit", ["turn-limit"], "failed"),
         ("refuse", ["refused"], "refused"),
     ],
 )
@@ -178,3 +179,44 @@ def test_only_crashes_and_timeouts_retry_and_failed_writes_never_escape(
             if call.name == "Read" and call.input["path"] == "notes.md"
         ]
         assert notes == "ok notes\n"
+
+
+def test_a_crashed_repair_does_not_launch_a_second_repair(
+    cli: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    plan(cli, "ok,invalid,crash,ok")
+    sim = simulate(tmp_path, data_dir)
+    sim.step()
+    (result,) = sim.step()
+    assert result.error == "no repair session finished in 1 attempts"
+    assert result.fills == 0
+    events = sim.events(sim.runs[0])
+    recorded = event(events, "session", tick=2)
+    assert [(s["purpose"], s["outcome"]) for s in recorded["sessions"]] == [
+        ("decide", "ok"),
+        ("repair", "crash"),
+    ]
+    assert event(events, "orders", tick=2)["notes"] == "ok notes\n"
+
+
+def test_missing_usage_on_one_attempt_keeps_other_attempts_observed_counts(
+    cli: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    plan(cli, "early-crash,ok")
+    sim = simulate(tmp_path, data_dir)
+    (result,) = sim.step()
+    assert result.fills == 1
+    recorded = event(sim.events(sim.runs[0]), "session")
+    failed, completed = recorded["sessions"]
+    assert failed["outcome"] == "crash"
+    assert all(count is None for count in failed["tokens"].values())
+    assert (
+        recorded["tokens"]
+        == completed["tokens"]
+        == {
+            "input": 510,
+            "output": 12,
+            "cache_creation": None,
+            "cache_read": 690,
+        }
+    )

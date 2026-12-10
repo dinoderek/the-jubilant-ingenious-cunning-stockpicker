@@ -148,6 +148,9 @@ def picker_turn(prompt: str) -> None:
     attempt = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
     counter.write_text(str(attempt + 1), encoding="utf-8")
     scenario = (ROOT / "picker-plan").read_text(encoding="utf-8").split(",")[attempt]
+    if scenario == "early-crash":
+        malformed("malformed")
+        return
     paths = ["briefing.json", "prices/summary.csv", "research/contents.md", "notes.md"]
     if "## Fix your orders" in prompt:
         paths.append("orders.json")
@@ -174,6 +177,9 @@ def picker_turn(prompt: str) -> None:
         malformed("malformed")
     elif scenario == "timeout":
         spawn_child(wait=True)
+    elif scenario == "turn-limit":
+        for turn in range(33):
+            raw(f"over-the-limit-{turn}", **USAGE)
     elif scenario in {"limit", "refuse"}:
         on_write({"result": {"success": True}}, "limit" if scenario == "limit" else "reroute")
     else:

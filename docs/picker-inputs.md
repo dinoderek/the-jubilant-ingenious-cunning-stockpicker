@@ -30,9 +30,10 @@ portfolios, are served the same bytes. No fill price is read, so none reaches a 
   dry run prices at the last closes.
 - **Model sessions.** Claude reads the protocol and experiment prompt from
   its workspace. Codex gets the protocol before the work prompt and uses
-  workspace Read and Write tools. Both retry crashes and timeouts in fresh
-  sessions, and get one repair phase with the rejected orders and the
-  original validation problems. A hold keeps the run's prior notes.
+  workspace Read and Write tools. Both retry a crashed or timed-out decision
+  in a fresh session. The repair phase receives the rejected orders and
+  original validation problems. Codex gets one repair launch and holds on a
+  turn or tool limit. A hold keeps the run's prior notes.
 
 ## Fills at the open
 

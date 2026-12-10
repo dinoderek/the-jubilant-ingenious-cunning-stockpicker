@@ -14,13 +14,12 @@ its picker configuration's model, effort and timeout (`stockpicker.pickers.sessi
    the broker refuses, with a reason, any order it still cannot fill; a file of
    the wrong shape, or none, holds the run this tick.
 
-In either phase a session that crashes or times out is tried again, up to the
-configuration's retries; a phase with no finished session holds the run. The usage
-limit holds the run at once, with no retry, and so does a session the cutoff
-guard refuses (`stockpicker.pickers.cutoff`), at the briefing's `now`: its
-reason is the hold's error, and nothing it wrote is read. The notes of the last finished
-session are the decision's notes; a hold keeps the earlier ones. The tradable symbols
-are the briefing's.
+Crashes and timeouts can retry up to the configured count. Codex gets one
+repair launch. A phase with no finished session holds the run. A usage limit,
+a Codex turn or tool limit, or a cutoff refusal holds the run immediately.
+The cutoff guard (`stockpicker.pickers.cutoff`) uses the briefing's `now`.
+The notes of the last finished session are the decision's notes; a hold keeps
+the run's earlier notes. The tradable symbols are the briefing's.
 
 Each session's transcript is filed in `sessions/` (`stockpicker.ledger.filed`),
 and the decision's `session` data, recorded as the tick's `session` event, is:
@@ -29,11 +28,11 @@ and the decision's `session` data, recorded as the tick's `session` event, is:
                  refused (held)
     attempts     how many sessions ran
     duration_ms  their total wall-clock time
-    tokens       their total tokens: input, output, cache_creation, cache_read
+    tokens       their observed token totals: input, output, cache_creation, cache_read
     problems     the problems the repair was given, or empty
     sessions     each session: purpose (decide or repair), model (the exact ID it
-                 reported, or null), outcome (ok, refused, crash, timeout or
-                 usage-limit), exit, duration_ms, tokens, transcript (the pointer
+                 reported, or null), outcome (ok, refused, crash, timeout,
+                 turn-limit or usage-limit), exit, duration_ms, tokens, transcript (the pointer
                  to its transcript, which also holds the guard's `refusal`).
                  Codex also records requested_model, requested_effort and reported_effort.
 """
@@ -62,7 +61,6 @@ from stockpicker.pickers.session import (
     Clock,
     Outcome,
     SessionResult,
-    Tokens,
     command,
     run_session,
 )
@@ -132,7 +130,7 @@ class ModelPicker:
         """The output of the phase's first finished session, trying again after a crash or
         a timeout; raises PickerError for the usage limit or a refusal, or when every
         attempt failed."""
-        attempts = 1 + self._agent.retries
+        attempts = 1 if self._backend == CODEX and purpose == REPAIR else 1 + self._agent.retries
         guard = CutoffGuard(self._setup.data, inputs.briefing.now, self._table)
         for _ in range(attempts):
             with tempfile.TemporaryDirectory(prefix="stockpicker-workspace-") as scratch:
@@ -150,6 +148,11 @@ class ModelPicker:
                     raise PickerError(
                         f"the {provider} usage limit is reached; held without a retry",
                         log.data(USAGE_LIMIT),
+                    )
+                if self._backend == CODEX and result.outcome is Outcome.TURN_LIMIT:
+                    raise PickerError(
+                        "the Codex turn or tool limit is reached; held without a retry",
+                        log.data(FAILED),
                     )
                 if result.outcome is Outcome.OK:
                     staged = result.files if self._backend == CODEX else None
@@ -200,18 +203,19 @@ class _Log:
         self._briefing = briefing
         self._argv = argv
         self._sessions: list[dict[str, Any]] = []
-        self._tokens = Tokens()
+        self._tokens: dict[str, int | None] = {}
         self._duration_ms = 0
         self.problems: tuple[str, ...] = ()
 
     def add(self, purpose: str, result: SessionResult) -> None:
+        counts = result.tokens.to_data()
         summary = {
             "purpose": purpose,
             "model": result.model,
             "outcome": result.outcome.value,
             "exit": result.exit,
             "duration_ms": result.duration_ms,
-            "tokens": result.tokens.to_data(),
+            "tokens": counts,
         }
         if self._setup.picker.kind == CODEX:
             summary.update(
@@ -232,7 +236,10 @@ class _Log:
             record["argv"] = self._argv
         pointer = record_transcript(self._setup.data, self._briefing.now, record)
         self._sessions.append({**summary, "transcript": pointer})
-        self._tokens += result.tokens
+        for name, count in counts.items():
+            observed = self._tokens.setdefault(name, None)
+            if count is not None:
+                self._tokens[name] = (observed or 0) + count
         self._duration_ms += result.duration_ms
 
     def data(self, outcome: str) -> dict[str, Any]:
@@ -240,7 +247,7 @@ class _Log:
             "outcome": outcome,
             "attempts": len(self._sessions),
             "duration_ms": self._duration_ms,
-            "tokens": self._tokens.to_data(),
+            "tokens": self._tokens,
             "problems": list(self.problems),
             "sessions": list(self._sessions),
         }
