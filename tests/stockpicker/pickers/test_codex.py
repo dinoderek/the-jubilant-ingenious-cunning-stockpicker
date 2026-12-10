@@ -99,6 +99,7 @@ def test_codex_guards_before_work_and_preserves_interleaved_tool_calls(
         ("truncated", Outcome.CRASH, True),
         ("missing-items", Outcome.CRASH, True),
         ("unfinished-item", Outcome.CRASH, True),
+        ("bad-text", Outcome.CRASH, True),
         ("limit", Outcome.USAGE_LIMIT, True),
         ("reroute", Outcome.REFUSED, True),
     ],
@@ -142,9 +143,11 @@ def test_startup_fails_if_the_command_is_missing(
     assert "missing" in result.stderr
 
 
+@pytest.mark.parametrize(("name", "tokens"), [("success", 400), ("over-cap-before", 800)])
 def test_tool_followup_is_not_sent_when_the_turn_budget_is_exhausted(
-    cli: Path, workspace: Path
+    cli: Path, workspace: Path, name: str, tokens: int
 ) -> None:
+    scenario(cli, name)
     result = run_codex(replace(REQUEST, max_turns=2), workspace, TIMEOUT, allow)
     assert result.outcome is Outcome.TURN_LIMIT, result.stderr
     assert [(c.id, c.result) for c in tool_calls(result.events)] == [
@@ -153,7 +156,17 @@ def test_tool_followup_is_not_sent_when_the_turn_budget_is_exhausted(
     ]
     assert not any(e.get("id") == 42 for e in requests(cli))
     assert result.files == {}
-    assert result.tokens == Tokens(400, 0, None, 600)
+    assert result.tokens == Tokens(tokens, 0, None, tokens * 3 // 2)
+
+
+@pytest.mark.parametrize("name", ["cap-before", "cap-after"])
+def test_a_tool_response_and_final_answer_fit_a_two_response_cap(
+    cli: Path, workspace: Path, name: str
+) -> None:
+    scenario(cli, name)
+    result = run_codex(replace(REQUEST, max_turns=2), workspace, TIMEOUT, allow)
+    assert result.outcome is Outcome.OK, result.stderr
+    assert result.files == {"output.txt": "staged"}
 
 
 def test_forbidden_tools_and_malformed_arguments_return_denials(cli: Path, workspace: Path) -> None:

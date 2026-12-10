@@ -28,7 +28,12 @@ def reply(request: dict[str, Any], **result: Any) -> None:
     send(id=request["id"], result=result)
 
 
-def tool(request_id: int, call_id: str, name: str = "Write", **args: str) -> None:
+def tool(
+    request_id: int, call_id: str, name: str = "Write", before: str | None = None, **args: str
+) -> None:
+    notify("rawResponseItem/completed", item={"type": "function_call", "call_id": call_id})
+    if before is not None:
+        raw(before, **USAGE)
     send(
         id=request_id,
         method="item/tool/call",
@@ -46,8 +51,10 @@ def raw(response_id: str, **usage: int) -> None:
     notify("rawResponse/completed", responseId=response_id, usage=usage)
 
 
-def completed(status: str = "completed", error: dict[str, Any] | None = None) -> None:
-    notify("turn/completed", turn={"id": TURN, "status": status, "error": error, "items": []})
+def completed(
+    status: str = "completed", error: dict[str, Any] | None = None, *items: dict[str, Any]
+) -> None:
+    notify("turn/completed", turn={"id": TURN, "status": status, "error": error, "items": items})
 
 
 def start(request: dict[str, Any], scenario: str) -> None:
@@ -72,7 +79,8 @@ def start(request: dict[str, Any], scenario: str) -> None:
 def start_turn(request: dict[str, Any], scenario: str) -> None:
     if scenario != "claim":
         # Before the acknowledgement, using the same ID as account/read.
-        tool(2, "write-first", path="output.txt", text="staged")
+        first = "first" if scenario in {"cap-before", "over-cap-before"} else None
+        tool(2, "write-first", before=first, path="output.txt", text="staged")
     reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
     if scenario == "claim":
         finish()
@@ -84,33 +92,21 @@ def finish() -> None:
         "thread/tokenUsage/updated",
         tokenUsage={"total": {"inputTokens": 1200, "cachedInputTokens": 690, "outputTokens": 12}},
     )
-    notify(
-        "item/completed", item={"id": "message", "type": "agentMessage", "text": "assistant text"}
-    )
-    completed()
+    item = {"id": "message", "type": "agentMessage", "text": "assistant text"}
+    notify("item/completed", item=item)
+    completed("completed", None, item)
 
 
 def on_write(request: dict[str, Any], scenario: str) -> None:
     assert request["result"]["success"]
-    if scenario == "malformed":
-        print('{"malformed": }', flush=True)
-    elif scenario == "truncated":
-        sys.stdout.write('{"truncated"')
-        sys.stdout.flush()
-        sys.exit(0)
+    if scenario in {"malformed", "truncated", "missing-items", "unfinished-item", "bad-text"}:
+        malformed(scenario)
     elif scenario == "limit":
         completed("failed", {"codexErrorInfo": "usageLimitExceeded"})
     elif scenario == "reroute":
         notify("model/rerouted", toModel="other")
     elif scenario == "timeout":
         spawn_child(wait=True)
-    elif scenario == "missing-items":
-        raw("first", **USAGE)
-        notify("turn/completed", turn={"id": TURN, "status": "completed"})
-    elif scenario == "unfinished-item":
-        raw("first", **USAGE)
-        notify("item/started", item={"id": "unfinished", "type": "agentMessage", "text": ""})
-        completed()
     elif scenario == "forbidden-tools":
         tool(10, "shell", "exec_command", cmd="echo fixture")
         tool(11, "web", "WebSearch", query="fixture")
@@ -119,7 +115,30 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
         raw("first", **USAGE)
         raw("first", **USAGE)
         notify("thread/tokenUsage/updated", tokenUsage={"total": USAGE, "last": USAGE})
-        tool(42, "read-back", "Read", path="output.txt")
+        if scenario in {"cap-before", "cap-after"}:
+            finish()
+        else:
+            second = "second" if scenario == "over-cap-before" else None
+            tool(42, "read-back", "Read", before=second, path="output.txt")
+
+
+def malformed(scenario: str) -> None:
+    if scenario == "malformed":
+        print('{"malformed": }', flush=True)
+    elif scenario == "truncated":
+        sys.stdout.write('{"truncated"')
+        sys.stdout.flush()
+        sys.exit(0)
+    elif scenario == "missing-items":
+        raw("first", **USAGE)
+        notify("turn/completed", turn={"id": TURN, "status": "completed"})
+    elif scenario == "unfinished-item":
+        raw("first", **USAGE)
+        notify("item/started", item={"id": "unfinished", "type": "agentMessage", "text": ""})
+        completed()
+    elif scenario == "bad-text":
+        raw("first", **USAGE)
+        completed("completed", None, {"id": "fake-answer", "type": "agentMessage"})
 
 
 def spawn_child(*, wait: bool) -> None:

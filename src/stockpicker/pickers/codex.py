@@ -90,7 +90,7 @@ def run_codex(
         requested_model=request.model,
         requested_effort=request.effort,
         reported_effort=work.effort,
-        answer=work.answer if outcome is Outcome.OK else None,
+        answer=next(reversed(work.answers.values()), None) if outcome is Outcome.OK else None,
         files=work.files.written if outcome is Outcome.OK else {},
     )
 
@@ -227,10 +227,11 @@ class _Work:
     tools: dict[str, Tool] = field(init=False)
     model: str | None = None
     effort: str | None = None
-    answer: str | None = None
+    answers: dict[str, str] = field(default_factory=dict)
     thread: str = ""
     turn: str = ""
     calls: dict[str, tuple[str, Event, Event]] = field(default_factory=dict)
+    producing_response: dict[str, int] = field(default_factory=dict)
     active_items: dict[str, str] = field(default_factory=dict)
     limited: bool = False
 
@@ -247,6 +248,8 @@ class _Work:
             raise ProtocolError("Codex event belongs to a different turn")
         if method == "item/tool/call":
             self.tool_call(event, params, client)
+        elif method == "rawResponseItem/completed":
+            self.raw_item(obj(params.get("item")))
         elif method == "rawResponse/completed":
             self.usage.response(required_text(params.get("responseId")), params.get("usage"))
             if len(self.usage.responses) > self.request.max_turns:
@@ -272,7 +275,10 @@ class _Work:
         if not isinstance(items, list):
             raise ProtocolError("Codex completed a turn without its items")
         for entry in items:
-            _item_identity(obj(entry))
+            item = obj(entry)
+            item_id, kind = _item_identity(item)
+            if kind == "agentMessage" and self.answers.get(item_id) != _assistant_text(item):
+                raise ProtocolError("Codex terminal assistant text did not match a completed item")
         if (
             turn.get("status") == "completed"
             and turn.get("error") is None
@@ -293,10 +299,16 @@ class _Work:
         if self.active_items.pop(item_id, kind) != kind:
             raise ProtocolError("Codex changed a turn item's type")
         if kind == "agentMessage":
-            answer = item.get("text")
-            if not isinstance(answer, str):
-                raise ProtocolError("invalid Codex assistant text")
-            self.answer = answer
+            text = _assistant_text(item)
+            if self.answers.setdefault(item_id, text) != text:
+                raise ProtocolError("Codex changed a completed assistant message")
+
+    def raw_item(self, item: Event) -> None:
+        if item.get("type") == "function_call":
+            # The raw item precedes its response completion. The tool request itself
+            # can arrive on either side of the completion notification.
+            call_id = required_text(item.get("call_id"))
+            self.producing_response.setdefault(call_id, len(self.usage.responses) + 1)
 
     def tool_call(self, event: Event, params: Event, client: Stdio) -> None:
         request = event.get("id")
@@ -314,15 +326,23 @@ class _Work:
             old_name, old_args, response = cached
             if (name, args) != (old_name, old_args):
                 raise ProtocolError("Codex reused a tool call ID for different arguments")
+            self.check_tool_budget(call_id)
         client.send({"id": request, "result": response})
+
+    def check_tool_budget(self, call_id: str) -> None:
+        producing = self.producing_response.get(call_id)
+        if producing is None:
+            raise ProtocolError("Codex tool call had no corresponding raw response item")
+        if max(producing, len(self.usage.responses)) >= self.request.max_turns:
+            raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the turn limit")
 
     def call_new(self, call_id: str, name: str, args: Event, deadline: float) -> Event:
         self.events.append(
             _message("assistant", type="tool_use", id=call_id, name=name, input=args)
         )
-        # A tool result would let the current inference request another model response.
-        if len(self.usage.responses) >= self.request.max_turns - 1 or len(self.calls) >= MAX_CALLS:
-            raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the turn limit")
+        self.check_tool_budget(call_id)
+        if len(self.calls) >= MAX_CALLS:
+            raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the tool call limit")
         text, success = _invoke(self.tools.get(name), args, deadline)
         self.events.append(
             _message(
@@ -356,6 +376,13 @@ def _item_identity(item: Event) -> tuple[str, str]:
     if kind not in ALLOWED_ITEMS:
         raise ProtocolError("Codex exposed an unsupported turn capability")
     return required_text(item.get("id")), kind
+
+
+def _assistant_text(item: Event) -> str:
+    text = item.get("text")
+    if not isinstance(text, str):
+        raise ProtocolError("invalid Codex assistant text")
+    return text
 
 
 def _is_limited(error: object) -> bool:
