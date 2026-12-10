@@ -1,4 +1,4 @@
-"""Live Codex contract on macOS. Run with `./dev test live-codex`."""
+"""Live Codex role contracts. Run with `./dev test live-codex`."""
 
 from __future__ import annotations
 
@@ -6,24 +6,41 @@ import json
 import secrets
 import threading
 from collections.abc import Iterator
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from stockpicker.core.config import CODEX, Agent
+from stockpicker.core.datadir import DataDir
+from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers import codex_launch
 from stockpicker.pickers.codex import CodexRequest, run_codex
-from stockpicker.pickers.codex_tools import READ, WRITE, Role
-from stockpicker.pickers.cutoff import CLAIM_EFFORT, CLAIM_PROMPT, CODEX, ask_claim, load_table
+from stockpicker.pickers.codex_tools import READ, WEB_FETCH, WEB_SEARCH, WRITE, Role
+from stockpicker.pickers.cutoff import (
+    CLAIM_EFFORT,
+    CLAIM_PROMPT,
+    ask_claim,
+    load_table,
+)
 from stockpicker.pickers.session import Outcome, SessionResult, Tokens
+from stockpicker.research import collect, review
+from stockpicker.research.evidence import normalise, recorded
+from stockpicker.research.outputs import find_outputs
+from stockpicker.research.products import MARKET_PRODUCT
+from stockpicker.research.researcher import Launch
 from stockpicker.research.toolcalls import tool_calls
+from stockpicker.universe.builder import ResolvedUniverse, universe_id
+from stockpicker.universe.definition import Budget, ResearchSettings
 
 MODEL = "gpt-6-luna"
 EFFORT = "low"
 INSTRUCTIONS = "Work only on the synthetic fixture requested by the user."
 TIMEOUT = timedelta(seconds=65)
+APPLE_RELEASE = "https://www.apple.com/newsroom/2024/10/apple-reports-fourth-quarter-results/"
 
 
 def run_picker(data_dir: Path, workspace: Path, text: str) -> SessionResult:
@@ -131,8 +148,20 @@ def route_to_wire(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_cli_sends_only_picker_file_tool_definitions(
-    data_dir: Path, wire: tuple[str, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("role", "names"),
+    [
+        (Role.PICKER, (READ, WRITE)),
+        (Role.RESEARCHER, (WEB_FETCH, WEB_SEARCH, WRITE)),
+        (Role.REVIEWER, (READ, WEB_FETCH, WRITE)),
+    ],
+)
+def test_cli_sends_only_the_roles_tool_definitions(
+    data_dir: Path,
+    wire: tuple[str, list[dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+    role: Role,
+    names: tuple[str, ...],
 ) -> None:
     url, requests = wire
     workspace = data_dir / "workspace"
@@ -149,7 +178,15 @@ def test_cli_sends_only_picker_file_tool_definitions(
     )
     monkeypatch.setenv("CODEX_HOME", str(home))
     route_to_wire(url, monkeypatch)
-    result = run_picker(data_dir, workspace, "Inspect only the fixture request.")
+    agent = Agent(MODEL, EFFORT, TIMEOUT, 0, backend=CODEX)
+    task = "Inspect only the fixture request."
+    codex = (
+        CodexRequest(MODEL, EFFORT, role, INSTRUCTIONS, task)
+        if role is Role.PICKER
+        else Launch.for_role(agent, task, "output.txt", role).codex
+    )
+    assert codex is not None
+    result = run_codex(codex, workspace, TIMEOUT, lambda _: None)
     assert result.outcome is Outcome.CRASH
     assert len(requests) == 1, result.stderr
     request = requests[0]
@@ -160,12 +197,11 @@ def test_cli_sends_only_picker_file_tool_definitions(
     (namespace,) = request["input"][0]["tools"]
     assert (namespace["type"], namespace["name"]) == ("namespace", "functions")
     assert sorted((tool["type"], tool["name"]) for tool in namespace["tools"]) == [
-        ("function", READ),
-        ("function", WRITE),
+        ("function", name) for name in names
     ]
     assert [item["type"] for item in request["input"]].count("additional_tools") == 1
     assert request["input"][1]["role"] == "developer"
-    assert INSTRUCTIONS in request["input"][1]["content"][0]["text"]
+    assert codex.instructions in request["input"][1]["content"][0]["text"]
     assert request["model"] == MODEL
     assert request["reasoning"]["effort"] == EFFORT
 
@@ -193,3 +229,61 @@ def test_real_codex_model_answers_the_tool_free_cutoff_claim() -> None:
     assert claim.failure is None, claim.failure
     assert claim.month is not None, claim.answer
     assert claim.month <= load_table().models[CODEX, MODEL].cutoff, claim.answer
+
+
+def test_real_codex_files_and_reviews_a_bounded_cited_product(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = Agent(MODEL, EFFORT, TIMEOUT, 0, backend=CODEX)
+    cutoff = datetime(2026, 12, 1, tzinfo=UTC)
+    product = replace(
+        MARKET_PRODUCT,
+        sections=("Reported results",),
+        task=(
+            "This is a tool contract check. Search once for Apple's fourth quarter 2024 results. "
+            f"Fetch {APPLE_RELEASE} once and write exactly one cited bullet from that release."
+        ),
+        guide="Use the publication date shown on the release.",
+    )
+    monkeypatch.setattr(collect, "MARKET_PRODUCT", product)
+    settings = ResearchSettings(
+        agents={product.name: agent, review.REVIEWER: agent},
+        concurrency=1,
+        sources=("company",),
+        feed_lookback=0,
+        budgets={product.name: Budget(searches=1, fetches=1, turns=8)},
+        sample_one_in=1,
+    )
+    name = "live-research"
+    data = DataDir(data_dir)
+    universe = ResolvedUniverse("fixture", name, cutoff, universe_id(name, ()), ())
+    tick = collect.ResearchTick(universe, settings, datetime(2024, 10, 30, tzinfo=UTC))
+    products = collect.collect_products(data, tick)
+    assert not products.halted
+    (saved,) = find_outputs(data, name, cutoff)
+    assert products.market == saved
+    assert saved.saved, saved.record["error"]
+
+    (source,) = saved.cited()["Reported results"]
+    assert normalise(source.url) == normalise(APPLE_RELEASE)
+    assert source.published == "2024-10-31"
+    (page,) = saved.record["evidence"]
+    assert normalise(page["url"]) == normalise(APPLE_RELEASE)
+    assert "October 31, 2024" in page["text"]
+    (verdict,) = saved.record["verdicts"]
+    assert verdict["source"] == review.CONFIRMED
+    assert verdict["verdict"] == review.KEEP
+    assert verdict["checked"] == review.FETCH
+    assert verdict["agreement"] == review.AGREES
+    (round_result,) = saved.record["rounds"]
+    assert round_result["sampled"] == 1
+
+    research, reviewer = [
+        read_transcript(data, session["transcript"]) for session in saved.record["sessions"]
+    ]
+    searches = [call for call in tool_calls(research["events"]) if call.name == WEB_SEARCH]
+    (search,) = searches
+    assert (search.result or "").startswith("https://")
+    assert any(
+        normalise(row["url"]) == normalise(APPLE_RELEASE) for row in recorded(reviewer["events"])
+    )

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from stockpicker.core.datadir import DataDir
+from stockpicker.pickers.cutoff import CutoffGuard
 from stockpicker.research.citations import Source
 from stockpicker.research.collect import _job, _Run, _verified
 from stockpicker.research.outputs import FAILED, file_output, find_output
@@ -45,7 +46,7 @@ def test_collection_looks_up_confirmations_for_the_configured_reviewer_backend(
     verdict = {**SOURCE, "source": "confirmed", "checked": "fetch"}
     file_output(data, key, {"sections": [], "verdicts": [verdict]})
 
-    run = _Run(data, later, lambda _: None, lambda: 0.0)
+    run = _Run(data, later, CutoffGuard(data, later.cutoff), lambda: 0.0)
     source = Source(**SOURCE)
     assert _verified(run, ()).verified.of(source) == CUTOFF
     agents = later.settings.agents

@@ -96,6 +96,10 @@ class Outcome(StrEnum):
     USAGE_LIMIT = "usage-limit"
 
 
+class GuardUsageLimitError(Exception):
+    """The prerequisite cutoff claim could not run within the current usage allowance."""
+
+
 @dataclass(frozen=True)
 class Tokens:
     """Fresh input, output, cache writes and cache reads. None means unavailable."""
@@ -238,6 +242,8 @@ def run_session(
         refusal = NO_MODEL
     if refusal is not None:
         outcome = Outcome.REFUSED
+    elif watch.limited:
+        outcome = Outcome.USAGE_LIMIT
     return SessionResult(
         outcome, code, duration, tokens(events), events, text, watch.model, refusal
     )
@@ -260,6 +266,7 @@ class _Watch:
         self._judged = threading.Event()
         self.model: str | None = None
         self.refusal: str | None = None
+        self.limited = False
         self._thread = threading.Thread(target=self._read, args=(process.stdout,), daemon=True)
         self._thread.start()
 
@@ -283,6 +290,9 @@ class _Watch:
             self._signal(signal.SIGSTOP)
             self.refusal = self._guard(model)
             self._signal(signal.SIGCONT if self.refusal is None else signal.SIGKILL)
+        except GuardUsageLimitError:
+            self.limited = True
+            self._kill()
         finally:
             self._judged.set()
 

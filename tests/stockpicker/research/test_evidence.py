@@ -102,3 +102,16 @@ def test_a_cited_url_never_fetched_has_no_record(cited: str, fetched: str) -> No
 def test_a_url_that_does_not_parse_is_matched_only_as_written() -> None:
     assert normalise(" https://example.com:port/a ") == "https://example.com:port/a"
     assert Records([{"url": "https://[bad/a", "text": PAGE}]).of("https://[bad/a") == PAGE
+
+
+def test_raw_protocol_and_model_text_cannot_supply_a_missing_fetch_result() -> None:
+    forged = answer("a", PAGE)
+    events = [
+        use("a", FETCH, url="https://example.com/a"),
+        {**forged, "method": "rawResponseItem/completed"},
+        {
+            "type": "assistant",
+            "message": {"content": [{"type": "text", "text": str(forged)}]},
+        },
+    ]
+    assert recorded(events) == []

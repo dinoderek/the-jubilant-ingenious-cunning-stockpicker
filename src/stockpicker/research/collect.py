@@ -54,13 +54,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from stockpicker.core.config import CLAUDE
+from stockpicker.core.config import CODEX, Agent
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import Symbol
 from stockpicker.data.earnings import earnings_as_of
 from stockpicker.ledger.filed import record_transcript
+from stockpicker.pickers.codex_tools import Role
 from stockpicker.pickers.cutoff import CutoffGuard
-from stockpicker.pickers.session import Clock, Guard, Outcome, command
+from stockpicker.pickers.session import Clock, Guard, Outcome
 from stockpicker.research import bar, review
 from stockpicker.research.citations import Checked, Kept, check, sections
 from stockpicker.research.evidence import Records, recorded
@@ -90,7 +91,7 @@ from stockpicker.research.products import (
     read_flag,
     structure,
 )
-from stockpicker.research.researcher import TOOLS, Attempt, Launch, attempts
+from stockpicker.research.researcher import Attempt, Launch, attempts
 from stockpicker.research.review import REVIEWER, Given
 from stockpicker.research.rounds import Round, disagreements, tally, verdict_rows
 from stockpicker.research.toolcalls import counts
@@ -122,14 +123,11 @@ class Products:
     market: Output | None
     tickers: Mapping[Symbol, Output]
     company_files: Mapping[Symbol, Output]
+    halted: bool = False
 
 
 ROUNDS = 2
 """How often a product is tried: once, and once more if it lost more than half its items."""
-
-
-class ResearchBackendError(Exception):
-    """An uncached product needs a backend that cannot yet be launched."""
 
 
 @dataclass(frozen=True)
@@ -149,11 +147,14 @@ class _Job:
 class _Run:
     data: DataDir
     tick: ResearchTick
-    guard: Guard
+    guard: CutoffGuard
     clock: Clock
     halted: threading.Event = field(default_factory=threading.Event)
     verified: Verified = field(default_factory=Verified)
     """The sources earlier reviews confirmed, for the stage being run."""
+
+    def guard_for(self, agent: Agent) -> Guard:
+        return self.guard.codex if agent.backend == CODEX else self.guard
 
 
 def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.monotonic) -> Products:
@@ -166,7 +167,7 @@ def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.mono
     company = [_company_job(run, s, tickers.get(s)) for s in symbols]
     written = _stage(_verified(run, (MARKET_PRODUCT.name, TICKER_PRODUCT.name)), company)
     files = {s: written[s] for s in symbols if s in written}
-    return Products(filed.get(MARKET), tickers, files)
+    return Products(filed.get(MARKET), tickers, files, run.halted.is_set())
 
 
 def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None = None) -> _Job:
@@ -227,11 +228,6 @@ def _stage(run: _Run, jobs: Sequence[_Job | None]) -> dict[str, Output]:
     wanted = [job for job in jobs if job is not None]
     found = {job.subject: find_output(run.data, job.key) for job in wanted}
     todo = [job for job in wanted if found[job.subject] is None]
-    if todo:
-        for role in sorted({REVIEWER, *(job.product.name for job in todo)}):
-            backend = run.tick.settings.agents[role].backend
-            if backend != CLAUDE:
-                raise ResearchBackendError(f"research.{role}: backend {backend!r} cannot launch")
     with ThreadPoolExecutor(max_workers=run.tick.settings.concurrency) as pool:
         futures = [pool.submit(_produce, run, job) for job in todo]
         for job, future in zip(todo, futures, strict=True):
@@ -267,6 +263,11 @@ def _round(run: _Run, job: _Job) -> Round:
     verdicts = review.read_verdicts(judged[-1].output if judged else None, givens)
     if isinstance(verdicts, str):
         return Round(done, checked, evidence, givens, judged)
+    agents = tick.settings.agents
+    if CODEX in (agents[job.product.name].backend, agents[REVIEWER].backend):
+        verdicts = review.attest_fetches(
+            items, verdicts, Records(recorded(judged[-1].result.events))
+        )
     final = review.apply(checked, verdicts)
     return Round(done, checked, evidence, givens, judged, verdicts, final)
 
@@ -281,13 +282,12 @@ def _research(run: _Run, job: _Job) -> list[Attempt]:
     if job.flagged is not None:
         product = flagged(product, job.flagged)
     task = prompt(product, job.subject, window, tick.settings.sources, budget)
-    argv = command(agent.model, agent.effort, prompt=task, tools=TOOLS, max_turns=budget.turns)
-    launch = Launch(argv, job.product.output, agent)
+    launch = Launch.for_role(agent, task, job.product.output, Role.RESEARCHER, budget.turns)
 
     def shape(text: str | None) -> tuple[str, ...]:
         return structure(job.product, job.subject, text)
 
-    return attempts(launch, shape, run.halted, run.guard, run.clock)
+    return attempts(launch, shape, run.halted, run.guard_for(agent), run.clock)
 
 
 def _review(run: _Run, job: _Job, items: Sequence[Kept], givens: Sequence[Given]) -> list[Attempt]:
@@ -296,12 +296,12 @@ def _review(run: _Run, job: _Job, items: Sequence[Kept], givens: Sequence[Given]
     agent = tick.settings.agents[REVIEWER]
     title = job.product.headings(job.subject)[0].removeprefix("# ")
     task = review.prompt(title, tick.cutoff, tick.settings.sources, items, givens)
-    argv = command(agent.model, agent.effort, prompt=task, tools=review.TOOLS)
+    launch = Launch.for_role(agent, task, review.OUTPUT, Role.REVIEWER)
 
     def shape(text: str | None) -> tuple[str, ...]:
         return review.check(text, givens)
 
-    return attempts(Launch(argv, review.OUTPUT, agent), shape, run.halted, run.guard, run.clock)
+    return attempts(launch, shape, run.halted, run.guard_for(agent), run.clock)
 
 
 def _file(run: _Run, job: _Job, rounds: Sequence[Round]) -> Output | None:
@@ -419,6 +419,13 @@ def _transcript(run: _Run, job: _Job, where: _Session, attempt: Attempt) -> dict
         **counts(result.events),
         "problems": list(attempt.problems),
     }
+    if result.requested_model is not None:
+        summary.update(
+            provider=CODEX,
+            requested_model=result.requested_model,
+            requested_effort=result.requested_effort,
+            reported_effort=result.reported_effort,
+        )
     record = {
         "universe": run.tick.universe.universe,
         "product": job.product.name,

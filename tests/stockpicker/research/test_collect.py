@@ -13,6 +13,7 @@ from stockpicker.core.timeutil import format_instant
 from stockpicker.core.types import Symbol
 from stockpicker.data.earnings import refresh_earnings
 from stockpicker.ledger.filed import read_transcript
+from stockpicker.pickers.cutoff import CutoffGuard
 from stockpicker.pickers.session import Outcome, SessionResult, Tokens
 from stockpicker.research.bar import NO_FILE
 from stockpicker.research.collect import (
@@ -337,7 +338,7 @@ def test_the_usage_limit_files_nothing_so_a_later_collection_runs_it(
     claude = fake(tmp_path, monkeypatch, research="Market feed=usage-limit,product")
     data = DataDir(data_dir)
     halted = collect_products(data, tick(concurrency=1))
-    assert halted == Products(None, {}, {})
+    assert halted == Products(None, {}, {}, halted=True)
     assert subjects(claude) == ["Market feed"]
     resumed = collect_products(data, tick(concurrency=1))
     assert resumed.market is not None
@@ -351,7 +352,7 @@ def test_a_retry_the_usage_limit_cut_short_files_nothing_but_spent_retries_file_
     data, at = DataDir(data_dir), tick()
     crashed = Attempt(["claude"], SessionResult(Outcome.CRASH, 3, 0, Tokens()), None, ())
     job = _job(at, TICKER_PRODUCT, AAPL)
-    halted = _Run(data, at, lambda _: None, lambda: 0.0)
+    halted = _Run(data, at, CutoffGuard(data, at.cutoff), lambda: 0.0)
     halted.halted.set()
     # Another job hit the usage limit before this one's retry (`retries = 1`) started.
     assert _file(halted, job, [Round([crashed])]) is None
@@ -360,7 +361,9 @@ def test_a_retry_the_usage_limit_cut_short_files_nothing_but_spent_retries_file_
     assert spent is not None
     assert spent.record["outcome"] == FAILED
     other = _job(at, TICKER_PRODUCT, MSFT)
-    unhalted = _file(_Run(data, at, lambda _: None, lambda: 0.0), other, [Round([crashed])])
+    unhalted = _file(
+        _Run(data, at, CutoffGuard(data, at.cutoff), lambda: 0.0), other, [Round([crashed])]
+    )
     assert unhalted is not None
     assert unhalted.record["outcome"] == FAILED
 

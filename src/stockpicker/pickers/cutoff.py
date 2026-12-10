@@ -22,7 +22,14 @@ from stockpicker.core.tomltable import ConfigError, Table
 from stockpicker.ledger.filed import FiledError, file_record
 from stockpicker.pickers.codex import CodexRequest, run_codex
 from stockpicker.pickers.codex_tools import Role
-from stockpicker.pickers.session import Clock, Outcome, SessionResult, command, run_session
+from stockpicker.pickers.session import (
+    Clock,
+    GuardUsageLimitError,
+    Outcome,
+    SessionResult,
+    command,
+    run_session,
+)
 
 TABLE = Path(__file__).with_name("models.toml")
 CLAIMS = "claims"
@@ -152,6 +159,7 @@ class Claim:
     month: date | None
     answer: str
     failure: str | None = None
+    limited: bool = False
 
 
 def ask_claim(model: str, clock: Clock = time.monotonic, *, provider: str = CLAUDE) -> Claim:
@@ -172,7 +180,7 @@ def ask_claim(model: str, clock: Clock = time.monotonic, *, provider: str = CLAU
 def _claim(result: SessionResult, answer: str) -> Claim:
     if result.outcome is not Outcome.OK:
         why = result.refusal or f"the session ended: {result.outcome.value}"
-        return Claim(None, "", why)
+        return Claim(None, "", why, result.outcome is Outcome.USAGE_LIMIT)
     return Claim(claimed_month(answer), answer)
 
 
@@ -285,6 +293,8 @@ class CutoffGuard:
             claim = claim_for(self.data, model, self.instant, self.ask, provider=provider)
         except (FiledError, RecordError) as error:
             claim = Claim(None, "", str(error))
+        if claim.limited:
+            raise GuardUsageLimitError(f"the cutoff claim reached the usage limit for {model}")
         if claim.month is not None:
             return refusal(model, self.instant, self.table, claim.month, provider=provider)
         label = _label(provider, model)

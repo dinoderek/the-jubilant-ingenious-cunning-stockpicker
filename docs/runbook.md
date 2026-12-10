@@ -26,11 +26,13 @@ tick decided before the open prints "decided, not yet filled", and a call after
 the open fills it. `--from` and `--to` replay a past range as replay runs, inside
 the universe's collection window; a range outside it fails before any work.
 
-Its output counts the new runs, the capture and the packages, then each tick
-instant's runs by state: filled, decided but not yet filled, skipped past the
-decision window, or waiting for a package; "nothing to do" means nothing is
-pending. Exit 1 means something could not be done (stderr says what), or
-another `sp run` holds the data directory; 2 means the request is wrong.
+It counts runs, capture and packages, then shows each tick’s run states. Exit
+1 reports an error or a busy data directory. Exit 2 reports invalid input.
+
+Set `backend = "codex"`, `model` and `effort` in the desired research role
+table in `universe.toml` (load `docs/pipeline.md` for settings). Codex uses
+an existing ChatGPT subscription. After a usage limit resets, rerun to
+resume collection.
 
 Schedule one call before each cutoff, to capture, and one after each open, to
 fill; calls between are cheap. For the starter universe (cutoff 08:30 New York),

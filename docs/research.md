@@ -20,7 +20,9 @@ and sections are in `src/stockpicker/research/products.py`, versioned by
 
 - **Fresh sessions.** A feed session sees no earlier feed; a company-file
   session does not see the previous version. Each is a researcher session
-  with web search, web fetch and file writing only, past the cutoff guard.
+  with search, fetch and file writing, past the cutoff guard. Codex searches
+  the public web through Bing and fetches bounded HTML or text from public
+  HTTP(S) addresses. The fetch includes the resolved URL and page text.
 - **No figures from the web.** Every prompt forbids share prices, index
   levels, price moves, market values, valuation multiples and price
   targets; pickers get prices from the price set.
@@ -38,12 +40,11 @@ Each product's `[research.<product>]` settings set `max_searches`,
 - **The prompt states the budget,** a soft one: a session over it still
   files its output. It asks every web fetch for the page's publication date,
   its publisher and the passage used, so the fetch's result shows them.
-- **The turn limit** (`--max-turns`) stops a runaway session; it sits well
-  above a session that keeps to its budget. A session it stops is a failed
-  attempt, retried like a crash.
+- **The turn limit** caps Claude turns or Codex model responses. A stopped
+  session is a failed attempt, retried like a crash.
 - **Counts.** Every session of an output, researcher's and reviewer's,
   records the web searches and fetches it made in the output's session
-  summary.
+  summary. Failed calls count once each.
 
 ## Citation rule
 

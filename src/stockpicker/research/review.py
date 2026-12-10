@@ -42,13 +42,14 @@ versions the prompt; change it with its text.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from stockpicker.core.timeutil import format_instant
-from stockpicker.research.citations import Checked, Drop, Kept
+from stockpicker.research.citations import Checked, Drop, Kept, Source
 from stockpicker.research.evidence import Records, normalise
 from stockpicker.research.products import KIND_TEXT
 from stockpicker.research.sample import chosen
@@ -67,6 +68,7 @@ FLAGGED = "the reviewer flagged it: "
 ITEMS_MARKER = "Items:"
 RECORDS_MARKER = "Records:"
 PRODUCT_MARKER = "Product: "
+EDGAR_DOCUMENT = re.compile(r"sec\.gov(/Archives/edgar/data/[0-9]+/([0-9]{18}))/[^/?]+")
 
 PROMPT = """\
 You are the reviewer of a stock-picking experiment's research. The cutoff is
@@ -306,6 +308,39 @@ def check(text: str | None, givens: Sequence[Given]) -> tuple[str, ...]:
     """The problems with a written `review.json`: none if it judges every item once."""
     verdicts = read_verdicts(text, givens)
     return (verdicts,) if isinstance(verdicts, str) else ()
+
+
+def attest_fetches(
+    items: Sequence[Kept], verdicts: Sequence[Verdict], fetched: Records
+) -> list[Verdict]:
+    """Require a successful source fetch for fetch-based confirmation or agreement."""
+    found = []
+    for item, original in zip(items, verdicts, strict=True):
+        verdict = original
+        if verdict.checked == FETCH and not _opened(item.source, fetched):
+            verdict = replace(
+                verdict,
+                keep=False,
+                confirmed=False,
+                reason=verdict.reason or "the reviewer did not obtain evidence from this source",
+                agreement=UNKNOWN if verdict.agreement is not None else None,
+                difference=None,
+            )
+        found.append(verdict)
+    return found
+
+
+def _opened(source: Source, fetched: Records) -> bool:
+    if fetched.of(source.url) is not None:
+        return True
+    if source.kind != "filing":
+        return False
+    match = EDGAR_DOCUMENT.fullmatch(normalise(source.url))
+    if match is None:
+        return False
+    directory, number = match.groups()
+    index = f"{number[:10]}-{number[10:12]}-{number[12:]}-index.htm"
+    return fetched.of(f"https://www.sec.gov{directory}/{index}") is not None
 
 
 def apply(checked: Checked, verdicts: Sequence[Verdict]) -> Checked:

@@ -215,7 +215,7 @@ def test_the_usage_limit_in_a_reviewer_files_nothing_so_a_later_collection_runs_
 ) -> None:
     claude = fake(tmp_path, monkeypatch, review="Market feed=usage-limit,keep")
     data = DataDir(data_dir)
-    assert collect_products(data, tick(concurrency=1)) == Products(None, {}, {})
+    assert collect_products(data, tick(concurrency=1)) == Products(None, {}, {}, halted=True)
     assert claude.reviewed() == [("Market feed", "usage-limit")]
     assert subjects(claude) == ["Market feed"]
     resumed = collect_products(data, tick(concurrency=1))
