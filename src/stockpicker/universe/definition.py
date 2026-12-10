@@ -30,7 +30,15 @@ from typing import Any
 
 from stockpicker.core.calendar import calendar_names
 from stockpicker.core.clock import BeforeOpenCadence
-from stockpicker.core.config import Agent, CaptureSettings, Timing, read_agent, read_capture
+from stockpicker.core.config import (
+    CLAUDE,
+    CODEX,
+    Agent,
+    CaptureSettings,
+    Timing,
+    read_agent,
+    read_capture,
+)
 from stockpicker.core.ids import NAME, digest
 from stockpicker.core.timeutil import format_duration
 from stockpicker.core.tomltable import ConfigError, Table
@@ -84,8 +92,7 @@ class ResearchSettings:
         return {
             "agents": {
                 name: {
-                    "model": agent.model,
-                    "effort": agent.effort,
+                    **agent.model_settings(),
                     "timeout": format_duration(agent.timeout),
                     "retries": agent.retries,
                 }
@@ -179,7 +186,7 @@ def _research(table: Table) -> ResearchSettings:
     sample = SAMPLE_ONE_IN
     for name in PRODUCTS:
         session = table.table(name)
-        agents[name] = read_agent(session)
+        agents[name] = read_agent(session, backends=(CLAUDE, CODEX))
         if name in BUDGETED:
             budgets[name] = _budget(session)
         elif "sample_one_in" in session:

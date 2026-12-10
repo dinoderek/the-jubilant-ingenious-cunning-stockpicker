@@ -96,12 +96,20 @@ class Portfolio:
 
 @dataclass(frozen=True)
 class Agent:
-    """A model session's settings."""
+    """A session's backend, model, effort, timeout and retries."""
 
     model: str
     effort: str
     timeout: timedelta
     retries: int
+    backend: str = CLAUDE
+
+    def model_settings(self) -> dict[str, str]:
+        """Model selection as key data, omitting the default provider for stable keys."""
+        settings = {"model": self.model, "effort": self.effort}
+        if self.backend != CLAUDE:
+            settings["provider"] = self.backend
+        return settings
 
 
 @dataclass(frozen=True)
@@ -258,15 +266,14 @@ def _pickers(table: Table, directory: Path, portfolio: Portfolio) -> list[Picker
     pickers: list[PickerConfig] = []
     for name in _named(table, set()):
         entry = table.table(name)
-        backend = entry.choice("backend", (CLAUDE, CODEX)) if "backend" in entry else CLAUDE
         prompt = _read_prompt(entry, directory)
-        agent = read_agent(entry)
+        agent = read_agent(entry, backends=(CLAUDE, CODEX))
         repeats = entry.integer("repeats", 1)
         if repeats > MAX_REPEATS:
             raise entry.fail("repeats", f"must be at most {MAX_REPEATS}, got {repeats}")
         entry.done()
         content = {
-            "kind": backend,
+            "kind": agent.backend,
             "prompt": prompt,
             "model": agent.model,
             "effort": agent.effort,
@@ -275,7 +282,7 @@ def _pickers(table: Table, directory: Path, portfolio: Portfolio) -> list[Picker
         pickers.append(
             PickerConfig(
                 name=name,
-                kind=backend,
+                kind=agent.backend,
                 baseline=False,
                 repeats=repeats,
                 agent=agent,
@@ -324,8 +331,8 @@ def _kind(table: Table) -> str:
     return kind
 
 
-def read_agent(table: Table) -> Agent:
-    """A session's `model`, `effort`, `timeout` and `retries` keys; other keys are left unread."""
+def read_agent(table: Table, *, backends: tuple[str, ...] = ()) -> Agent:
+    """Read session settings, consuming an optional `backend` when choices are supplied."""
     timeout = table.duration("timeout")
     if timeout <= timedelta(0):
         raise table.fail("timeout", "must be positive")
@@ -334,4 +341,5 @@ def read_agent(table: Table) -> Agent:
         effort=table.choice("effort", EFFORTS),
         timeout=timeout,
         retries=table.integer("retries", 0),
+        backend=table.choice("backend", backends) if backends and "backend" in table else CLAUDE,
     )

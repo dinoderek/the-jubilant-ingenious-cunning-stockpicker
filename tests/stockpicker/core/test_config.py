@@ -91,7 +91,9 @@ def test_picker_backend_changes_identity_only_for_codex(tmp_path: Path) -> None:
     assert load_experiment(directory).pickers[0].kind == CLAUDE
 
     edit(directory, 'backend = "claude"', 'backend = "codex"')
-    assert load_experiment(directory).pickers[0].kind == CODEX
+    picker = load_experiment(directory).pickers[0]
+    assert picker.kind == CODEX
+    assert picker.agent == Agent("sonnet", "medium", timedelta(minutes=20), 2, CODEX)
     assert {key for key, value in ids(directory).items() if value != legacy[key]} == {"mvp"}
 
 

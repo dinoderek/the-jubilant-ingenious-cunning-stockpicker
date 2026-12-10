@@ -64,7 +64,7 @@ from stockpicker.data.priceset import (
 from stockpicker.data.source import EarningsDates, OpeningPrices, Source
 from stockpicker.data.store import MarketStore
 from stockpicker.pickers.session import Clock
-from stockpicker.research.collect import ResearchTick, collect_products
+from stockpicker.research.collect import ResearchBackendError, ResearchTick, collect_products
 from stockpicker.research.researchset import ResearchSet, build_research_set, find_research_set
 from stockpicker.universe.builder import MembershipBuilder, ResolvedUniverse, resolve
 from stockpicker.universe.definition import UniverseDefinition
@@ -277,7 +277,10 @@ class Collector:
             return found
         refresh_earnings(self._data, self._source(tick.calendar), universe.symbols, now)
         since = tick.earlier[0]
-        collect_products(self._data, ResearchTick(universe, settings, since), self._clock)
+        try:
+            collect_products(self._data, ResearchTick(universe, settings, since), self._clock)
+        except ResearchBackendError as error:
+            raise CollectError(str(error)) from error
         return build_research_set(self._data, universe, settings, tick.earlier)
 
     def _fills(
