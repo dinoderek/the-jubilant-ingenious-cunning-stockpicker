@@ -11,8 +11,8 @@
 | Acceptance | One behaviour end to end through `sp` | `tests/acceptance/`, via `tests/stockpicker/cli/run_harness.py` |
 | Live | Real services and model CLIs | `tests/live/live_<name>.py`, by extra lane |
 
-The `unit` and `coverage` lanes run offline tests. Use the cheapest layer
-that proves a claim. Codex evidence stays in the data directory.
+Use the cheapest offline layer that proves a claim. Run live Codex probes
+through the session adapter and keep evidence in the data directory.
 
 ## Rules
 

@@ -46,7 +46,6 @@ usage each assistant message reported.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import signal
@@ -62,6 +61,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from stockpicker.core.records import encode_json
+from stockpicker.pickers.session_process import signal_group
 
 BINARY = "claude"
 KICKOFF = "Read CLAUDE.md in this directory and follow it."
@@ -81,7 +81,7 @@ MAX_TURNS = "error_max_turns"
 
 Clock = Callable[[], float]
 Guard = Callable[[str], str | None]
-"""Given the exact model ID a session reports, why it is refused, or None."""
+"""Given the model ID used for admission, why the session is refused, or None."""
 NO_MODEL = "the session reported no model ID"
 
 
@@ -98,22 +98,22 @@ class Outcome(StrEnum):
 
 @dataclass(frozen=True)
 class Tokens:
-    """Token counts: fresh input, output, and input written to and read from the cache."""
+    """Fresh input, output, cache writes and cache reads. None means unavailable."""
 
-    input: int = 0
-    output: int = 0
-    cache_creation: int = 0
-    cache_read: int = 0
+    input: int | None = 0
+    output: int | None = 0
+    cache_creation: int | None = 0
+    cache_read: int | None = 0
 
     def __add__(self, other: Tokens) -> Tokens:
         return Tokens(
-            self.input + other.input,
-            self.output + other.output,
-            self.cache_creation + other.cache_creation,
-            self.cache_read + other.cache_read,
+            _sum_counts(self.input, other.input),
+            _sum_counts(self.output, other.output),
+            _sum_counts(self.cache_creation, other.cache_creation),
+            _sum_counts(self.cache_read, other.cache_read),
         )
 
-    def to_data(self) -> dict[str, int]:
+    def to_data(self) -> dict[str, int | None]:
         """The counts as a JSON object."""
         return {
             "input": self.input,
@@ -135,11 +135,20 @@ class Tokens:
         )
 
 
+def _sum_counts(left: int | None, right: int | None) -> int | None:
+    return None if left is None or right is None else left + right
+
+
 @dataclass(frozen=True)
 class SessionResult:
     """What one session did: its outcome, exit status (None if killed or never started),
     wall-clock duration, tokens, its stream of JSON events, its stderr, the exact model ID
-    it reported (None if none), and why the guard refused it (None unless refused)."""
+    it reported (None if none), and why it was refused (None unless refused).
+
+    Codex keeps requested settings separate and exposes its staged files and assistant
+    answer only after an admitted, completed turn. Its events include raw CLI events
+    and tool call/result blocks that the research evidence reader can pair by ID.
+    """
 
     outcome: Outcome
     exit: int | None
@@ -149,6 +158,11 @@ class SessionResult:
     stderr: str = ""
     model: str | None = None
     refusal: str | None = None
+    requested_model: str | None = None
+    requested_effort: str | None = None
+    reported_effort: str | None = None
+    answer: str | None = None
+    files: Mapping[str, str] = field(default_factory=dict)
 
 
 def command(
@@ -278,7 +292,7 @@ class _Watch:
     def _signal(self, number: signal.Signals) -> None:
         with self._lock:
             if not self._gone:
-                _signal_group(self._process.pid, number)
+                signal_group(self._process.pid, number)
 
     def gone(self) -> None:
         """Marks the group gone: from now on only `_wait` signals it, then reaps it."""
@@ -337,15 +351,7 @@ def _wait(
 
 
 def _kill_group(group: int) -> None:
-    _signal_group(group, signal.SIGKILL)
-
-
-def _signal_group(group: int, number: signal.Signals) -> None:
-    """Signals the session's group, if any of it is alive. The leader is our unreaped
-    child, so the group's ID is ours: macOS answers EPERM, not ESRCH, when every process
-    left in it has exited and awaits reaping."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(group, number)
+    signal_group(group, signal.SIGKILL)
 
 
 def read_events(lines: Iterable[str]) -> list[dict[str, Any]]:
