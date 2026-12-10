@@ -40,8 +40,8 @@ goes to no reviewer.
 - **A reviewer with no usable verdict** fails the output: `failed`, or
   `refused` if the guard refused it. The usage limit files nothing, as for the
   researcher's.
-- **The key** holds the reviewer's model, effort and sample, and
-  `REVIEW_VERSION`, so another reviewer reviews again.
+- **The key** holds reviewer identity and sample. Identity comprises
+  backend, model, effort and `REVIEW_VERSION`.
 
 ## Recorded evidence
 
@@ -76,8 +76,8 @@ but never judges it on a record.
 - **A match** is the same page, as records match, the same cited date as
   written and the same kind, confirmed on a record or by a fetch, whatever
   the item's wording verdict.
-- **Same reviewer settings:** the same universe's reviews under the same
-  `REVIEW_VERSION`, reviewer model and effort, whatever their sample.
+- **Same reviewer identity:** confirmations come from reviews of the same
+  universe. An omitted provider means Claude. Sample size does not affect eligibility.
 - **Which reviews count:** those at earlier instants, and at this instant
   those of the products of an earlier stage: the feeds', for a company file.
   Never another product of the same stage, so no review depends on another's
@@ -106,12 +106,11 @@ Some evidence is fetched anyway
 every picker at an instant is served, in the data directory's research-set files; its schema is in the
 module's docstring.
 
-- **Holds** the instant's market feed and ticker feeds, those of the earlier
-  ticks the caller names, up to `feed_lookback` of them, and each symbol's
-  current company file (`research.md`, "Storage and reuse"). The caller takes
-  the earlier ticks' instants, newest first, from the universe's cadence, so a
-  set never depends on which ticks were collected. A feed of any covered tick, this one
-  included, is the newest saved one for that instant, whatever settings wrote it.
+- **Holds** the instant's market and ticker feeds, up to `feed_lookback`
+  earlier ticks' feeds, and each symbol's current company file
+  (`research.md`, "Storage and reuse"). The caller takes earlier instants,
+  newest first, from the universe's cadence. A feed is the newest saved one
+  for its instant, whatever settings wrote it.
 - **Universe symbols only.** A dropped symbol a run still holds gets prices
   and no research.
 - **Withheld.** A symbol none of whose company files has met the bar

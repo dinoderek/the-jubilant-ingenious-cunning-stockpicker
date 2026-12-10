@@ -22,9 +22,10 @@ budget settings and each session's `searches` and `fetches`:
                  about starts
     product      `market_feed`, `ticker_feed` or `company_file`
     subject      `market` for the market feed, else the symbol
-    settings     {prompt_version, review_version, model, effort, max_searches,
+    settings     {prompt_version, review_version, provider, model, effort, max_searches,
                  max_fetches, max_turns, sources,
-                 reviewer: {model, effort, sample_one_in}}
+                 reviewer: {provider, model, effort, sample_one_in}};
+                 absent providers mean Claude
     outcome      `saved`; `failed`, with no output that passed the structure check, or
                  no review; `refused` by the cutoff guard; or `rejected`, having lost
                  more than half its items twice
@@ -88,6 +89,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from stockpicker.core.config import CLAUDE
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.index import current_index
 from stockpicker.core.timeutil import format_instant, parse_instant
@@ -142,11 +144,27 @@ class OutputKey:
     def match(self) -> Match:
         """Accepts the record filed under this key."""
         wanted = self.head()
+        settings = _settings_identity(wanted.pop("settings"))
 
         def match(record: Mapping[str, Any]) -> bool:
-            return all(record.get(field) == value for field, value in wanted.items())
+            if any(record.get(field) != value for field, value in wanted.items()):
+                return False
+            stored = record.get("settings")
+            return isinstance(stored, Mapping) and _settings_identity(stored) == settings
 
         return match
+
+
+def _without_default_provider(settings: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in settings.items() if (key, value) != ("provider", CLAUDE)}
+
+
+def _settings_identity(settings: Mapping[str, Any]) -> dict[str, Any]:
+    canonical = _without_default_provider(settings)
+    reviewer = canonical.get("reviewer")
+    if isinstance(reviewer, Mapping):
+        canonical["reviewer"] = _without_default_provider(reviewer)
+    return canonical
 
 
 @dataclass(frozen=True)

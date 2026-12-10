@@ -155,9 +155,14 @@ def test_every_tick_names_the_content_ids_of_what_it_was_served(
     again = harness.run(*ONE_TICK)
     assert packages(again) == [package]
     assert shown(harness, package) == ids
+    research_calls = harness.claude.research_calls()
+    review_calls = harness.claude.review_calls()
     (harness.experiment / "prompt.md").write_text("Pick better.\n", encoding="utf-8")
     edited = harness.run(*ONE_TICK)
     assert edited.out[1] == "runs: 3, 1 new"
+    assert edited.out[2] == "packages: 0 collected, 1 reused"
+    assert harness.claude.research_calls() == research_calls
+    assert harness.claude.review_calls() == review_calls
     [new] = [run for run in harness.runs() if run.startswith("lean") and run != lean]
     renamed = harness.sp("tick", "show", new, "1").out
     assert f"  picker: {picker}" not in renamed

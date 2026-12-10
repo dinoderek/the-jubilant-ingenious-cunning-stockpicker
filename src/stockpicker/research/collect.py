@@ -54,6 +54,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
+from stockpicker.core.config import CLAUDE
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.types import Symbol
 from stockpicker.data.earnings import earnings_as_of
@@ -127,6 +128,10 @@ ROUNDS = 2
 """How often a product is tried: once, and once more if it lost more than half its items."""
 
 
+class ResearchBackendError(Exception):
+    """An uncached product needs a backend that cannot yet be launched."""
+
+
 @dataclass(frozen=True)
 class _Job:
     product: Product
@@ -169,13 +174,11 @@ def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None
     settings = {
         "prompt_version": PROMPT_VERSION,
         "review_version": review.REVIEW_VERSION,
-        "model": agent.model,
-        "effort": agent.effort,
+        **agent.model_settings(),
         **tick.settings.budgets[product.name].to_data(),
         "sources": list(tick.settings.sources),
         "reviewer": {
-            "model": reviewer.model,
-            "effort": reviewer.effort,
+            **reviewer.model_settings(),
             "sample_one_in": tick.settings.sample_one_in,
         },
     }
@@ -213,7 +216,7 @@ def _verified(run: _Run, earlier: Sequence[str]) -> _Run:
     """The run, for a stage after the stages of the `earlier` products, with the sources
     earlier reviews confirmed."""
     tick, agent = run.tick, run.tick.settings.agents[REVIEWER]
-    reviewer = Reviewer(review.REVIEW_VERSION, agent.model, agent.effort)
+    reviewer = Reviewer(review.REVIEW_VERSION, agent.model, agent.effort, agent.backend)
     scope = Scope(tick.universe.universe, tick.cutoff, reviewer, frozenset(earlier))
     return replace(run, verified=lookup(run.data, scope))
 
@@ -224,6 +227,11 @@ def _stage(run: _Run, jobs: Sequence[_Job | None]) -> dict[str, Output]:
     wanted = [job for job in jobs if job is not None]
     found = {job.subject: find_output(run.data, job.key) for job in wanted}
     todo = [job for job in wanted if found[job.subject] is None]
+    if todo:
+        for role in sorted({REVIEWER, *(job.product.name for job in todo)}):
+            backend = run.tick.settings.agents[role].backend
+            if backend != CLAUDE:
+                raise ResearchBackendError(f"research.{role}: backend {backend!r} cannot launch")
     with ThreadPoolExecutor(max_workers=run.tick.settings.concurrency) as pool:
         futures = [pool.submit(_produce, run, job) for job in todo]
         for job, future in zip(todo, futures, strict=True):

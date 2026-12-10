@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,35 @@ def test_an_output_is_filed_once_under_its_key(tmp_path: Path) -> None:
     assert find_output(data, wider) is None
 
 
+@pytest.mark.parametrize("stored_provider", [{}, {"provider": "claude"}])
+def test_claude_output_keys_match_with_or_without_provider_fields(
+    tmp_path: Path, stored_provider: dict[str, str]
+) -> None:
+    data = DataDir(tmp_path)
+    reviewer = {"model": "sonnet", "effort": "low"}
+    legacy = replace(key(), settings={**SETTINGS, "reviewer": reviewer})
+    explicit = replace(
+        legacy,
+        settings={
+            **legacy.settings,
+            "provider": "claude",
+            "reviewer": {**reviewer, "provider": "claude"},
+        },
+    )
+    stored_key = replace(
+        legacy,
+        settings={
+            **legacy.settings,
+            **stored_provider,
+            "reviewer": {**reviewer, **stored_provider},
+        },
+    )
+    saved = file_output(data, stored_key, record())
+    assert find_output(data, legacy) == find_output(data, explicit) == saved
+    assert file_output(data, explicit, record(outcome=FAILED)) == saved
+    assert find_outputs(data, legacy.universe, CUTOFF) == [saved]
+
+
 def test_an_output_renders_its_kept_items_under_the_instant_it_was_assembled_for(
     tmp_path: Path,
 ) -> None:
@@ -119,10 +149,13 @@ def test_a_symbols_company_files_are_listed_oldest_first_each_saying_if_it_met_t
     tmp_path: Path,
 ) -> None:
     data = DataDir(tmp_path)
-    newer = file_output(data, key(CUTOFF - timedelta(days=1)), record(bar=["stale"]))
+    by_codex = replace(key(CUTOFF - timedelta(days=1)), settings={**SETTINGS, "provider": "codex"})
+    newer = file_output(data, by_codex, record(bar=["stale"]))
     old = file_output(data, key(CUTOFF - timedelta(days=5)), record(bar=[]))
     file_output(data, key(CUTOFF + timedelta(days=1)), record(bar=[]))
     assert company_files(data, "small", "AAPL", CUTOFF) == [old, newer]
+    assert current_company_file(data, "small", "AAPL", CUTOFF) == newer
+    assert company_file_before(data, "small", "AAPL", CUTOFF) == newer
     assert [met_bar(output) for output in (old, newer)] == [True, False]
     assert company_files(data, "small", "AAPL", CUTOFF - timedelta(days=6)) == []
 

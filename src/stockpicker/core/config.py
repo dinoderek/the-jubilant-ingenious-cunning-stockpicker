@@ -46,6 +46,7 @@ SCHEMA_VERSION = 2
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE = "claude"
 """The picker kind of every `[pickers.<name>]` configuration."""
+CODEX = "codex"
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
 MAX_REPEATS = 100
 """At most this many runs of one picker configuration, so every run ID stays short."""
@@ -96,12 +97,20 @@ class Portfolio:
 
 @dataclass(frozen=True)
 class Agent:
-    """A Claude session's model, effort, timeout and retries."""
+    """A session's backend, model, effort, timeout and retries."""
 
     model: str
     effort: str
     timeout: timedelta
     retries: int
+    backend: str = CLAUDE
+
+    def model_settings(self) -> dict[str, str]:
+        """Model selection as key data, omitting the default provider for stable keys."""
+        settings = {"model": self.model, "effort": self.effort}
+        if self.backend != CLAUDE:
+            settings["provider"] = self.backend
+        return settings
 
 
 @dataclass(frozen=True)
@@ -323,8 +332,8 @@ def _kind(table: Table) -> str:
     return kind
 
 
-def read_agent(table: Table) -> Agent:
-    """A session's `model`, `effort`, `timeout` and `retries` keys; other keys are left unread."""
+def read_agent(table: Table, *, backends: tuple[str, ...] = ()) -> Agent:
+    """Read session settings, consuming an optional `backend` when choices are supplied."""
     timeout = table.duration("timeout")
     if timeout <= timedelta(0):
         raise table.fail("timeout", "must be positive")
@@ -333,4 +342,5 @@ def read_agent(table: Table) -> Agent:
         effort=table.choice("effort", EFFORTS),
         timeout=timeout,
         retries=table.integer("retries", 0),
+        backend=table.choice("backend", backends) if backends and "backend" in table else CLAUDE,
     )
