@@ -62,7 +62,7 @@ def test_an_unknown_kind_names_the_known_ones(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"baselines\.index\.kind: unknown picker kind"):
         build_picker(setup)
     with pytest.raises(
-        ConfigError, match="known: buy-and-hold-index, claude, equal-weight, random"
+        ConfigError, match="known: buy-and-hold-index, claude, codex, equal-weight, random"
     ):
         build_picker(setup)
 

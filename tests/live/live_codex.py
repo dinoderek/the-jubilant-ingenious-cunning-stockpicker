@@ -1,4 +1,4 @@
-"""Live Codex contract on macOS. Run with `./dev test live-codex`."""
+"""Live Codex contract. Run with `./dev test live-codex`."""
 
 from __future__ import annotations
 
@@ -13,12 +13,22 @@ from typing import Any
 
 import pytest
 
+from stockpicker.core.datadir import DataDir
+from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers import codex_launch
 from stockpicker.pickers.codex import CodexRequest, run_codex
 from stockpicker.pickers.codex_tools import READ, WRITE, Role
 from stockpicker.pickers.cutoff import CLAIM_EFFORT, CLAIM_PROMPT, CODEX, ask_claim, load_table
 from stockpicker.pickers.session import Outcome, SessionResult, Tokens
 from stockpicker.research.toolcalls import tool_calls
+from tests.stockpicker.cli.run_harness import (
+    AFTER_CUTOFF,
+    AFTER_OPEN,
+    BEFORE_CUTOFF,
+    Harness,
+    Setup,
+)
+from tests.stockpicker.runner.simulated import CODEX_PICKER, NO_BASELINES
 
 MODEL = "gpt-6-luna"
 EFFORT = "low"
@@ -193,3 +203,43 @@ def test_real_codex_model_answers_the_tool_free_cutoff_claim() -> None:
     assert claim.failure is None, claim.failure
     assert claim.month is not None, claim.answer
     assert claim.month <= load_table().models[CODEX, MODEL].cutoff, claim.answer
+
+
+def test_configured_picker_decides_and_fills_one_tick(
+    data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pickers = CODEX_PICKER.replace("retries = 2", "retries = 0")
+    harness = Harness(
+        tmp_path, data_dir, monkeypatch, capsys, Setup(pickers=pickers, baselines=NO_BASELINES)
+    )
+    (harness.experiment / "prompt.md").write_text(
+        "This is a synthetic test fixture. Read briefing.json and prices/summary.csv."
+        ' Write orders.json with exactly one order for AAPL, weight "0.1",'
+        ' reason "fixture", and replace notes.md with "fixture notes". Then stop.\n',
+        encoding="utf-8",
+    )
+    for now in (BEFORE_CUTOFF, AFTER_CUTOFF, AFTER_OPEN):
+        result = harness.at(now).run()
+        assert result.code == 0, result.err
+    (run,) = harness.runs()
+    events = harness.events(run)
+    orders = next(event.data for event in events if event.step == "orders")
+    session = next(event.data for event in events if event.step == "session")
+    transcripts = [
+        read_transcript(DataDir(data_dir), attempt["transcript"]) for attempt in session["sessions"]
+    ]
+    assert orders["error"] is None, [transcript["stderr"] for transcript in transcripts]
+    assert orders["notes"].strip() == "fixture notes"
+    (attempt,) = session["sessions"]
+    assert (attempt["purpose"], attempt["requested_model"], attempt["requested_effort"]) == (
+        "decide",
+        MODEL,
+        EFFORT,
+    )
+    assert attempt["tokens"]["output"] > 0
+    (fill,) = [event for event in events if event.kind == "fill"]
+    assert fill.data["symbol"] == "AAPL"
+    print(f"Configured picker tick usage {attempt['tokens']}")

@@ -10,7 +10,7 @@
 | `data` | Market-data sources, capture, and the point-in-time store |
 | `ledger` | Append-only events and queries over them |
 | `broker` | Pure: target weights to fills, with costs and constraints |
-| `pickers` | Picker interface, Claude picker and baselines |
+| `pickers` | Picker interface, model sessions and baselines |
 | `research` | Research products, review and research sets |
 | `universe` | Universes, resolved by instant |
 | `collector` | Packages per universe and tick |

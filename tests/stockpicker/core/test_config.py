@@ -8,6 +8,7 @@ import pytest
 
 from stockpicker.core.config import (
     CLAUDE,
+    CODEX,
     CONFIG_FILE,
     SCHEMA_VERSION,
     Agent,
@@ -80,6 +81,28 @@ def test_a_picker_configuration_s_id_is_its_name_and_a_content_hash(tmp_path: Pa
         assert match["name"] == picker.name
     # Stable: the same content in another directory has the same IDs.
     assert ids(copy_mvp(tmp_path, "again")) == ids(MVP)
+
+
+def test_picker_backend_changes_identity_only_for_codex(tmp_path: Path) -> None:
+    directory = copy_mvp(tmp_path)
+    legacy = ids(MVP)
+    edit(directory, "[pickers.mvp]", '[pickers.mvp]\nbackend = "claude"')
+    assert ids(directory) == legacy
+    assert load_experiment(directory).pickers[0].kind == CLAUDE
+
+    edit(directory, 'backend = "claude"', 'backend = "codex"')
+    picker = load_experiment(directory).pickers[0]
+    assert picker.kind == CODEX
+    assert picker.agent == Agent("sonnet", "medium", timedelta(minutes=20), 2, CODEX)
+    assert {key for key, value in ids(directory).items() if value != legacy[key]} == {"mvp"}
+
+
+@pytest.mark.parametrize("value", ['"unknown"', "3", '""'])
+def test_picker_backend_is_strict(tmp_path: Path, value: str) -> None:
+    directory = copy_mvp(tmp_path)
+    edit(directory, "[pickers.mvp]", f"[pickers.mvp]\nbackend = {value}")
+    with pytest.raises(ConfigError, match=r"pickers\.mvp\.backend"):
+        load_experiment(directory)
 
 
 @pytest.mark.parametrize(

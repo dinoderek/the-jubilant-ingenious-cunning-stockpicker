@@ -26,11 +26,11 @@ tick decided before the open prints "decided, not yet filled", and a call after
 the open fills it. `--from` and `--to` replay a past range as replay runs, inside
 the universe's collection window; a range outside it fails before any work.
 
-Its output counts the new runs, the capture and the packages, then each tick
-instant's runs by state: filled, decided but not yet filled, skipped past the
-decision window, or waiting for a package; "nothing to do" means nothing is
-pending. Exit 1 means something could not be done (stderr says what), or
-another `sp run` holds the data directory; 2 means the request is wrong.
+Output counts new runs, capture, packages and tick states. Exit 1 means a
+failure (see stderr) or a locked data directory. Exit 2 means an invalid request.
+
+Set `backend = "codex"` in a picker table to use a signed-in Codex CLI with
+included subscription usage. Choose a supported `model` and `effort`.
 
 Schedule one call before each cutoff, to capture, and one after each open, to
 fill; calls between are cheap. For the starter universe (cutoff 08:30 New York),
@@ -78,7 +78,8 @@ served with its universe, price set, research set, picker configuration and
 repeat; the last closes and the valuation at them; the briefing; the orders
 with their reasons and notes; the session summary with tokens and a pointer
 to each transcript in the data directory; the fills at the open; and the
-execution, which lists any rejected orders with the broker's reason. A held
+execution, which lists any rejected orders with the broker's reason. Codex
+sessions show requested model and effort alongside any reported values. A held
 tick says why in the orders' `error`. A decided tick with no execution yet is
 waiting for its opening prices.
 

@@ -1,6 +1,6 @@
 """The briefing: what a picker is told about its run at one tick.
 
-`Briefing.to_data` is the JSON object the ledger records and the Claude
+`Briefing.to_data` is the JSON object the ledger records and the model
 picker's workspace holds as `briefing.json`. Numbers are decimal strings, so
 they read back exactly; instants are UTC text. Schema 1:
 

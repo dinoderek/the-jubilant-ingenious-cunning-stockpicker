@@ -106,6 +106,10 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
         reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
         finish(answer=(ROOT / "claim-answer").read_text(encoding="utf-8"))
         return
+    if scenario == "picker":
+        reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
+        picker_turn(prompt)
+        return
     if scenario == "stale-followup":
         raw_call("write-first", "Write", args)
         raw("first", **USAGE)
@@ -137,6 +141,58 @@ def finish(*, after_read: bool = False, answer: str = "assistant text") -> None:
     item = {"id": "message", "type": "agentMessage", "text": answer}
     notify("item/completed", item=item)
     completed("completed", None, item)
+
+
+def picker_turn(prompt: str) -> None:
+    counter = ROOT / "picker-count"
+    attempt = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
+    counter.write_text(str(attempt + 1), encoding="utf-8")
+    scenario = (ROOT / "picker-plan").read_text(encoding="utf-8").split(",")[attempt]
+    if scenario == "early-crash":
+        malformed("malformed")
+        return
+    paths = ["briefing.json", "prices/summary.csv", "research/contents.md", "notes.md"]
+    if "## Fix your orders" in prompt:
+        paths.append("orders.json")
+    tools = [("Read", {"path": path}) for path in paths]
+    tools.append(("Write", {"path": "notes.md", "text": f"{scenario} notes\n"}))
+    orders = {
+        "orders": [
+            {
+                "symbol": "AAPL",
+                "weight": "0.9" if scenario == "invalid" else "0.1",
+                "reason": "test",
+            }
+        ]
+    }
+    text = "malformed" if scenario == "bad-shape" else json.dumps(orders)
+    if scenario != "no-orders":
+        tools.append(("Write", {"path": "orders.json", "text": text}))
+    for request_id, (name, args) in enumerate(tools, start=100):
+        raw_call(f"picker-{request_id}", name, args)
+    raw("first", **USAGE)
+    for request_id, (name, args) in enumerate(tools, start=100):
+        picker_tool(request_id, name, args)
+    if scenario == "crash":
+        malformed("malformed")
+    elif scenario == "timeout":
+        spawn_child(wait=True)
+    elif scenario == "turn-limit":
+        for turn in range(33):
+            raw(f"over-the-limit-{turn}", **USAGE)
+    elif scenario in {"limit", "refuse"}:
+        on_write({"result": {"success": True}}, "limit" if scenario == "limit" else "reroute")
+    else:
+        finish()
+
+
+def picker_tool(request_id: int, name: str, args: dict[str, str]) -> None:
+    call_id = f"picker-{request_id}"
+    dispatch(request_id, call_id, name, args)
+    reply = json.loads(sys.stdin.readline())
+    assert reply["id"] == request_id
+    assert reply["result"]["success"]
+    receipt(call_id, reply["result"]["contentItems"][0]["text"])
 
 
 def on_write(request: dict[str, Any], scenario: str) -> None:
@@ -284,7 +340,12 @@ def main() -> None:
     if sys.argv[1:4] == ["debug", "models", "--bundled"]:
         if scenario == "setup-child":
             spawn_child(wait=False)
-        send(models=[{"slug": "fixture", "supported_reasoning_levels": [{"effort": "low"}]}])
+        send(
+            models=[
+                {"slug": model, "supported_reasoning_levels": [{"effort": "low"}]}
+                for model in ("fixture", "gpt-6-luna")
+            ]
+        )
     elif sys.argv[1:4] == ["mcp", "list", "--json"]:
         print("[]", flush=True)
     elif sys.argv[1] == "app-server":

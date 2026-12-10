@@ -1,6 +1,6 @@
 """The picker interface: given a briefing, return target-weight orders and notes.
 
-Every picker kind, the Claude CLI picker and the baselines alike, implements
+Every picker kind, model-backed pickers and baselines alike, implements
 `Picker`. A kind is built once per run per runner call from a `PickerSetup`, and
 asked once per tick. It sees the tick's briefing, the last closes of the tick's
 package (its orders fill at the next open, at prices it never sees), the notes it

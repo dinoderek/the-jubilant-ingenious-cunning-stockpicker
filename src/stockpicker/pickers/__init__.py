@@ -1,1 +1,1 @@
-"""Pickers: the picker interface, the Claude CLI picker and the baselines."""
+"""Pickers: the picker interface, model-backed pickers and baselines."""

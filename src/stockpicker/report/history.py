@@ -154,23 +154,25 @@ class TokenUse:
     """Model sessions and their tokens: fresh input, output, cache writes and cache reads."""
 
     sessions: int = 0
-    input: int = 0
-    output: int = 0
-    cache_creation: int = 0
-    cache_read: int = 0
+    input: int | None = None
+    output: int | None = None
+    cache_creation: int | None = None
+    cache_read: int | None = None
 
     @property
     def total(self) -> int:
-        """Fresh input, output, cache writes and cache reads, summed."""
-        return self.input + self.output + self.cache_creation + self.cache_read
+        """The sum of the available counts."""
+        return sum(
+            count or 0 for count in (self.input, self.output, self.cache_creation, self.cache_read)
+        )
 
     def __add__(self, other: TokenUse) -> TokenUse:
         return TokenUse(
             self.sessions + other.sessions,
-            self.input + other.input,
-            self.output + other.output,
-            self.cache_creation + other.cache_creation,
-            self.cache_read + other.cache_read,
+            _sum_observed(self.input, other.input),
+            _sum_observed(self.output, other.output),
+            _sum_observed(self.cache_creation, other.cache_creation),
+            _sum_observed(self.cache_read, other.cache_read),
         )
 
     @classmethod
@@ -178,10 +180,16 @@ class TokenUse:
         """`sessions` sessions that used the counts in a recorded `tokens` object."""
         if not isinstance(tokens, Mapping):
             raise LedgerError(f"tokens must be an object, got {tokens!r}")
-        if not all(_count(tokens.get(name)) for name in _COUNTS):
-            raise LedgerError(f"token counts must be whole numbers, got {dict(tokens)!r}")
-        fresh, output, written, read = (int(tokens[name]) for name in _COUNTS)
+        if not all(
+            name in tokens and (tokens[name] is None or _count(tokens[name])) for name in _COUNTS
+        ):
+            raise LedgerError(f"token counts must be whole numbers or null, got {dict(tokens)!r}")
+        fresh, output, written, read = (tokens[name] for name in _COUNTS)
         return cls(sessions, fresh, output, written, read)
+
+
+def _sum_observed(left: int | None, right: int | None) -> int | None:
+    return None if left is None and right is None else (left or 0) + (right or 0)
 
 
 def picker_tokens(run: RunHistory) -> dict[datetime, TokenUse]:
