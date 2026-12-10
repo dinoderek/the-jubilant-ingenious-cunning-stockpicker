@@ -15,6 +15,7 @@ from stockpicker.pickers.session import Outcome, command
 from stockpicker.research.products import MISSING, TICKER_PRODUCT, prompt, structure
 from stockpicker.research.researcher import TOOLS, TURN_LIMITED, Attempt, Launch, attempts
 from stockpicker.universe.definition import Budget
+from tests.stockpicker.pickers.fake_claude import CLAIM
 from tests.stockpicker.pickers.fake_claude_install import Settings, install
 
 CUTOFF = datetime(2026, 12, 2, 13, 30, tzinfo=UTC)
@@ -129,6 +130,25 @@ def test_the_usage_limit_halts_every_researcher_without_a_retry(
     assert halted.is_set()
     assert run("MSFT", halted=halted) == []
     assert fake.researched() == [(SUBJECT, "usage-limit")]
+
+
+def test_claude_cutoff_claim_quota_stops_the_attempt_and_allows_a_later_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install(tmp_path, monkeypatch, "ok", settings=Settings(claim="usage-limit"))
+    halted = threading.Event()
+    (stopped,) = run(halted=halted)
+    assert stopped.result.outcome is Outcome.USAGE_LIMIT
+    assert stopped.result.refusal is None
+    assert stopped.output is None
+    assert halted.is_set()
+    assert fake.claims() == ["claude-sonnet-5-5"]
+
+    monkeypatch.setenv(CLAIM, "2026-06")
+    (resumed,) = run()
+    assert resumed.result.outcome is Outcome.OK
+    assert resumed.output is not None
+    assert fake.claims() == ["claude-sonnet-5-5"] * 2
 
 
 def test_a_refused_session_stops_with_no_retry_and_no_output(

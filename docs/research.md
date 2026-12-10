@@ -39,7 +39,8 @@ Each product's `[research.<product>]` settings set `max_searches`,
 
 - **The prompt states the budget,** a soft one: a session over it still
   files its output. It asks every web fetch for the page's publication date,
-  its publisher and the passage used, so the fetch's result shows them.
+  publisher and the passage used. Claude's fetch answers the request. Codex
+  receives bounded page text and extracts those details from it.
 - **The turn limit** caps Claude turns or Codex model responses. A stopped
   session is a failed attempt, retried like a crash.
 - **Counts.** Every session of an output, researcher's and reviewer's,

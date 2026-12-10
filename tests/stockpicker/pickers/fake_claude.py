@@ -373,7 +373,8 @@ def claim(state: Path, argv: list[str]) -> int:
     with (state / CLAIMS).open("a", encoding="utf-8") as calls:
         calls.write(json.dumps({"model": reported(argv)}) + "\n")
     init(argv)
-    return finish(os.environ[CLAIM])
+    response = os.environ[CLAIM]
+    return usage_limit() if response == "usage-limit" else finish(response)
 
 
 def _seen(argv: list[str]) -> dict[str, Any]:
