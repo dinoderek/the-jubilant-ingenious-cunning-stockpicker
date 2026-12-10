@@ -29,7 +29,7 @@ Every tick that runs records these steps, in order, each keyed by run, tick and 
    (`stockpicker.pickers.orders`), `notes`, and `error`: null, or why the picker did
    not decide, when the run holds and its notes carry over.
 7. `session`: only for a picker that runs model sessions, what they did, whether it
-   decided or not (`stockpicker.pickers.claude`).
+   decided or not (`stockpicker.pickers.model_picker`).
 8. `fill/<SYM>`: the broker's fills at the opening prices (`execute_at_open`).
 9. `execution`: `fills` (their count), `rejections` (each order the broker refused,
    with its reason) and `session_open` (the open it filled at); it marks the tick done.

@@ -1,6 +1,6 @@
-"""The Claude picker's workspace: a fresh directory of copies, built for one session.
+"""A model picker's workspace: a fresh directory of copies, built for one session.
 
-    CLAUDE.md       the fixed protocol (`PROTOCOL`), then the experiment's prompt
+    CLAUDE.md       for Claude, the protocol then the experiment prompt
     briefing.json   the briefing (`stockpicker.pickers.briefing`)
     notes.md        the notes the run left at its last decision
     prices/         the tick's prices (`stockpicker.pickers.pricefiles`)
@@ -11,7 +11,9 @@ Everything is written fresh, never linked, so nothing the agent writes reaches
 the data directory. The package's price and research files are served as given,
 under the protocol (`PROTOCOL`), which says orders fill at the next open; the
 workspace holds no fill price. A repair session's workspace also holds the invalid
-`orders.json` it is to fix, and its `CLAUDE.md` lists the validator's problems.
+`orders.json` it is to fix, and its instructions list the validator's problems.
+Codex gets the protocol at session setup, then the experiment prompt and any
+repair problems in the work turn.
 """
 
 from __future__ import annotations
@@ -105,6 +107,7 @@ need to remember; you will see nothing else from this tick.
 """
 
 PROTOCOL = _INTRO + _FILES + _WRITE + _FILLS + _NOTES
+CODEX_PROTOCOL = PROTOCOL.replace("read, search\nand write.", "Read and Write.", 1)
 
 REPAIR = """
 ## Fix your orders
@@ -139,11 +142,12 @@ class WorkspaceInputs:
     repair: Repair | None = None
 
 
-def build_workspace(directory: Path, inputs: WorkspaceInputs) -> None:
+def build_workspace(directory: Path, inputs: WorkspaceInputs, *, claude: bool = True) -> None:
     """Fills `directory`, which must be empty."""
     if any(directory.iterdir()):
         raise ValueError(f"{directory} is not empty")
-    _write(directory / INSTRUCTIONS, instructions(inputs.prompt, inputs.repair))
+    if claude:
+        _write(directory / INSTRUCTIONS, instructions(inputs.prompt, inputs.repair))
     _write(directory / BRIEFING, json.dumps(inputs.briefing.to_data(), indent=2) + "\n")
     _write(directory / NOTES, inputs.notes)
     _write_files(directory / PRICES, inputs.research.prices, "price")
@@ -154,15 +158,23 @@ def build_workspace(directory: Path, inputs: WorkspaceInputs) -> None:
 
 def instructions(prompt: str, repair: Repair | None = None) -> str:
     """The workspace's `CLAUDE.md`: the protocol, the prompt, and any repair."""
-    text = PROTOCOL + prompt.rstrip("\n") + "\n"
+    return PROTOCOL + task_instructions(prompt, repair)
+
+
+def task_instructions(prompt: str, repair: Repair | None = None) -> str:
+    """The experiment prompt followed by the problems to repair, when present."""
+    text = prompt.rstrip("\n") + "\n"
     if repair is not None:
         text += REPAIR.format(problems=_bullets(repair.problems))
     return text
 
 
-def read_output(directory: Path) -> tuple[str | None, str]:
+def read_output(directory: Path, staged: Mapping[str, str] | None = None) -> tuple[str | None, str]:
     """`orders.json`'s text (None if it is missing or not UTF-8) and `notes.md`'s
-    (empty if missing)."""
+    (empty if missing). Codex exposes only staged writes as orders."""
+    if staged is not None:
+        notes = staged.get(NOTES)
+        return staged.get(ORDERS), (_read(directory / NOTES) or "") if notes is None else notes
     return _read(directory / ORDERS), _read(directory / NOTES) or ""
 
 

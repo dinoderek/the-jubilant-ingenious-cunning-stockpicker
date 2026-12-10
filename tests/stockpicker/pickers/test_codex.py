@@ -26,7 +26,7 @@ from stockpicker.pickers.cutoff import (
 )
 from stockpicker.pickers.session import Outcome, Tokens
 from stockpicker.research.toolcalls import tool_calls
-from tests.stockpicker.pickers.fake_codex_install import install, requests, scenario
+from tests.stockpicker.pickers.fake_codex_install import install_codex, requests, scenario
 
 REQUEST = CodexRequest("fixture", "low", Role.PICKER, "stable instructions", "private work prompt")
 TIMEOUT = timedelta(seconds=15)
@@ -44,8 +44,7 @@ def workspace(tmp_path: Path) -> Path:
 @pytest.fixture
 def cli(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     workspace.mkdir()
-    install(tmp_path, monkeypatch)
-    return tmp_path
+    return install_codex(tmp_path, monkeypatch, "success")
 
 
 def test_codex_guards_before_work_and_preserves_interleaved_tool_calls(

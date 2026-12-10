@@ -26,13 +26,12 @@ tick decided before the open prints "decided, not yet filled", and a call after
 the open fills it. `--from` and `--to` replay a past range as replay runs, inside
 the universe's collection window; a range outside it fails before any work.
 
-It counts runs, capture and packages, then shows each tick’s run states. Exit
-1 reports an error or a busy data directory. Exit 2 reports invalid input.
+Output counts new runs, capture, packages and tick states. Exit 1 reports
+a failure or a locked data directory. Exit 2 reports invalid input.
 
-Set `backend = "codex"`, `model` and `effort` in the desired research role
-table in `universe.toml` (load `docs/pipeline.md` for settings). Codex uses
-an existing ChatGPT subscription. After a usage limit resets, rerun to
-resume collection.
+Set `backend = "codex"` with a supported `model` and `effort` in a picker
+or research table (load `docs/pipeline.md` for research settings). Codex uses
+a signed-in subscription. Rerun after a quota reset to resume collection.
 
 Schedule one call before each cutoff, to capture, and one after each open, to
 fill; calls between are cheap. For the starter universe (cutoff 08:30 New York),
@@ -80,7 +79,8 @@ served with its universe, price set, research set, picker configuration and
 repeat; the last closes and the valuation at them; the briefing; the orders
 with their reasons and notes; the session summary with tokens and a pointer
 to each transcript in the data directory; the fills at the open; and the
-execution, which lists any rejected orders with the broker's reason. A held
+execution, which lists any rejected orders with the broker's reason. Codex
+sessions show requested model and effort alongside any reported values. A held
 tick says why in the orders' `error`. A decided tick with no execution yet is
 waiting for its opening prices.
 

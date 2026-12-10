@@ -31,10 +31,11 @@ means, needs a new `SCHEMA_VERSION`. Its module docstring holds every column.
 - **Status.** `decided`: the picker decided, even to trade nothing. `held`: no
   decision because the tick was skipped, its window had passed, the usage limit
   was reached or the cutoff guard refused the model. `failed`: the picker's
-  sessions crashed, timed out or gave invalid orders.
-- **Model.** The exact ID the tick's last session reported; null for a baseline.
-- **Tokens.** A row counts its tick's picker sessions: fresh input, output,
-  cache writes and reads, summed. Research is shared by every run, so
+  sessions crashed, timed out, hit a turn or tool limit or gave invalid orders.
+- **Model.** The last model ID reported on the tick, or null when none was reported.
+- **Tokens.** A row sums the available counts for its tick's picker sessions:
+  fresh input, output, cache writes and reads. The tokens table shows
+  unavailable counts as `-`. Research is shared by every run, so
   `research_sets.tokens` counts the sessions of the research outputs filed for
   its universe and instant, whatever research settings filed them, retries and
   reviews included; `rejected` counts the

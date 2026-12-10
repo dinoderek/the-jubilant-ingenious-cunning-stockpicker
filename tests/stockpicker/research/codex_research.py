@@ -11,7 +11,7 @@ import pytest
 from stockpicker.core.config import CODEX, Agent
 from stockpicker.research import web
 from stockpicker.research.products import MARKET_PRODUCT, Product, template
-from tests.stockpicker.pickers.fake_codex_install import install
+from tests.stockpicker.pickers.fake_codex_install import install_codex
 
 MODEL = "gpt-6-luna"
 URL = "https://example.com/fact"
@@ -27,7 +27,7 @@ def codex_agent(agent: Agent) -> Agent:
 def setup(
     root: Path, monkeypatch: pytest.MonkeyPatch, plan: Mapping[str, Sequence[Script]]
 ) -> None:
-    install(root, monkeypatch, "research")
+    install_codex(root, monkeypatch, "research")
     (root / "claim-answer").write_text("2026-05", encoding="utf-8")
     (root / "research-plan.json").write_text(json.dumps(plan), encoding="utf-8")
 
