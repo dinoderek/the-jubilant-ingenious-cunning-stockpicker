@@ -234,6 +234,7 @@ class _Work:
     producing_response: dict[str, int] = field(default_factory=dict)
     active_items: dict[str, str] = field(default_factory=dict)
     limited: bool = False
+    last_tool_response: int = 0
 
     def __post_init__(self) -> None:
         self.tools = role_tools(self.request.role, self.files, self.request.web_tools)
@@ -282,7 +283,7 @@ class _Work:
         if (
             turn.get("status") == "completed"
             and turn.get("error") is None
-            and self.usage.responses
+            and len(self.usage.responses) > self.last_tool_response
             and not self.active_items
         ):
             return
@@ -328,6 +329,7 @@ class _Work:
                 raise ProtocolError("Codex reused a tool call ID for different arguments")
             self.check_tool_budget(call_id)
         client.send({"id": request, "result": response})
+        self.last_tool_response = max(self.last_tool_response, self.producing_response[call_id])
 
     def check_tool_budget(self, call_id: str) -> None:
         producing = self.producing_response.get(call_id)

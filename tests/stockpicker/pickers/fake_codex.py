@@ -86,8 +86,12 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
         finish()
 
 
-def finish() -> None:
-    raw("second", inputTokens=200, cachedInputTokens=90, outputTokens=12)
+def finish(*, after_read: bool = False) -> None:
+    if after_read:
+        raw("second", inputTokens=150, cachedInputTokens=60, outputTokens=4)
+        raw("final", inputTokens=50, cachedInputTokens=30, outputTokens=8)
+    else:
+        raw("final", inputTokens=200, cachedInputTokens=90, outputTokens=12)
     notify(
         "thread/tokenUsage/updated",
         tokenUsage={"total": {"inputTokens": 1200, "cachedInputTokens": 690, "outputTokens": 12}},
@@ -107,6 +111,9 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
         notify("model/rerouted", toModel="other")
     elif scenario == "timeout":
         spawn_child(wait=True)
+    elif scenario == "no-followup":
+        raw("first", **USAGE)
+        completed()
     elif scenario == "forbidden-tools":
         tool(10, "shell", "exec_command", cmd="echo fixture")
         tool(11, "web", "WebSearch", query="fixture")
@@ -194,10 +201,11 @@ def server(scenario: str) -> None:
             on_write(request, scenario)
         elif request.get("id") == 42:
             assert request["result"]["contentItems"][0]["text"] == "staged"
-            finish()
+            finish(after_read=True)
         elif request.get("id") in (10, 11, 12):
             assert request["result"]["success"] is False
             if request["id"] == 12:
+                raw("first", **USAGE)
                 finish()
 
 
