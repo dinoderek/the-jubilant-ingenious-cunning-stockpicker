@@ -28,6 +28,11 @@ portfolios, are served the same bytes. No fill price is read, so none reaches a 
 - **Protocol.** `PROTOCOL` in `src/stockpicker/pickers/workspace.py` tells
   the picker orders fill at the next open, at prices it cannot see. A picker's
   dry run prices at the last closes.
+- **Model sessions.** Claude reads the protocol and experiment prompt from
+  its workspace. Codex gets the protocol before the work prompt and uses
+  workspace Read and Write tools. Both retry crashes and timeouts in fresh
+  sessions, and get one repair phase with the rejected orders and the
+  original validation problems. A hold keeps the run's prior notes.
 
 ## Fills at the open
 

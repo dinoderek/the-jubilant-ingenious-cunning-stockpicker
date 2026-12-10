@@ -11,7 +11,7 @@ workspace, its orders fill at the next open, and everything is recorded in an
 append-only ledger. A report compares each run's equity with the baselines, and
 its token use.
 
-The picker is a headless Claude CLI session with file tools only. The
+Pickers use headless Claude or Codex CLI sessions with file tools only. The
 baselines (buy-and-hold index, equal weight, seeded random) use the same
 picker interface and broker.
 
@@ -39,7 +39,7 @@ and sharing data between machines.
 
 - Python, managed with `uv`; `pyproject.toml` and `uv.lock` are the only
   version sources.
-- Runtime dependencies: `yfinance` and `exchange_calendars` only.
+- Runtime dependencies: `yfinance` and `exchange_calendars`.
 - Storage: JSON Lines and CSV files in the data directory, the source of
   truth, with a SQLite index rebuilt from them.
 - Gates: ruff, strict mypy, pytest with coverage, and checks of our own in

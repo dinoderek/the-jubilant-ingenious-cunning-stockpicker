@@ -94,6 +94,16 @@ retries = 2
 repeats = 1
 """
 NO_PICKERS = "\n[pickers]\n"
+CODEX_PICKER = """
+[pickers.codex]
+backend = "codex"
+prompt = "prompt.md"
+model = "gpt-6-luna"
+effort = "low"
+timeout = "65s"
+retries = 2
+repeats = 1
+"""
 BASELINES = """
 [baselines.index]
 kind = "buy-and-hold-index"

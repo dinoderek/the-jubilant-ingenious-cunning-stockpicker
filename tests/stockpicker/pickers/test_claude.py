@@ -17,8 +17,8 @@ from stockpicker.core.types import PriceSnapshot, Symbol, TargetWeightOrder
 from stockpicker.ledger.events import FILL, Event
 from stockpicker.ledger.filed import read_transcript
 from stockpicker.pickers.briefing import Position
-from stockpicker.pickers.claude import MISSING, ClaudePicker, check_shape, validate
 from stockpicker.pickers.interface import PickerSetup
+from stockpicker.pickers.model_picker import MISSING, ModelPicker, check_shape, validate
 from stockpicker.pickers.registry import build_picker
 from stockpicker.pickers.session import FILE_TOOLS, command
 from stockpicker.runner.briefing import package_briefing
@@ -391,7 +391,7 @@ def test_the_claude_kind_takes_no_settings_of_its_own_and_needs_an_agent(tmp_pat
             )
         )
     built = build_picker(PickerSetup("r", config.pickers[0], config.portfolio, DataDir(tmp_path)))
-    assert isinstance(built, ClaudePicker)
+    assert isinstance(built, ModelPicker)
 
 
 def test_a_session_on_a_package_built_workspace_writes_orders_for_the_run_s_universe(

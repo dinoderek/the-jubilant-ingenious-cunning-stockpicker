@@ -9,14 +9,14 @@ Loading is strict: a missing, mistyped or unknown key raises `ConfigError`.
     schema_version = 2
     universe = "<name>"              a directory under `universes/`
     [portfolio]                      the rules every run of the experiment trades under
-    [pickers.<name>]                 a Claude picker configuration: prompt, model,
-                                     effort, timeout, retries, and repeats, its runs
+    [pickers.<name>]                 a model-backed picker: backend (optional), prompt,
+                                     model, effort, timeout, retries and repeats
     [baselines.<name>]               a baseline: its picker `kind`, and any key the kind
                                      reads as its own setting; one run
 
 Picker configurations and baselines share one namespace of names. Each has a
-content ID (`PickerConfig.id`, `stockpicker.core.ids`): a Claude picker's from its
-prompt, model and effort, a baseline's from its kind and settings, both with the
+content ID (`PickerConfig.id`, `stockpicker.core.ids`): a model-backed picker's from its
+backend, prompt, model and effort, a baseline's from its kind and settings, both with the
 portfolio rules. An edit makes a new configuration, and so new runs; timeout,
 retries and repeats change no decision, so they are not part of it.
 
@@ -45,7 +45,7 @@ CONFIG_FILE = "experiment.toml"
 SCHEMA_VERSION = 2
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE = "claude"
-"""The picker kind of every `[pickers.<name>]` configuration."""
+CODEX = "codex"
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
 MAX_REPEATS = 100
 """At most this many runs of one picker configuration, so every run ID stays short."""
@@ -96,7 +96,7 @@ class Portfolio:
 
 @dataclass(frozen=True)
 class Agent:
-    """A Claude session's model, effort, timeout and retries."""
+    """A model session's settings."""
 
     model: str
     effort: str
@@ -106,7 +106,7 @@ class Agent:
 
 @dataclass(frozen=True)
 class PickerConfig:
-    """One picker configuration: a Claude picker (`agent` and `prompt` set) or a baseline
+    """One picker configuration: a model-backed picker (`agent` and `prompt` set) or a baseline
     (`baseline`, its kind's own keys in `settings`), run `repeats` times, and its ID."""
 
     name: str
@@ -125,7 +125,7 @@ class PickerConfig:
         return Table(dict(self.settings), self.source, self.key)
 
     def describe(self) -> dict[str, Any]:
-        """The settings that shape its decisions, as plain data for the ledger: a Claude
+        """The settings that shape its decisions, as plain data for the ledger: a model-backed
         picker's model, effort and a short digest of its prompt, a baseline's own."""
         if self.agent is None:
             return dict(self.settings)
@@ -258,6 +258,7 @@ def _pickers(table: Table, directory: Path, portfolio: Portfolio) -> list[Picker
     pickers: list[PickerConfig] = []
     for name in _named(table, set()):
         entry = table.table(name)
+        backend = entry.choice("backend", (CLAUDE, CODEX)) if "backend" in entry else CLAUDE
         prompt = _read_prompt(entry, directory)
         agent = read_agent(entry)
         repeats = entry.integer("repeats", 1)
@@ -265,7 +266,7 @@ def _pickers(table: Table, directory: Path, portfolio: Portfolio) -> list[Picker
             raise entry.fail("repeats", f"must be at most {MAX_REPEATS}, got {repeats}")
         entry.done()
         content = {
-            "kind": CLAUDE,
+            "kind": backend,
             "prompt": prompt,
             "model": agent.model,
             "effort": agent.effort,
@@ -274,7 +275,7 @@ def _pickers(table: Table, directory: Path, portfolio: Portfolio) -> list[Picker
         pickers.append(
             PickerConfig(
                 name=name,
-                kind=CLAUDE,
+                kind=backend,
                 baseline=False,
                 repeats=repeats,
                 agent=agent,

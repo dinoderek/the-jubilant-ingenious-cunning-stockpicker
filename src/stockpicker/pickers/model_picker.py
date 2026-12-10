@@ -1,4 +1,4 @@
-"""The `claude` picker kind: a lean headless Claude CLI session decides each tick.
+"""The `claude` and `codex` picker kinds: a headless session decides each tick.
 
 A decision runs up to two phases, each in a fresh workspace
 (`stockpicker.pickers.workspace`) holding fresh copies of the package's files, with
@@ -34,7 +34,8 @@ and the decision's `session` data, recorded as the tick's `session` event, is:
     sessions     each session: purpose (decide or repair), model (the exact ID it
                  reported, or null), outcome (ok, refused, crash, timeout or
                  usage-limit), exit, duration_ms, tokens, transcript (the pointer
-                 to its transcript, which also holds the guard's `refusal`)
+                 to its transcript, which also holds the guard's `refusal`).
+                 Codex also records requested_model, requested_effort and reported_effort.
 """
 
 from __future__ import annotations
@@ -47,9 +48,12 @@ from typing import Any
 
 from stockpicker.broker import execute as broker
 from stockpicker.broker.rules import Rules, rules_for
+from stockpicker.core.config import CLAUDE, CODEX
 from stockpicker.core.types import Money, PortfolioState, PriceSnapshot, TargetWeightOrder
 from stockpicker.ledger.filed import record_transcript
 from stockpicker.pickers.briefing import Briefing
+from stockpicker.pickers.codex import CodexRequest, run_codex
+from stockpicker.pickers.codex_tools import Role
 from stockpicker.pickers.cutoff import CutoffGuard, load_table
 from stockpicker.pickers.interface import Decision, PickerError, PickerSetup, Research
 from stockpicker.pickers.orders import OrdersError, parse_orders
@@ -62,7 +66,14 @@ from stockpicker.pickers.session import (
     command,
     run_session,
 )
-from stockpicker.pickers.workspace import ORDERS, Repair, WorkspaceInputs, build_workspace
+from stockpicker.pickers.workspace import (
+    CODEX_PROTOCOL,
+    ORDERS,
+    Repair,
+    WorkspaceInputs,
+    build_workspace,
+    task_instructions,
+)
 from stockpicker.pickers.workspace import read_output as read_workspace
 
 DECIDE = "decide"
@@ -75,18 +86,22 @@ REFUSED = "refused"
 MISSING = f"{ORDERS} is missing"
 
 
-@register("claude")
-class ClaudePicker:
-    """Asks a headless Claude CLI session for each tick's orders."""
+@register(CLAUDE)
+@register(CODEX)
+class ModelPicker:
+    """Asks a file-only model session for each tick's orders."""
 
     def __init__(self, setup: PickerSetup, clock: Clock = time.monotonic):
         setup.picker.table().done()
+        self._backend = setup.picker.kind
         agent = setup.picker.agent
         if agent is None:
-            raise setup.picker.table().fail("kind", "a claude picker needs a model and effort")
+            raise setup.picker.table().fail(
+                "kind", f"a {self._backend} picker needs a model and effort"
+            )
         self._setup = setup
         self._agent = agent
-        self._argv = command(agent.model, agent.effort)
+        self._argv = command(agent.model, agent.effort) if self._backend == CLAUDE else None
         self._table = load_table()
         self._clock = clock
 
@@ -122,9 +137,8 @@ class ClaudePicker:
         for _ in range(attempts):
             with tempfile.TemporaryDirectory(prefix="stockpicker-workspace-") as scratch:
                 workspace = Path(scratch)
-                build_workspace(workspace, inputs)
-                timeout = self._agent.timeout
-                result = run_session(self._argv, workspace, timeout, guard, self._clock)
+                build_workspace(workspace, inputs, claude=self._backend == CLAUDE)
+                result = self._run(workspace, inputs, guard)
                 log.add(purpose, result)
                 if result.outcome is Outcome.REFUSED:
                     raise PickerError(
@@ -132,13 +146,23 @@ class ClaudePicker:
                         log.data(REFUSED),
                     )
                 if result.outcome is Outcome.USAGE_LIMIT:
+                    provider = self._backend.capitalize()
                     raise PickerError(
-                        "the Claude usage limit is reached; held without a retry",
+                        f"the {provider} usage limit is reached; held without a retry",
                         log.data(USAGE_LIMIT),
                     )
                 if result.outcome is Outcome.OK:
-                    return read_workspace(workspace)
+                    staged = result.files if self._backend == CODEX else None
+                    return read_workspace(workspace, staged)
         raise PickerError(f"no {purpose} session finished in {attempts} attempts", log.data(FAILED))
+
+    def _run(self, workspace: Path, inputs: WorkspaceInputs, guard: CutoffGuard) -> SessionResult:
+        agent = self._agent
+        if self._argv is not None:
+            return run_session(self._argv, workspace, agent.timeout, guard, self._clock)
+        prompt = task_instructions(inputs.prompt, inputs.repair)
+        request = CodexRequest(agent.model, agent.effort, Role.PICKER, CODEX_PROTOCOL, prompt)
+        return run_codex(request, workspace, agent.timeout, guard.codex)
 
 
 def check_shape(text: str | None) -> tuple[tuple[TargetWeightOrder, ...], tuple[str, ...]]:
@@ -171,7 +195,7 @@ def validate(
 class _Log:
     """The sessions of one decision: their transcripts filed, their summaries kept."""
 
-    def __init__(self, setup: PickerSetup, briefing: Briefing, argv: list[str]):
+    def __init__(self, setup: PickerSetup, briefing: Briefing, argv: list[str] | None):
         self._setup = setup
         self._briefing = briefing
         self._argv = argv
@@ -189,16 +213,23 @@ class _Log:
             "duration_ms": result.duration_ms,
             "tokens": result.tokens.to_data(),
         }
-        record = {
+        if self._setup.picker.kind == CODEX:
+            summary.update(
+                requested_model=result.requested_model,
+                requested_effort=result.requested_effort,
+                reported_effort=result.reported_effort,
+            )
+        record: dict[str, Any] = {
             "run": self._setup.run,
             "tick": self._briefing.tick,
             "session": len(self._sessions) + 1,
-            "argv": self._argv,
             **summary,
             "refusal": result.refusal,
             "events": result.events,
             "stderr": result.stderr,
         }
+        if self._argv is not None:
+            record["argv"] = self._argv
         pointer = record_transcript(self._setup.data, self._briefing.now, record)
         self._sessions.append({**summary, "transcript": pointer})
         self._tokens += result.tokens

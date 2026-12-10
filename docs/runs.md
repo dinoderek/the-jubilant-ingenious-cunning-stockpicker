@@ -5,10 +5,13 @@
 ## Picker configurations and runs
 
 An experiment names one universe and lists picker configurations and
-baselines (`src/stockpicker/core/config.py`). Each has a content ID over what
-changes its decisions: a Claude configuration's prompt, model and effort, a
-baseline's kind and settings, and the portfolio rules. Timeout, retries and
-repeats are left out.
+baselines (`src/stockpicker/core/config.py`). Under `[pickers.<name>]`,
+set `backend = "codex"` or `backend = "claude"`. Omission means Claude
+and has the same configuration ID as explicit Claude. Each model-backed
+configuration's ID includes its backend, prompt, model, effort and portfolio
+rules. A baseline's ID includes its kind, settings and portfolio rules.
+Timeout, retries and repeats are left out. Different backends can consume
+the same package in one experiment.
 
 A run is one repeat of one configuration on one universe and research setting,
 from one start (`src/stockpicker/runner/runs.py`); its ID is a content ID over

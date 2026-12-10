@@ -1,6 +1,6 @@
 """The order schema: target weights with a reason per symbol.
 
-The Claude picker writes `orders.json`; the ledger's `orders` event holds the
+Model-backed pickers write `orders.json`; the ledger's `orders` event holds the
 same list. The shape, and nothing else:
 
     {"orders": [{"symbol": "AAPL", "weight": 0.05, "reason": "…"}, …]}

@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import signal
-import sys
 import threading
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -27,8 +26,8 @@ from stockpicker.pickers.cutoff import (
 )
 from stockpicker.pickers.session import Outcome, Tokens
 from stockpicker.research.toolcalls import tool_calls
+from tests.stockpicker.pickers.fake_codex_install import install_codex
 
-FAKE = Path(__file__).with_name("fake_codex.py")
 REQUEST = CodexRequest("fixture", "low", Role.PICKER, "stable instructions", "private work prompt")
 TIMEOUT = timedelta(seconds=15)
 
@@ -45,13 +44,7 @@ def workspace(tmp_path: Path) -> Path:
 @pytest.fixture
 def cli(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     workspace.mkdir()
-    binary = tmp_path / "codex"
-    binary.write_bytes(f"#!{sys.executable}\n".encode() + FAKE.read_bytes())
-    binary.chmod(0o700)
-    monkeypatch.setattr(codex_launch, "BINARY", str(binary))
-    monkeypatch.setenv("OPENAI_API_KEY", "never passed to subprocess")
-    (tmp_path / "scenario").write_text("success", encoding="utf-8")
-    return tmp_path
+    return install_codex(tmp_path, monkeypatch, "success")
 
 
 def scenario(cli: Path, name: str) -> None:
