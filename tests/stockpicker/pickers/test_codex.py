@@ -97,6 +97,8 @@ def test_codex_guards_before_work_and_preserves_interleaved_tool_calls(
         ("model-mismatch", Outcome.REFUSED, False),
         ("malformed", Outcome.CRASH, True),
         ("truncated", Outcome.CRASH, True),
+        ("missing-items", Outcome.CRASH, True),
+        ("unfinished-item", Outcome.CRASH, True),
         ("limit", Outcome.USAGE_LIMIT, True),
         ("reroute", Outcome.REFUSED, True),
     ],
@@ -181,6 +183,17 @@ def test_timeout_terminates_the_process_group_with_a_child(cli: Path, workspace:
     result = run_codex(REQUEST, workspace, timedelta(seconds=3), allow)
     assert result.outcome is Outcome.TIMEOUT
     assert result.files == {}
+    assert_child_stopped(cli)
+
+
+def test_setup_exit_also_terminates_its_group_with_a_child(cli: Path, workspace: Path) -> None:
+    scenario(cli, "setup-child")
+    result = run_codex(REQUEST, workspace, TIMEOUT, allow)
+    assert result.outcome is Outcome.OK, result.stderr
+    assert_child_stopped(cli)
+
+
+def assert_child_stopped(cli: Path) -> None:
     pid = int((cli / "child.pid").read_text(encoding="utf-8"))
     try:
         with (cli / "child.lock").open(encoding="utf-8") as lock:

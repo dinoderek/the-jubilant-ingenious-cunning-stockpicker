@@ -47,7 +47,7 @@ def raw(response_id: str, **usage: int) -> None:
 
 
 def completed(status: str = "completed", error: dict[str, Any] | None = None) -> None:
-    notify("turn/completed", turn={"id": TURN, "status": status, "error": error})
+    notify("turn/completed", turn={"id": TURN, "status": status, "error": error, "items": []})
 
 
 def start(request: dict[str, Any], scenario: str) -> None:
@@ -70,13 +70,12 @@ def start(request: dict[str, Any], scenario: str) -> None:
 
 
 def start_turn(request: dict[str, Any], scenario: str) -> None:
-    if scenario == "claim":
-        reply(request, turn={"id": TURN})
-        finish()
-    else:
+    if scenario != "claim":
         # Before the acknowledgement, using the same ID as account/read.
         tool(2, "write-first", path="output.txt", text="staged")
-        reply(request, turn={"id": TURN})
+    reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
+    if scenario == "claim":
+        finish()
 
 
 def finish() -> None:
@@ -85,7 +84,9 @@ def finish() -> None:
         "thread/tokenUsage/updated",
         tokenUsage={"total": {"inputTokens": 1200, "cachedInputTokens": 690, "outputTokens": 12}},
     )
-    notify("item/completed", item={"type": "agentMessage", "text": "assistant text"})
+    notify(
+        "item/completed", item={"id": "message", "type": "agentMessage", "text": "assistant text"}
+    )
     completed()
 
 
@@ -102,7 +103,14 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
     elif scenario == "reroute":
         notify("model/rerouted", toModel="other")
     elif scenario == "timeout":
-        spawn_child()
+        spawn_child(wait=True)
+    elif scenario == "missing-items":
+        raw("first", **USAGE)
+        notify("turn/completed", turn={"id": TURN, "status": "completed"})
+    elif scenario == "unfinished-item":
+        raw("first", **USAGE)
+        notify("item/started", item={"id": "unfinished", "type": "agentMessage", "text": ""})
+        completed()
     elif scenario == "forbidden-tools":
         tool(10, "shell", "exec_command", cmd="echo fixture")
         tool(11, "web", "WebSearch", query="fixture")
@@ -114,7 +122,7 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
         tool(42, "read-back", "Read", path="output.txt")
 
 
-def spawn_child() -> None:
+def spawn_child(*, wait: bool) -> None:
     child_code = """
 import fcntl
 import os
@@ -126,11 +134,17 @@ with Path('child.lock').open('w') as lock:
     time.sleep(600)
 """
     child = subprocess.Popen(
-        [sys.executable, "-c", child_code], cwd=ROOT, stdout=subprocess.PIPE, text=True
+        [sys.executable, "-c", child_code],
+        cwd=ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
     )
     assert child.stdout is not None
     (ROOT / "child.pid").write_text(child.stdout.readline(), encoding="utf-8")
-    time.sleep(600)
+    if wait:
+        time.sleep(600)
 
 
 def server(scenario: str) -> None:
@@ -171,6 +185,8 @@ def server(scenario: str) -> None:
 def main() -> None:
     scenario = (ROOT / "scenario").read_text(encoding="utf-8")
     if sys.argv[1:4] == ["debug", "models", "--bundled"]:
+        if scenario == "setup-child":
+            spawn_child(wait=False)
         send(models=[{"slug": "fixture", "supported_reasoning_levels": [{"effort": "low"}]}])
     elif sys.argv[1:4] == ["mcp", "list", "--json"]:
         print("[]", flush=True)

@@ -6,8 +6,10 @@ import json
 import os
 import selectors
 import subprocess
+import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,23 @@ def remaining(deadline: float) -> float:
     if seconds <= 0:
         raise TimeoutError("Codex session deadline expired")
     return seconds
+
+
+def call_before[T](function: Callable[[], T], deadline: float) -> T:
+    """Limit how long the transport waits for a guard, tool or process status."""
+    result: Future[T] = Future()
+
+    def run() -> None:
+        try:
+            result.set_result(function())
+        except Exception as error:
+            result.set_exception(error)
+
+    remaining(deadline)
+    threading.Thread(target=run, daemon=True).start()
+    value = result.result(timeout=remaining(deadline))
+    remaining(deadline)
+    return value
 
 
 def _ready(fd: int, event: int, deadline: float) -> None:

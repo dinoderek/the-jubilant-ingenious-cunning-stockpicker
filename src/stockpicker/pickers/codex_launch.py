@@ -7,12 +7,13 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Any
 
-from stockpicker.pickers.codex_stdio import ProtocolError, obj, remaining
+from stockpicker.pickers.codex_stdio import MAX_EVENT, ProtocolError, call_before, obj
 from stockpicker.pickers.session_process import signal_group
 
 BINARY = "codex"
@@ -72,31 +73,38 @@ def environment(environ: Mapping[str, str]) -> dict[str, str]:
 
 @contextmanager
 def process_group(
-    argv: Sequence[str], root: Path, stderr: IO[bytes], *, interactive: bool = False
+    argv: Sequence[str], root: Path, stderr: IO[bytes], *, output: IO[bytes] | None = None
 ) -> Iterator[subprocess.Popen[bytes]]:
     with subprocess.Popen(
         argv,
         cwd=root,
         env=environment(os.environ),
-        stdin=subprocess.PIPE if interactive else subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
+        stdin=subprocess.PIPE if output is None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE if output is None else output,
         stderr=stderr,
         start_new_session=True,
     ) as process:
         try:
             yield process
         finally:
-            if process.returncode is None:
-                signal_group(process.pid, signal.SIGKILL)
-                process.wait()
+            signal_group(process.pid, signal.SIGKILL)
+            process.wait()
 
 
 def _cli_json(root: Path, stderr: IO[bytes], deadline: float, *args: str) -> Any:
-    with process_group([BINARY, *args], root, stderr) as process:
-        output, _ = process.communicate(timeout=remaining(deadline))
-        if process.returncode:
-            raise ProtocolError(f"Codex setup failed ({args[0]}, exit {process.returncode})")
-        return json.loads(output)
+    with tempfile.TemporaryFile(dir=root) as output:
+        with process_group([BINARY, *args], root, stderr, output=output) as process:
+            # Observe the exit while its PID still identifies our process group.
+            status = call_before(
+                lambda: os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT), deadline
+            )
+        if status is None or status.si_code != os.CLD_EXITED or status.si_status != 0:
+            raise ProtocolError(f"Codex setup failed ({args[0]})")
+        output.seek(0)
+        data = output.read(MAX_EVENT + 1)
+        if len(data) > MAX_EVENT:
+            raise ProtocolError(f"Codex setup output exceeded its size limit ({args[0]})")
+        return json.loads(data)
 
 
 def _catalog(root: Path, stderr: IO[bytes], deadline: float, model: str, effort: str) -> Path:

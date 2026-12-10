@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import subprocess
 import tempfile
-import threading
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
-from concurrent.futures import Future
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -19,8 +16,8 @@ from stockpicker.pickers.codex_stdio import (
     Event,
     ProtocolError,
     Stdio,
+    call_before,
     obj,
-    remaining,
     required_text,
     stderr_tail,
 )
@@ -74,7 +71,7 @@ def run_codex(
                 _run(work, root, stderr, deadline, guard)
         except _StoppedError as stopped:
             outcome, problem = stopped.outcome, str(stopped)
-        except TimeoutError, subprocess.TimeoutExpired:
+        except TimeoutError:
             outcome, problem = Outcome.TIMEOUT, "Codex session deadline expired"
         except (OSError, ValueError) as error:
             outcome, problem = Outcome.CRASH, str(error)
@@ -103,7 +100,7 @@ def _run(work: _Work, root: Path, stderr: IO[bytes], deadline: float, guard: Gua
     if request.max_turns < 1:
         raise ProtocolError("Codex max_turns must be positive")
     argv = launch.launch_args(root, stderr, deadline, request.model, request.effort)
-    with launch.process_group(argv, root, stderr, interactive=True) as process:
+    with launch.process_group(argv, root, stderr) as process:
         client = Stdio(process, deadline)
         work.events = client.events
         client.rpc(
@@ -118,7 +115,7 @@ def _run(work: _Work, root: Path, stderr: IO[bytes], deadline: float, guard: Gua
             _require_subscription(client)
         work.thread = _thread(work, client, root)
         _check_inventory(client, work.thread)
-        refused = _bounded(lambda: guard(request.model), deadline)
+        refused = call_before(lambda: guard(request.model), deadline)
         if refused is not None:
             raise _StoppedError(Outcome.REFUSED, refused)
         _turn(work, client)
@@ -131,22 +128,6 @@ def _require_subscription(client: Stdio) -> None:
     limits = client.rpc("account/rateLimits/read", {})
     if limits.get("ordinaryUsageAllowed") is not True:
         raise _StoppedError(Outcome.USAGE_LIMIT, "included Codex subscription usage unavailable")
-
-
-def _bounded[T](function: Callable[[], T], deadline: float) -> T:
-    result: Future[T] = Future()
-
-    def run() -> None:
-        try:
-            result.set_result(function())
-        except Exception as error:
-            result.set_exception(error)
-
-    remaining(deadline)
-    threading.Thread(target=run, daemon=True).start()
-    value = result.result(timeout=remaining(deadline))
-    remaining(deadline)
-    return value
 
 
 def _thread(work: _Work, client: Stdio, root: Path) -> str:
@@ -226,7 +207,10 @@ def _turn(work: _Work, client: Stdio) -> None:
         },
         pending=early,
     )
-    work.turn = required_text(obj(response.get("turn")).get("id"))
+    started = obj(response.get("turn"))
+    if started.get("status") != "inProgress" or not isinstance(started.get("items"), list):
+        raise ProtocolError("Codex sent an invalid turn acknowledgement")
+    work.turn = required_text(started.get("id"))
     pending = deque(early)
     while True:
         event = pending.popleft() if pending else client.receive()
@@ -247,6 +231,7 @@ class _Work:
     thread: str = ""
     turn: str = ""
     calls: dict[str, tuple[str, Event, Event]] = field(default_factory=dict)
+    active_items: dict[str, str] = field(default_factory=dict)
     limited: bool = False
 
     def __post_init__(self) -> None:
@@ -283,17 +268,31 @@ class _Work:
     def complete(self, turn: Event) -> None:
         if turn.get("id") != self.turn:
             raise ProtocolError("Codex completed a different turn")
-        if turn.get("status") == "completed" and turn.get("error") is None and self.usage.responses:
+        items = turn.get("items")
+        if not isinstance(items, list):
+            raise ProtocolError("Codex completed a turn without its items")
+        for entry in items:
+            _item_identity(obj(entry))
+        if (
+            turn.get("status") == "completed"
+            and turn.get("error") is None
+            and self.usage.responses
+            and not self.active_items
+        ):
             return
         if self.limited or _is_limited(turn.get("error")):
             raise _StoppedError(Outcome.USAGE_LIMIT, "Codex reported a usage limit")
         raise ProtocolError("Codex work did not complete")
 
     def item(self, method: str, item: Event) -> None:
-        kind = item.get("type")
-        if kind not in ALLOWED_ITEMS:
-            raise ProtocolError("Codex exposed an unsupported turn capability")
-        if method == "item/completed" and kind == "agentMessage":
+        item_id, kind = _item_identity(item)
+        if method == "item/started":
+            if self.active_items.setdefault(item_id, kind) != kind:
+                raise ProtocolError("Codex changed a turn item's type")
+            return
+        if self.active_items.pop(item_id, kind) != kind:
+            raise ProtocolError("Codex changed a turn item's type")
+        if kind == "agentMessage":
             answer = item.get("text")
             if not isinstance(answer, str):
                 raise ProtocolError("invalid Codex assistant text")
@@ -341,7 +340,7 @@ def _invoke(tool: Tool | None, args: Event, deadline: float) -> tuple[str, bool]
     if set(args) != set(tool.fields) or not all(isinstance(value, str) for value in args.values()):
         return "invalid tool arguments", False
     try:
-        return _bounded(lambda: tool.run(args, deadline), deadline), True
+        return call_before(lambda: tool.run(args, deadline), deadline), True
     except TimeoutError:
         raise
     except OSError, ValueError:
@@ -350,6 +349,13 @@ def _invoke(tool: Tool | None, args: Event, deadline: float) -> tuple[str, bool]
 
 def _message(kind: str, **block: object) -> Event:
     return {"type": kind, "message": {"content": [block]}}
+
+
+def _item_identity(item: Event) -> tuple[str, str]:
+    kind = required_text(item.get("type"))
+    if kind not in ALLOWED_ITEMS:
+        raise ProtocolError("Codex exposed an unsupported turn capability")
+    return required_text(item.get("id")), kind
 
 
 def _is_limited(error: object) -> bool:
