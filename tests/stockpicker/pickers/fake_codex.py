@@ -31,10 +31,22 @@ def reply(request: dict[str, Any], **result: Any) -> None:
 def tool(
     request_id: int, call_id: str, name: str = "Write", before: str | None = None, **args: str
 ) -> None:
-    notify("rawResponseItem/completed", item={"type": "function_call", "call_id": call_id})
+    raw_call(call_id, name, args)
     if before is not None:
         raw(before, **USAGE)
     dispatch(request_id, call_id, name, args)
+
+
+def raw_call(call_id: str, name: str, args: dict[str, str]) -> None:
+    notify(
+        "rawResponseItem/completed",
+        item={
+            "type": "function_call",
+            "call_id": call_id,
+            "name": name,
+            "arguments": json.dumps(args),
+        },
+    )
 
 
 def dispatch(request_id: int, call_id: str, name: str, args: dict[str, str]) -> None:
@@ -55,8 +67,11 @@ def raw(response_id: str, **usage: int) -> None:
     notify("rawResponse/completed", responseId=response_id, usage=usage)
 
 
-def receipt(call_id: str) -> None:
-    notify("rawResponseItem/completed", item={"type": "function_call_output", "call_id": call_id})
+def receipt(call_id: str, output: str = "written") -> None:
+    notify(
+        "rawResponseItem/completed",
+        item={"type": "function_call_output", "call_id": call_id, "output": output},
+    )
 
 
 def completed(
@@ -85,17 +100,19 @@ def start(request: dict[str, Any], scenario: str) -> None:
 
 
 def start_turn(request: dict[str, Any], scenario: str) -> None:
+    args = {"path": "output.txt", "text": "staged"}
     if scenario == "stale-followup":
-        notify(
-            "rawResponseItem/completed", item={"type": "function_call", "call_id": "write-first"}
-        )
+        raw_call("write-first", "Write", args)
         raw("first", **USAGE)
         raw("unrelated", **USAGE)
-        dispatch(2, "write-first", "Write", {"path": "output.txt", "text": "staged"})
+        dispatch(2, "write-first", "Write", args)
+    elif scenario == "mismatched-dispatch":
+        raw_call("write-first", "Write", args)
+        dispatch(2, "write-first", "Write", {**args, "text": "different"})
     elif scenario != "claim":
         # Before the acknowledgement, using the same ID as account/read.
         first = "first" if scenario in {"cap-before", "over-cap-before"} else None
-        tool(2, "write-first", before=first, path="output.txt", text="staged")
+        tool(2, "write-first", before=first, **args)
     reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
     if scenario == "claim":
         finish()
@@ -104,7 +121,7 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
 def finish(*, after_read: bool = False) -> None:
     if after_read:
         raw("second", inputTokens=150, cachedInputTokens=60, outputTokens=4)
-        receipt("read-back")
+        receipt("read-back", "staged")
         raw("final", inputTokens=50, cachedInputTokens=30, outputTokens=8)
     else:
         raw("final", inputTokens=200, cachedInputTokens=90, outputTokens=12)
@@ -137,12 +154,24 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
     elif scenario == "missing-receipt":
         raw("first", **USAGE)
         finish()
+    elif scenario == "missing-receipt-text":
+        raw("first", **USAGE)
+        notify(
+            "rawResponseItem/completed",
+            item={"type": "function_call_output", "call_id": "write-first"},
+        )
+        finish()
+    elif scenario == "mismatched-receipt":
+        raw("first", **USAGE)
+        receipt("write-first", "other response")
+        finish()
+    elif scenario == "unscoped-response":
+        send(method="rawResponse/completed", params={"responseId": "fake", "usage": USAGE})
+        completed()
     elif scenario == "missing-dispatch":
         raw("first", **USAGE)
         receipt("write-first")
-        notify(
-            "rawResponseItem/completed", item={"type": "function_call", "call_id": "undispatched"}
-        )
+        raw_call("undispatched", "Read", {"path": "output.txt"})
         raw("second", **USAGE)
         finish()
     elif scenario == "forbidden-tools":
@@ -238,8 +267,10 @@ def server(scenario: str) -> None:
             assert request["result"]["success"] is False
             if request["id"] == 12:
                 raw("first", **USAGE)
-                for call_id in ("write-first", "shell", "web", "invalid"):
-                    receipt(call_id)
+                receipt("write-first")
+                receipt("shell", "tool unavailable for this role")
+                receipt("web", "tool unavailable for this role")
+                receipt("invalid", "invalid tool arguments")
                 finish()
 
 

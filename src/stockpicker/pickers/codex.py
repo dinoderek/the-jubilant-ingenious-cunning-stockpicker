@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 from collections import deque
@@ -33,6 +34,15 @@ from stockpicker.pickers.session import (
 
 ALLOWED_ITEMS = {"userMessage", "agentMessage", "reasoning", "dynamicToolCall"}
 LIMIT_ERRORS = {"usageLimitExceeded", "rateLimitExceeded"}
+TURN_NOTIFICATIONS = {
+    "error",
+    "item/completed",
+    "item/started",
+    "model/rerouted",
+    "rawResponse/completed",
+    "rawResponseItem/completed",
+    "thread/tokenUsage/updated",
+}
 MAX_CALLS = 256
 
 
@@ -218,6 +228,13 @@ def _turn(work: _Work, client: Stdio) -> None:
             return
 
 
+@dataclass(frozen=True)
+class _RawCall:
+    name: str
+    args: Event
+    response: int
+
+
 @dataclass
 class _Work:
     request: CodexRequest
@@ -230,8 +247,8 @@ class _Work:
     answers: dict[str, str] = field(default_factory=dict)
     thread: str = ""
     turn: str = ""
-    calls: dict[str, tuple[str, Event, Event]] = field(default_factory=dict)
-    producing_response: dict[str, int] = field(default_factory=dict)
+    calls: dict[str, Event] = field(default_factory=dict)
+    raw_calls: dict[str, _RawCall] = field(default_factory=dict)
     tool_receipts: dict[str, int] = field(default_factory=dict)
     active_items: dict[str, str] = field(default_factory=dict)
     limited: bool = False
@@ -243,10 +260,7 @@ class _Work:
         method, params = event.get("method"), obj(event.get("params", {}))
         if method is None or ("id" in event and method != "item/tool/call"):
             raise ProtocolError("unexpected Codex reply or capability request")
-        if params.get("threadId", self.thread) != self.thread:
-            raise ProtocolError("Codex event belongs to a different thread")
-        if params.get("turnId", self.turn) != self.turn:
-            raise ProtocolError("Codex event belongs to a different turn")
+        _check_scope(method, params, self.thread, self.turn)
         if method == "item/tool/call":
             self.tool_call(event, params, client)
         elif method == "rawResponseItem/completed":
@@ -256,7 +270,7 @@ class _Work:
             if len(self.usage.responses) > self.request.max_turns:
                 raise _StoppedError(Outcome.TURN_LIMIT, "Codex exceeded the turn limit")
         elif method == "thread/tokenUsage/updated":
-            self.usage.cumulative(obj(params.get("tokenUsage")).get("total"))
+            self.usage.cumulative(obj(obj(params.get("tokenUsage")).get("total")))
         elif method in {"item/started", "item/completed"}:
             self.item(method, obj(params.get("item")))
         elif method == "model/rerouted":
@@ -272,6 +286,9 @@ class _Work:
     def complete(self, turn: Event) -> None:
         if turn.get("id") != self.turn:
             raise ProtocolError("Codex completed a different turn")
+        status = required_text(turn.get("status"))
+        if status not in {"completed", "failed", "interrupted"}:
+            raise ProtocolError("invalid Codex terminal status")
         items = turn.get("items")
         if not isinstance(items, list):
             raise ProtocolError("Codex completed a turn without its items")
@@ -281,10 +298,10 @@ class _Work:
             if kind == "agentMessage" and self.answers.get(item_id) != _assistant_text(item):
                 raise ProtocolError("Codex terminal assistant text did not match a completed item")
         if (
-            turn.get("status") == "completed"
+            status == "completed"
             and turn.get("error") is None
             and len(self.usage.responses) > max(self.tool_receipts.values(), default=0)
-            and self.producing_response.keys() == self.tool_receipts.keys()
+            and self.raw_calls.keys() == self.tool_receipts.keys()
             and not self.active_items
         ):
             return
@@ -310,12 +327,19 @@ class _Work:
             # The raw item precedes its response completion. The tool request itself
             # can arrive on either side of the completion notification.
             call_id = required_text(item.get("call_id"))
-            self.producing_response.setdefault(call_id, len(self.usage.responses) + 1)
+            name = required_text(item.get("name"))
+            args = obj(json.loads(required_text(item.get("arguments"))))
+            original = self.raw_calls.setdefault(
+                call_id, _RawCall(name, args, len(self.usage.responses) + 1)
+            )
+            if (original.name, original.args) != (name, args):
+                raise ProtocolError("Codex reused a raw tool call ID for different arguments")
         elif item.get("type") == "function_call_output":
             call_id = required_text(item.get("call_id"))
-            if call_id not in self.calls:
-                raise ProtocolError("Codex acknowledged a tool result the harness did not send")
-            completed = max(self.producing_response[call_id], len(self.usage.responses))
+            served = self.calls.get(call_id)
+            if served is None or item.get("output") != served["contentItems"][0]["text"]:
+                raise ProtocolError("Codex receipt did not match the served tool result")
+            completed = max(self.raw_calls[call_id].response, len(self.usage.responses))
             self.tool_receipts.setdefault(call_id, completed)
 
     def tool_call(self, event: Event, params: Event, client: Stdio) -> None:
@@ -327,28 +351,24 @@ class _Work:
         call_id = required_text(params.get("callId"))
         name = required_text(params.get("tool"))
         args = obj(params.get("arguments"))
-        cached = self.calls.get(call_id)
-        if cached is None:
+        original = self.raw_calls.get(call_id)
+        if original is None or (original.name, original.args) != (name, args):
+            raise ProtocolError("Codex tool request did not match its raw function call")
+        response = self.calls.get(call_id)
+        if response is None:
+            self.events.append(
+                _message("assistant", type="tool_use", id=call_id, name=name, input=args)
+            )
+        self.check_tool_budget(original)
+        if response is None:
             response = self.call_new(call_id, name, args, client.deadline)
-        else:
-            old_name, old_args, response = cached
-            if (name, args) != (old_name, old_args):
-                raise ProtocolError("Codex reused a tool call ID for different arguments")
-            self.check_tool_budget(call_id)
         client.send({"id": request, "result": response})
 
-    def check_tool_budget(self, call_id: str) -> None:
-        producing = self.producing_response.get(call_id)
-        if producing is None:
-            raise ProtocolError("Codex tool call had no corresponding raw response item")
-        if max(producing, len(self.usage.responses)) >= self.request.max_turns:
+    def check_tool_budget(self, raw: _RawCall) -> None:
+        if max(raw.response, len(self.usage.responses)) >= self.request.max_turns:
             raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the turn limit")
 
     def call_new(self, call_id: str, name: str, args: Event, deadline: float) -> Event:
-        self.events.append(
-            _message("assistant", type="tool_use", id=call_id, name=name, input=args)
-        )
-        self.check_tool_budget(call_id)
         if len(self.calls) >= MAX_CALLS:
             raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the tool call limit")
         text, success = _invoke(self.tools.get(name), args, deadline)
@@ -358,7 +378,7 @@ class _Work:
             )
         )
         response = {"success": success, "contentItems": [{"type": "inputText", "text": text}]}
-        self.calls[call_id] = (name, args, response)
+        self.calls[call_id] = response
         return response
 
 
@@ -384,6 +404,15 @@ def _item_identity(item: Event) -> tuple[str, str]:
     if kind not in ALLOWED_ITEMS:
         raise ProtocolError("Codex exposed an unsupported turn capability")
     return required_text(item.get("id")), kind
+
+
+def _check_scope(method: str, params: Event, thread: str, turn: str) -> None:
+    if (method in TURN_NOTIFICATIONS or method == "turn/completed") and params.get(
+        "threadId"
+    ) != thread:
+        raise ProtocolError("Codex event belongs to a different thread")
+    if method in TURN_NOTIFICATIONS and params.get("turnId") != turn:
+        raise ProtocolError("Codex event belongs to a different turn")
 
 
 def _assistant_text(item: Event) -> str:
