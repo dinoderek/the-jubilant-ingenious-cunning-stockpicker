@@ -1,4 +1,4 @@
-# The cutoff table: every exact model ID a Claude session may report, with its
+# The cutoff table: each supported provider and model ID, with its
 # published knowledge cutoff month and the page that publishes it. A session is
 # refused unless its tick instant is later than the end of that month plus
 # `margin`. How the guard uses it: docs/pipeline.md.
@@ -13,3 +13,9 @@ source = "https://platform.claude.com/docs/en/models/overview"
 id = "claude-haiku-5-5"
 cutoff = "2026-06"
 source = "https://platform.claude.com/docs/en/models/overview"
+
+[[models]]
+provider = "codex"
+id = "gpt-6-luna"
+cutoff = "2026-05"
+source = "https://developers.openai.com/api/docs/models/gpt-6-luna"

@@ -101,6 +101,11 @@ def start(request: dict[str, Any], scenario: str) -> None:
 
 def start_turn(request: dict[str, Any], scenario: str) -> None:
     args = {"path": "output.txt", "text": "staged"}
+    prompt = request["params"]["input"][0]["text"]
+    if prompt.startswith("What is your knowledge cutoff:"):
+        reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
+        finish(answer=(ROOT / "claim-answer").read_text(encoding="utf-8"))
+        return
     if scenario == "stale-followup":
         raw_call("write-first", "Write", args)
         raw("first", **USAGE)
@@ -118,7 +123,7 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
         finish()
 
 
-def finish(*, after_read: bool = False) -> None:
+def finish(*, after_read: bool = False, answer: str = "assistant text") -> None:
     if after_read:
         raw("second", inputTokens=150, cachedInputTokens=60, outputTokens=4)
         receipt("read-back", "staged")
@@ -129,7 +134,7 @@ def finish(*, after_read: bool = False) -> None:
         "thread/tokenUsage/updated",
         tokenUsage={"total": {"inputTokens": 1200, "cachedInputTokens": 690, "outputTokens": 12}},
     )
-    item = {"id": "message", "type": "agentMessage", "text": "assistant text"}
+    item = {"id": "message", "type": "agentMessage", "text": answer}
     notify("item/completed", item=item)
     completed("completed", None, item)
 

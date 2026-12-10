@@ -14,6 +14,8 @@ from stockpicker.core.tomltable import ConfigError
 from stockpicker.ledger.filed import FiledError, file_record
 from stockpicker.pickers.cutoff import (
     CLAIM_PROMPT,
+    CLAUDE,
+    CODEX,
     TABLE,
     Claim,
     CutoffGuard,
@@ -32,7 +34,10 @@ from tests.conftest import REPO
 from tests.stockpicker.pickers.fake_claude_install import Settings, install
 
 SOURCE = "https://example.com/models"
-TABLE_ROWS = CutoffTable(timedelta(days=30), {"m-1": Published(date(2026, 6, 1), SOURCE)})
+TABLE_ROWS = CutoffTable(
+    timedelta(days=30),
+    {(provider, "m-1"): Published(date(2026, 6, 1), SOURCE) for provider in (CLAUDE, CODEX)},
+)
 # The cutoff month ends on 2026-07-01; thirty days on is the earliest instant, refused.
 EARLIEST = datetime(2026, 7, 31, tzinfo=UTC)
 LATER = EARLIEST + timedelta(seconds=1)
@@ -43,10 +48,12 @@ def test_the_repo_table_holds_every_model_the_configs_name_with_a_source() -> No
     table = load_table()
     assert TABLE.parent == REPO / "src" / "stockpicker" / "pickers"
     assert table.margin == timedelta(days=30)
-    assert set(table.models) == {SONNET, "claude-haiku-5-5"}
-    for published in table.models.values():
-        assert published.cutoff == date(2026, 6, 1)
-        assert published.source.startswith("https://")
+    assert {key: value.cutoff for key, value in table.models.items()} == {
+        (CLAUDE, SONNET): date(2026, 6, 1),
+        (CLAUDE, "claude-haiku-5-5"): date(2026, 6, 1),
+        (CODEX, "gpt-6-luna"): date(2026, 5, 1),
+    }
+    assert all(published.source.startswith("https://") for published in table.models.values())
 
 
 @pytest.mark.parametrize(
@@ -85,6 +92,19 @@ def test_an_unknown_model_is_refused_whatever_the_instant() -> None:
     assert refusal("m-2", far, TABLE_ROWS) == "the model m-2 is not in the cutoff table"
 
 
+def test_codex_admission_requires_the_model_for_its_provider_and_respects_the_margin() -> None:
+    assert refusal("", LATER, TABLE_ROWS, provider=CODEX) == "no model ID was supplied for codex"
+    assert refusal(SONNET, LATER, load_table(), provider=CODEX) == (
+        f"the model codex/{SONNET} is not in the cutoff table"
+    )
+    assert refusal("m-1", EARLIEST, TABLE_ROWS, provider=CODEX) is not None
+    first = EARLIEST + timedelta(microseconds=1)
+    assert refusal("m-1", first, TABLE_ROWS, provider=CODEX) is None
+    assert "later than its published" in (
+        refusal("m-1", first, TABLE_ROWS, date(2026, 7, 1), provider=CODEX) or ""
+    )
+
+
 def test_a_month_ends_when_the_next_one_starts() -> None:
     assert month_end(date(2026, 6, 1)) == datetime(2026, 7, 1, tzinfo=UTC)
     assert month_end(date(2026, 12, 1)) == datetime(2027, 1, 1, tzinfo=UTC)
@@ -95,6 +115,8 @@ def test_a_month_ends_when_the_next_one_starts() -> None:
     [
         ("2026-06", date(2026, 6, 1)),
         ("My training data runs to 2025-13, I mean 2026-01.", date(2026, 1, 1)),
+        ("0000-06", None),
+        ("2026-13", None),
         ("early 2026", None),
         ("", None),
     ],
@@ -118,8 +140,13 @@ def test_the_claim_is_the_first_valid_month_in_the_answer(answer: str, month: da
             r"models\[0\]\.alias: unknown key",
         ),
         ("margin = [\n", "cannot read"),
+        (
+            'margin = "30d"\n[[models]]\nid = "a"\ncutoff = "2026-06"\nsource = "s"\n'
+            'provider = "other"\n',
+            r"models\[0\]\.provider: expected one of claude, codex",
+        ),
     ],
-    ids=["no-models", "bad-month", "twice", "unknown-key", "not-toml"],
+    ids=["no-models", "bad-month", "twice", "unknown-key", "not-toml", "unknown-provider"],
 )
 def test_the_table_loads_strictly(tmp_path: Path, text: str, problem: str) -> None:
     path = tmp_path / "models.toml"
@@ -184,23 +211,45 @@ def test_the_claim_is_asked_once_and_then_read_from_the_cache_across_processes(
     assert fake.claims() == [SONNET]
 
 
-def test_concurrent_sessions_ask_once(data_dir: Path) -> None:
+@pytest.mark.parametrize("provider", [CLAUDE, CODEX])
+def test_concurrent_sessions_ask_once(data_dir: Path, provider: str) -> None:
     asked: list[str] = []
     data = DataDir(data_dir)
+    started = threading.Barrier(4)
 
     def ask(model: str) -> Claim:
         asked.append(model)
         return Claim(date(2026, 6, 1), "2026-06")
 
-    threads = [
-        threading.Thread(target=claim_for, args=(data, SONNET, LATER, ask)) for _ in range(4)
-    ]
+    def probe() -> None:
+        started.wait()
+        claim_for(data, SONNET, LATER, ask, provider=provider)
+
+    threads = [threading.Thread(target=probe) for _ in range(4)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     assert asked == [SONNET]
-    assert claim_for(data, SONNET, LATER, ask) == Claim(date(2026, 6, 1), "")
+    assert claim_for(data, SONNET, LATER, ask, provider=provider) == Claim(date(2026, 6, 1), "")
+
+
+def test_legacy_claude_and_codex_with_the_same_id_use_separate_claims(data_dir: Path) -> None:
+    data = DataDir(data_dir)
+    file_record(data, "claims", LATER, {"schema": 1, "model": "m-1", "claimed": "2026-05"})
+    asked = []
+
+    def ask(model: str) -> Claim:
+        asked.append(model)
+        return Claim(date(2026, 7, 1), "2026-07")
+
+    judge = CutoffGuard(data, LATER, TABLE_ROWS, ask)
+    assert judge("m-1") is None
+    assert asked == []
+    assert "later than its published" in (judge.codex("m-1") or "")
+    assert asked == ["m-1"]
+    assert cached_claim(data, "m-1", provider=CODEX) == date(2026, 7, 1)
+    assert cached_claim(data, "m-1") == date(2026, 5, 1)
 
 
 def test_an_answer_with_no_month_refuses_and_is_asked_again_by_a_new_guard(
@@ -219,7 +268,7 @@ def test_a_failed_question_refuses_and_caches_nothing(data_dir: Path) -> None:
         return Claim(None, "", "the session ended: timeout")
 
     refused = CutoffGuard(DataDir(data_dir), LATER, ask=fails)(SONNET)
-    assert refused == f"could not ask the model {SONNET} for its cutoff: the session ended: timeout"
+    assert refused == f"could not verify the model {SONNET}'s cutoff: the session ended: timeout"
     assert cached_claim(DataDir(data_dir), SONNET) is None
 
 
@@ -252,6 +301,20 @@ def test_a_broken_cached_claim_names_its_record(data_dir: Path) -> None:
     file_record(data, "claims", LATER, {"schema": 1, "model": SONNET, "claimed": "June"})
     with pytest.raises(FiledError, match=r"claims/\d+\.jsonl:1: not a claim: .*June"):
         cached_claim(data, SONNET)
+    assert "not a claim" in (guard(data_dir)(SONNET) or "")
+
+
+def test_a_torn_cache_refuses_work_and_names_the_record(data_dir: Path) -> None:
+    data = DataDir(data_dir)
+    partition = data.partition_path("claims", LATER)
+    partition.parent.mkdir()
+    partition.write_text('{"schema":', encoding="utf-8")
+    judge = CutoffGuard(data, LATER, TABLE_ROWS)
+    reason = judge.codex("m-1")
+    assert reason is not None
+    assert f"{partition}:1: not valid JSON" in reason
+    partition.unlink()
+    assert judge.codex("m-1") == reason
 
 
 def test_sessions_a_guard_judges_at_once_wait_for_one_failed_question(data_dir: Path) -> None:

@@ -65,6 +65,10 @@ FLAGS: dict[str, Any] = {
 }
 
 
+class UnsupportedModelError(Exception):
+    """The configured model is absent or unavailable to this CLI."""
+
+
 def environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {
         name: environ[name] for name in ("HOME", "PATH", "TMPDIR", "CODEX_HOME") if name in environ
@@ -114,7 +118,7 @@ def _catalog(root: Path, stderr: IO[bytes], deadline: float, model: str, effort:
         raise ProtocolError("invalid Codex catalog")
     selected = next((obj(row) for row in models if obj(row).get("slug") == model), None)
     if selected is None:
-        raise ProtocolError("the configured model is absent from the bundled Codex catalog")
+        raise UnsupportedModelError(f"configured model {model!r} is absent from the Codex catalog")
     levels = selected.get("supported_reasoning_levels")
     if not isinstance(levels, list) or not any(
         obj(level).get("effort") == effort for level in levels

@@ -26,7 +26,7 @@ from stockpicker.core.timeutil import utc_now
 from stockpicker.core.types import Symbol
 from stockpicker.ledger.filed import read_transcript
 from stockpicker.ledger.store import Ledger
-from stockpicker.pickers.cutoff import CutoffGuard, ask_claim, cached_claim, load_table
+from stockpicker.pickers.cutoff import CLAUDE, CutoffGuard, ask_claim, cached_claim, load_table
 from stockpicker.pickers.interface import PickerSetup
 from stockpicker.pickers.registry import build_picker
 from stockpicker.pickers.session import FILE_TOOLS, Outcome, command, run_session
@@ -274,19 +274,19 @@ def test_the_guard_passes_the_real_models_now_by_their_reported_ids_and_claims(
         probe = run_session(command(alias, EFFORT), workspace, timedelta(minutes=2), Probe(seen))
         assert (probe.outcome, probe.refusal) == (Outcome.REFUSED, "probe"), probe.stderr
         assert seen == [probe.model]
-        assert probe.model in table.models, probe.model
+        assert (CLAUDE, probe.model) in table.models, probe.model
     (workspace / "CLAUDE.md").write_text("# Task\n\nReply with the word done.\n", encoding="utf-8")
     result = run_session(command(MODEL, EFFORT), workspace, timedelta(minutes=5), guard(data_dir))
     assert (result.outcome, result.refusal) == (Outcome.OK, None), result.stderr
     model = result.model
     assert model is not None
-    assert model in table.models
+    assert (CLAUDE, model) in table.models
     # The claimed cutoff parsed, and is cached; asked again, it parses again.
     assert cached_claim(DataDir(data_dir), model) is not None
     claim = ask_claim(model)
     assert claim.failure is None
     assert claim.month is not None, claim.answer
-    assert claim.month <= table.models[model].cutoff, claim.answer
+    assert claim.month <= table.models[CLAUDE, model].cutoff, claim.answer
 
 
 def test_the_turn_limit_stops_a_lean_session_and_reads_as_its_outcome(

@@ -104,28 +104,23 @@ whether a company file covers the latest reported quarter.
 
 ## Cutoff guard
 
-Every Claude session runs through `run_session` in
-`src/stockpicker/pickers/session.py`, which takes a guard; picker,
-researcher and reviewer sessions pass `CutoffGuard` from
-`src/stockpicker/pickers/cutoff.py`, at the session's tick instant. The
-guard reads the exact model ID from the CLI's `system` init event, which
-comes before the model is called. The session is paused from when that line
-is read until the guard decides; a refusal kills it whenever it lands. The config's alias is never looked up.
+Claude picker, researcher and reviewer sessions pass `CutoffGuard` at the
+tick instant. Admission uses the model ID from the CLI's `system` init
+event. Pass `CutoffGuard.codex` to guard Codex work at the tick instant. The
+adapter checks the configured ID before the work prompt and refuses any
+explicit model mismatch.
 
-- **The table** is `src/stockpicker/pickers/models.toml`: each exact model
-  ID with its published cutoff month and the page that publishes it, and the
-  `margin`. A month ends when the next one starts. A model a config starts
-  using needs a row, with its source, before its sessions run.
-- **The rule.** A session is refused when its ID is not in the table, when
-  the tick instant is not later than the cutoff month's end plus the margin,
-  or when the model claims a later cutoff month than the table's. An earlier
-  or equal claim is ignored.
-- **The claim** is the model's own answer, asked once per model ID by its
-  exact ID in a session with no tools, and cached in the data directory's
-  claims. A failed question, or an answer with no `YYYY-MM` in it,
-  refuses the session, and the tick's other researcher sessions of that
-  model unasked; it is not cached, so the next tick asks again.
-- **A refusal is final for the tick.** The picker holds,
-  or the research job fails, with a reason naming the model ID, its cutoff
-  and the instant, and nothing the session wrote is used. Each recorded
-  session carries the `model` it reported.
+- **Table.** Add each supported ID to `src/stockpicker/pickers/models.toml`
+  with its published cutoff month and source. Specify `provider = "codex"`
+  for Codex. An omitted provider means Claude. A month ends when the next
+  one starts.
+- **Rule.** Admission requires a table entry, a tick strictly after the
+  published month end plus the margin, and a valid claim no later than the
+  published month.
+- **Claim.** A tool-free session asks the same provider and model. Schema 1
+  claim records belong to Claude. Schema 2 records carry `provider = "codex"`
+  and `model`. Concurrent sessions share a locked lookup and probe.
+  A failed probe or missing valid `YYYY-MM` answer refuses sessions of that
+  identity on the tick. The next tick can probe again.
+- **Refusal.** The picker holds or the research job fails and records the
+  reason. A refused session supplies no usable output.

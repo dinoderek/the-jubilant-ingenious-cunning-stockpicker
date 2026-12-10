@@ -16,6 +16,7 @@ import pytest
 from stockpicker.pickers import codex_launch
 from stockpicker.pickers.codex import CodexRequest, run_codex
 from stockpicker.pickers.codex_tools import READ, WRITE, Role
+from stockpicker.pickers.cutoff import CLAIM_EFFORT, CLAIM_PROMPT, CODEX, ask_claim, load_table
 from stockpicker.pickers.session import Outcome, SessionResult, Tokens
 from stockpicker.research.toolcalls import tool_calls
 
@@ -117,6 +118,19 @@ def wire() -> Iterator[tuple[str, list[dict[str, Any]]]]:
             listener.join(timeout=5)
 
 
+def route_to_wire(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex_launch, "PROVIDER", "fixture")
+    monkeypatch.setattr(
+        codex_launch,
+        "PROVIDER_FLAGS",
+        (
+            "-c",
+            f'model_providers.fixture={{name="Fixture",base_url={json.dumps(url)},'
+            'wire_api="responses",requires_openai_auth=false,request_max_retries=0}',
+        ),
+    )
+
+
 def test_cli_sends_only_picker_file_tool_definitions(
     data_dir: Path, wire: tuple[str, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -134,16 +148,7 @@ def test_cli_sends_only_picker_file_tool_definitions(
         encoding="utf-8",
     )
     monkeypatch.setenv("CODEX_HOME", str(home))
-    monkeypatch.setattr(codex_launch, "PROVIDER", "fixture")
-    monkeypatch.setattr(
-        codex_launch,
-        "PROVIDER_FLAGS",
-        (
-            "-c",
-            f'model_providers.fixture={{name="Fixture",base_url={json.dumps(url)},'
-            'wire_api="responses",requires_openai_auth=false,request_max_retries=0}',
-        ),
-    )
+    route_to_wire(url, monkeypatch)
     result = run_picker(data_dir, workspace, "Inspect only the fixture request.")
     assert result.outcome is Outcome.CRASH
     assert len(requests) == 1, result.stderr
@@ -163,3 +168,28 @@ def test_cli_sends_only_picker_file_tool_definitions(
     assert INSTRUCTIONS in request["input"][1]["content"][0]["text"]
     assert request["model"] == MODEL
     assert request["reasoning"]["effort"] == EFFORT
+
+
+def test_cli_sends_no_tools_with_the_cutoff_claim(
+    data_dir: Path, wire: tuple[str, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, requests = wire
+    monkeypatch.setenv("CODEX_HOME", str(data_dir))
+    route_to_wire(url, monkeypatch)
+    claim = ask_claim(MODEL, provider=CODEX)
+    assert claim.failure is not None  # The fixture captures the request and returns an HTTP error.
+    (request,) = requests
+    request_text = json.dumps(request)
+    (data_dir / "claim-request.json").write_text(request_text, encoding="utf-8")
+    assert request.get("tools", []) == []
+    assert all(not item.get("tools") for item in request["input"])
+    assert CLAIM_PROMPT in request_text
+    assert request["model"] == MODEL
+    assert request["reasoning"]["effort"] == CLAIM_EFFORT
+
+
+def test_real_codex_model_answers_the_tool_free_cutoff_claim() -> None:
+    claim = ask_claim(MODEL, provider=CODEX)
+    assert claim.failure is None, claim.failure
+    assert claim.month is not None, claim.answer
+    assert claim.month <= load_table().models[CODEX, MODEL].cutoff, claim.answer
