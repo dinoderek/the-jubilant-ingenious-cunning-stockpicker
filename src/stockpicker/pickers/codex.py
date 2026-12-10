@@ -1,0 +1,364 @@
+"""One isolated Codex CLI session, admitted before sending its work prompt."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Mapping
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+from typing import IO
+
+from stockpicker.pickers import codex_launch as launch
+from stockpicker.pickers.codex_stdio import (
+    Event,
+    ProtocolError,
+    Stdio,
+    obj,
+    remaining,
+    required_text,
+    stderr_tail,
+)
+from stockpicker.pickers.codex_tools import Files, Role, Tool, role_tools
+from stockpicker.pickers.codex_usage import Usage
+from stockpicker.pickers.session import (
+    STDERR_KEPT,
+    USAGE_LIMIT_STATUS,
+    Guard,
+    Outcome,
+    SessionResult,
+)
+
+ALLOWED_ITEMS = {"userMessage", "agentMessage", "reasoning", "dynamicToolCall"}
+LIMIT_ERRORS = {"usageLimitExceeded", "rateLimitExceeded"}
+MAX_CALLS = 256
+
+
+@dataclass(frozen=True)
+class CodexRequest:
+    """Stable role instructions and tool definitions are installed before the work prompt."""
+
+    model: str
+    effort: str
+    role: Role
+    instructions: str
+    prompt: str
+    max_turns: int = 32
+    web_tools: Mapping[str, Tool] = field(default_factory=dict)
+
+
+class _StoppedError(Exception):
+    def __init__(self, outcome: Outcome, detail: str) -> None:
+        super().__init__(detail)
+        self.outcome = outcome
+
+
+def run_codex(
+    request: CodexRequest, workspace: Path, timeout: timedelta, guard: Guard
+) -> SessionResult:
+    """Run a fresh session. Only OK exposes the staged file writes and assistant answer."""
+    started = time.monotonic()
+    deadline = started + timeout.total_seconds()
+    work = _Work(request, Files(workspace))
+    with tempfile.TemporaryDirectory(prefix="stockpicker-codex-") as scratch:
+        root = Path(scratch).resolve()
+        err = root / "stderr"
+        problem = ""
+        try:
+            with err.open("wb") as stderr:
+                _run(work, root, stderr, deadline, guard)
+        except _StoppedError as stopped:
+            outcome, problem = stopped.outcome, str(stopped)
+        except TimeoutError, subprocess.TimeoutExpired:
+            outcome, problem = Outcome.TIMEOUT, "Codex session deadline expired"
+        except (OSError, ValueError) as error:
+            outcome, problem = Outcome.CRASH, str(error)
+        else:
+            outcome = Outcome.OK
+        diagnostic = stderr_tail(err, STDERR_KEPT) if err.exists() else ""
+    return SessionResult(
+        outcome=outcome,
+        exit=None,
+        duration_ms=round((time.monotonic() - started) * 1000),
+        tokens=work.usage.tokens(),
+        events=work.events,
+        stderr="\n".join(filter(None, (diagnostic, problem))),
+        model=work.model,
+        refusal=problem if outcome is Outcome.REFUSED else None,
+        requested_model=request.model,
+        requested_effort=request.effort,
+        reported_effort=work.effort,
+        answer=work.answer if outcome is Outcome.OK else None,
+        files=work.files.written if outcome is Outcome.OK else {},
+    )
+
+
+def _run(work: _Work, root: Path, stderr: IO[bytes], deadline: float, guard: Guard) -> None:
+    request = work.request
+    if request.max_turns < 1:
+        raise ProtocolError("Codex max_turns must be positive")
+    argv = launch.launch_args(root, stderr, deadline, request.model, request.effort)
+    with launch.process_group(argv, root, stderr, interactive=True) as process:
+        client = Stdio(process, deadline)
+        work.events = client.events
+        client.rpc(
+            "initialize",
+            {
+                "clientInfo": {"name": "stockpicker", "version": "0.1"},
+                "capabilities": {"experimentalApi": True},
+            },
+        )
+        client.send({"method": "initialized"})
+        if launch.PROVIDER == "openai":
+            _require_subscription(client)
+        work.thread = _thread(work, client, root)
+        _check_inventory(client, work.thread)
+        refused = _bounded(lambda: guard(request.model), deadline)
+        if refused is not None:
+            raise _StoppedError(Outcome.REFUSED, refused)
+        _turn(work, client)
+
+
+def _require_subscription(client: Stdio) -> None:
+    account = client.rpc("account/read", {"refreshToken": False}).get("account")
+    if not isinstance(account, Mapping) or account.get("type") != "chatgpt":
+        raise ProtocolError("Codex requires an existing ChatGPT subscription sign-in")
+    limits = client.rpc("account/rateLimits/read", {})
+    if limits.get("ordinaryUsageAllowed") is not True:
+        raise _StoppedError(Outcome.USAGE_LIMIT, "included Codex subscription usage unavailable")
+
+
+def _bounded[T](function: Callable[[], T], deadline: float) -> T:
+    result: Future[T] = Future()
+
+    def run() -> None:
+        try:
+            result.set_result(function())
+        except Exception as error:
+            result.set_exception(error)
+
+    remaining(deadline)
+    threading.Thread(target=run, daemon=True).start()
+    value = result.result(timeout=remaining(deadline))
+    remaining(deadline)
+    return value
+
+
+def _thread(work: _Work, client: Stdio, root: Path) -> str:
+    request = work.request
+    result = client.rpc(
+        "thread/start",
+        {
+            "model": request.model,
+            "modelProvider": launch.PROVIDER,
+            "allowProviderModelFallback": False,
+            "config": {"model_reasoning_effort": request.effort},
+            "serviceTier": "default",
+            "approvalPolicy": "never",
+            "sandbox": "read-only",
+            "cwd": str(root),
+            "ephemeral": True,
+            "environments": [],
+            "selectedCapabilityRoots": [],
+            "baseInstructions": request.instructions,
+            "developerInstructions": "",
+            "dynamicTools": [tool.definition(name) for name, tool in work.tools.items()],
+            "experimentalRawEvents": True,
+        },
+    )
+    work.model = _optional_text(result.get("model"))
+    work.effort = _optional_text(result.get("reasoningEffort"))
+    _verify_report(work.model, request.model, "model")
+    _verify_report(work.effort, request.effort, "reasoning effort")
+    thread = obj(result.get("thread"))
+    _check_controls(result, thread, root)
+    return required_text(thread.get("id"))
+
+
+def _optional_text(value: object) -> str | None:
+    return None if value is None else required_text(value)
+
+
+def _verify_report(seen: str | None, requested: str, label: str) -> None:
+    if seen is not None and seen != requested:
+        raise _StoppedError(
+            Outcome.REFUSED, f"configured {label} {requested}, Codex reported {seen}"
+        )
+
+
+def _check_controls(result: Event, thread: Event, root: Path) -> None:
+    if (
+        result.get("modelProvider") != launch.PROVIDER
+        or result.get("approvalPolicy") != "never"
+        or result.get("serviceTier") != "default"
+        or result.get("cwd") != str(root)
+        or result.get("sandbox") != {"type": "readOnly", "networkAccess": False}
+        or result.get("instructionSources") != []
+        or thread.get("ephemeral") is not True
+    ):
+        raise ProtocolError("Codex did not confirm the required thread controls")
+
+
+def _check_inventory(client: Stdio, thread: str) -> None:
+    inventory = client.rpc("mcpServerStatus/list", {"threadId": thread, "limit": 100})
+    servers = inventory.get("data")
+    if not isinstance(servers, list) or inventory.get("nextCursor", "missing") is not None:
+        raise ProtocolError("incomplete Codex MCP inventory")
+    for server in servers:
+        entry = obj(server)
+        if entry.get("runtimeStatus") != "disabled" or entry.get("tools") != {}:
+            raise ProtocolError("a Codex MCP server was not disabled")
+
+
+def _turn(work: _Work, client: Stdio) -> None:
+    early: list[Event] = []
+    response = client.rpc(
+        "turn/start",
+        {
+            "threadId": work.thread,
+            "environments": [],
+            "input": [{"type": "text", "text": work.request.prompt, "textElements": []}],
+        },
+        pending=early,
+    )
+    work.turn = required_text(obj(response.get("turn")).get("id"))
+    pending = deque(early)
+    while True:
+        event = pending.popleft() if pending else client.receive()
+        if work.handle(event, client):
+            return
+
+
+@dataclass
+class _Work:
+    request: CodexRequest
+    files: Files
+    events: list[Event] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    tools: dict[str, Tool] = field(init=False)
+    model: str | None = None
+    effort: str | None = None
+    answer: str | None = None
+    thread: str = ""
+    turn: str = ""
+    calls: dict[str, tuple[str, Event, Event]] = field(default_factory=dict)
+    limited: bool = False
+
+    def __post_init__(self) -> None:
+        self.tools = role_tools(self.request.role, self.files, self.request.web_tools)
+
+    def handle(self, event: Event, client: Stdio) -> bool:
+        method, params = event.get("method"), obj(event.get("params", {}))
+        if method is None or ("id" in event and method != "item/tool/call"):
+            raise ProtocolError("unexpected Codex reply or capability request")
+        if params.get("threadId", self.thread) != self.thread:
+            raise ProtocolError("Codex event belongs to a different thread")
+        if params.get("turnId", self.turn) != self.turn:
+            raise ProtocolError("Codex event belongs to a different turn")
+        if method == "item/tool/call":
+            self.tool_call(event, params, client)
+        elif method == "rawResponse/completed":
+            self.usage.response(required_text(params.get("responseId")), params.get("usage"))
+            if len(self.usage.responses) > self.request.max_turns:
+                raise _StoppedError(Outcome.TURN_LIMIT, "Codex exceeded the turn limit")
+        elif method == "thread/tokenUsage/updated":
+            self.usage.cumulative(obj(params.get("tokenUsage")).get("total"))
+        elif method in {"item/started", "item/completed"}:
+            self.item(method, obj(params.get("item")))
+        elif method == "model/rerouted":
+            self.model = required_text(params.get("toModel"))
+            _verify_report(self.model, self.request.model, "model")
+        elif method == "error":
+            self.limited |= _is_limited(params.get("error"))
+        elif method == "turn/completed":
+            self.complete(obj(params.get("turn")))
+            return True
+        return False
+
+    def complete(self, turn: Event) -> None:
+        if turn.get("id") != self.turn:
+            raise ProtocolError("Codex completed a different turn")
+        if turn.get("status") == "completed" and turn.get("error") is None and self.usage.responses:
+            return
+        if self.limited or _is_limited(turn.get("error")):
+            raise _StoppedError(Outcome.USAGE_LIMIT, "Codex reported a usage limit")
+        raise ProtocolError("Codex work did not complete")
+
+    def item(self, method: str, item: Event) -> None:
+        kind = item.get("type")
+        if kind not in ALLOWED_ITEMS:
+            raise ProtocolError("Codex exposed an unsupported turn capability")
+        if method == "item/completed" and kind == "agentMessage":
+            answer = item.get("text")
+            if not isinstance(answer, str):
+                raise ProtocolError("invalid Codex assistant text")
+            self.answer = answer
+
+    def tool_call(self, event: Event, params: Event, client: Stdio) -> None:
+        request = event.get("id")
+        if type(request) not in (int, str):
+            raise ProtocolError("invalid Codex tool request identifier")
+        if params.get("threadId") != self.thread or params.get("turnId") != self.turn:
+            raise ProtocolError("unscoped Codex tool call")
+        call_id = required_text(params.get("callId"))
+        name = required_text(params.get("tool"))
+        args = obj(params.get("arguments"))
+        cached = self.calls.get(call_id)
+        if cached is None:
+            response = self.call_new(call_id, name, args, client.deadline)
+        else:
+            old_name, old_args, response = cached
+            if (name, args) != (old_name, old_args):
+                raise ProtocolError("Codex reused a tool call ID for different arguments")
+        client.send({"id": request, "result": response})
+
+    def call_new(self, call_id: str, name: str, args: Event, deadline: float) -> Event:
+        self.events.append(
+            _message("assistant", type="tool_use", id=call_id, name=name, input=args)
+        )
+        # A tool result would let the current inference request another model response.
+        if len(self.usage.responses) >= self.request.max_turns - 1 or len(self.calls) >= MAX_CALLS:
+            raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the turn limit")
+        text, success = _invoke(self.tools.get(name), args, deadline)
+        self.events.append(
+            _message(
+                "user", type="tool_result", tool_use_id=call_id, content=text, is_error=not success
+            )
+        )
+        response = {"success": success, "contentItems": [{"type": "inputText", "text": text}]}
+        self.calls[call_id] = (name, args, response)
+        return response
+
+
+def _invoke(tool: Tool | None, args: Event, deadline: float) -> tuple[str, bool]:
+    if tool is None:
+        return "tool unavailable for this role", False
+    if set(args) != set(tool.fields) or not all(isinstance(value, str) for value in args.values()):
+        return "invalid tool arguments", False
+    try:
+        return _bounded(lambda: tool.run(args, deadline), deadline), True
+    except TimeoutError:
+        raise
+    except OSError, ValueError:
+        return "tool could not access the requested resource", False
+
+
+def _message(kind: str, **block: object) -> Event:
+    return {"type": kind, "message": {"content": [block]}}
+
+
+def _is_limited(error: object) -> bool:
+    if not isinstance(error, Mapping):
+        return False
+    info = error.get("codexErrorInfo")
+    if isinstance(info, str):
+        return info in LIMIT_ERRORS
+    return isinstance(info, Mapping) and any(
+        isinstance(detail, Mapping) and detail.get("httpStatusCode") == USAGE_LIMIT_STATUS
+        for detail in info.values()
+    )

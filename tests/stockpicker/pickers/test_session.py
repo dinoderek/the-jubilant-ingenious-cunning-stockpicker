@@ -23,6 +23,7 @@ from stockpicker.pickers.session import (
     session_env,
     tokens,
 )
+from stockpicker.pickers.session_process import signal_group
 
 SHELL_AND_WEB = ("Bash", "PowerShell", "WebFetch", "WebSearch", "Task", "Agent")
 
@@ -354,7 +355,7 @@ def test_signalling_a_group_with_nothing_left_alive_is_not_an_error(
         raise error
 
     monkeypatch.setattr(os, "killpg", killpg)
-    session._signal_group(12345, signal.SIGSTOP)
+    signal_group(12345, signal.SIGSTOP)
     assert sent == [(12345, signal.SIGSTOP)]
 
 
@@ -364,4 +365,4 @@ def test_signalling_a_group_raises_any_other_error(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(os, "killpg", killpg)
     with pytest.raises(OSError, match="something else"):
-        session._signal_group(12345, signal.SIGSTOP)
+        signal_group(12345, signal.SIGSTOP)
