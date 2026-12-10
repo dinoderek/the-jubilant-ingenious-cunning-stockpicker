@@ -1,8 +1,11 @@
 """The verified-source cache: which earlier reviews' confirmations a review is given."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from stockpicker.core.datadir import DataDir
 from stockpicker.research.citations import Source
@@ -18,10 +21,10 @@ SOURCE = Source("news", "2026-11-30", URL)
 FEEDS = frozenset({MARKET_FEED, TICKER_FEED})
 
 
-def settings(reviewer: Reviewer = REVIEWER) -> dict[str, Any]:
+def settings(reviewer: Reviewer = REVIEWER, /, **identity: Any) -> dict[str, Any]:
     return {
         "review_version": reviewer.version,
-        "reviewer": {"model": reviewer.model, "effort": reviewer.effort},
+        "reviewer": {"model": reviewer.model, "effort": reviewer.effort, **identity},
     }
 
 
@@ -112,17 +115,39 @@ def test_an_unconfirmed_source_or_one_itself_taken_as_verified_confirms_nothing(
     assert lookup(data, scope()).of(SOURCE) is None
 
 
-def test_a_later_instant_or_the_same_stage_never_counts_and_an_earlier_stage_does(
+def test_confirmations_require_the_same_reviewer_backend_and_treat_omission_as_claude(
     tmp_path: Path,
 ) -> None:
     data = DataDir(tmp_path)
-    output(data, CUTOFF + timedelta(days=1), [verdict()])
-    output(data, CUTOFF, [verdict()])
-    output(data, CUTOFF, [verdict(url="https://example.com/b")], product=COMPANY_FILE)
-    # A feed's review at this instant: the other feeds are of its own stage.
+    codex = replace(scope(), reviewer=replace(REVIEWER, backend="codex"))
+    output(data, EARLIEST, [verdict()], settings=settings(provider=None))
     assert lookup(data, scope()).of(SOURCE) is None
+    output(data, EARLIER, [verdict()], settings=settings(provider="claude"))
+    assert lookup(data, scope()).of(SOURCE) == EARLIER
+    assert lookup(data, codex).of(SOURCE) is None
+    output(data, EARLIEST, [verdict()])
+    assert lookup(data, scope()).of(SOURCE) == EARLIEST
+    assert lookup(data, codex).of(SOURCE) is None
+    output(data, EARLIER, [verdict()], settings=settings(provider="codex"))
+    assert lookup(data, codex).of(SOURCE) == EARLIER
+
+
+@pytest.mark.parametrize("backend_fields", [{}, {"provider": "codex"}])
+def test_a_later_instant_or_the_same_stage_never_counts_and_an_earlier_stage_does(
+    tmp_path: Path, backend_fields: dict[str, str]
+) -> None:
+    data = DataDir(tmp_path)
+    reviewer = replace(REVIEWER, backend=backend_fields.get("provider", "claude"))
+    review_settings = settings(**backend_fields)
+    output(data, CUTOFF + timedelta(days=1), [verdict()], settings=review_settings)
+    output(data, CUTOFF, [verdict()], settings=review_settings)
+    output(
+        data, CUTOFF, [verdict(url="https://example.com/b")], COMPANY_FILE, settings=review_settings
+    )
+    # A feed's review at this instant: the other feeds are of its own stage.
+    assert lookup(data, replace(scope(), reviewer=reviewer)).of(SOURCE) is None
     # A company file's: the feeds are an earlier stage; another company file is not.
-    found = lookup(data, scope(FEEDS))
+    found = lookup(data, replace(scope(FEEDS), reviewer=reviewer))
     assert found.of(SOURCE) == CUTOFF
     assert found.of(Source("news", "2026-11-30", "https://example.com/b")) is None
 

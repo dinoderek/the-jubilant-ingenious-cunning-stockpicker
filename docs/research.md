@@ -49,7 +49,8 @@ Each product's `[research.<product>]` settings set `max_searches`,
 
 Every item (a bullet, a table row or a paragraph) ends with its source:
 `[source: <kind> <date> <url>]`. The kind is one the universe's `sources`
-allows; the date is the publication date shown on the source,
+allows, drawn from `SOURCE_KINDS` in `src/stockpicker/universe/definition.py`.
+The date is the publication date shown on the source,
 `YYYY-MM-DD`, or `YYYY-MM-DDTHH:MMZ` in UTC. A date alone counts as the end
 of its UTC day, so a source from the cutoff's own day needs its time.
 
@@ -106,10 +107,11 @@ results, source verdicts and sample disagreements of review (`review.md`), and
 a ticker feed's flag or a company file's trigger and bar.
 
 - **Keyed** by universe, instant, the window's start (the previous cutoff),
-  product, subject, and the product's settings: prompt version, model,
-  effort, budget and allowed kinds, and the reviewer's version, model, effort and
-  sample. A repeat at the same instant, window and
-  settings finds the record and runs no session.
+  product, subject, prompt version, backend, model, effort, budget, allowed
+  kinds and reviewer identity and sample (`review.md`). The output settings
+  store each non-Claude backend as `provider`. An omitted provider and
+  explicit `claude` match the same key. A repeat with the same key runs no
+  session.
 - **A failed, refused or rejected output is recorded,** so it is not run again at
   that instant. A product the usage limit stopped, before its first session, in
   one, or before a retry it had left, files no output, so a later collection

@@ -77,6 +77,22 @@ def test_the_research_digest_changes_with_any_setting_that_shapes_output(tmp_pat
     assert load_universe(directory).research.digest() != lookback_six
 
 
+@pytest.mark.parametrize("role", PRODUCTS)
+def test_backend_selection_preserves_the_claude_digest_and_distinguishes_codex(
+    tmp_path: Path, role: str
+) -> None:
+    directory = copy_starter(tmp_path)
+    legacy = load_universe(directory).research
+    assert legacy.digest() == "27d4c2f5eb536cd61f0e28ae7acc1dd913cf8725f2ab788c47b00d9f68f8c9c9"
+    edit(directory, f"[research.{role}]\n", f'[research.{role}]\nbackend = "claude"\n')
+    assert load_universe(directory).research.digest() == legacy.digest()
+    edit(directory, 'backend = "claude"', 'backend = "codex"')
+    changed = load_universe(directory).research
+    assert changed.agents[role].backend == "codex"
+    assert changed.to_data()["agents"][role]["provider"] == "codex"
+    assert changed.digest() != legacy.digest()
+
+
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
@@ -92,6 +108,16 @@ def test_the_research_digest_changes_with_any_setting_that_shapes_output(tmp_pat
         ("[research.reviewer]\n", "[research.reviewers]\n", r"research\.reviewer: missing"),
         ('effort = "high"', 'effort = "huge"', r"research\.company_file\.effort: expected one"),
         ('effort = "high"', 'effort = "high"\nvoice = "x"', r"company_file\.voice: unknown key"),
+        (
+            'effort = "high"',
+            'effort = "high"\nbackend = "other"',
+            r"company_file\.backend: expected one",
+        ),
+        (
+            "sample_one_in = 5",
+            "sample_one_in = 5\nbackend = 1",
+            r"reviewer\.backend: expected a non-empty string",
+        ),
         ("concurrency = 4", "concurrency = 0", r"research\.concurrency: expected"),
         ("feed_lookback = 5", "feed_lookback = 0", r"research\.feed_lookback: expected"),
         ('"filing", "company"', '"filing", "blog"', r"research\.sources: expected kinds"),

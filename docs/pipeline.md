@@ -36,13 +36,12 @@ naming it.
   instants already resolved keep their saved answer.
 - **The cadence** is keyed by the calendar's open as an instant, so it
   follows daylight saving and late opens.
-- **Research settings.** `[research.<product>]` sets a session's model,
-  effort, timeout and retries for `market_feed`, `ticker_feed`,
-  `company_file` and `reviewer`, a product's budget (`research.md`) and the
-  reviewer's sample (`review.md`). `sources` lists the allowed kinds,
-  `SOURCE_KINDS` in `src/stockpicker/universe/definition.py`. `feed_lookback`
-  counts the earlier ticks whose feeds a research set serves besides its own. `ResearchSettings.digest` leaves out
-  `concurrency`, which shapes no output.
+- **Research settings.** `[research.<product>]` sets backend, model, effort,
+  timeout and retries for the three products and reviewer. The backend
+  defaults to `claude`. Uncached research requires `claude`. See
+  `research.md` for budgets and source kinds and `review.md` for sampling and
+  feed lookback. The settings digest includes non-Claude backends and omits
+  `concurrency`. Picker settings do not enter it.
 
 ## Resolved universes
 

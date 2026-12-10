@@ -8,7 +8,7 @@ instant it did, so the reviewer is told the source is verified and does not chec
 again. A confirmation counts when it was:
 
 - given by a review of the same universe under the same reviewer settings: the
-  review version, and the reviewer's model and effort;
+  review version, and the reviewer's backend, model and effort;
 - the source's own verdict, `confirmed`, judged on a record or by a fetch, whatever
   the item's wording verdict; a review that was itself told the source was verified
   confirms nothing new;
@@ -28,6 +28,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+from stockpicker.core.config import CLAUDE
 from stockpicker.core.datadir import DataDir
 from stockpicker.core.index import current_index
 from stockpicker.core.timeutil import parse_instant
@@ -43,6 +44,8 @@ WHERE records.kind = 'research' AND json_extract(records.body, '$.universe') = ?
 AND json_extract(records.body, '$.settings.review_version') = ?
 AND json_extract(records.body, '$.settings.reviewer.model') = ?
 AND json_extract(records.body, '$.settings.reviewer.effort') = ?
+AND CASE WHEN json_type(records.body, '$.settings.reviewer.provider') IS NULL THEN ?
+    ELSE json_extract(records.body, '$.settings.reviewer.provider') END = ?
 AND json_extract(verdict.value, '$.source') = 'confirmed'
 AND json_extract(verdict.value, '$.checked') IN ('record', 'fetch')
 """
@@ -52,12 +55,12 @@ _Key = tuple[str, str, str]
 
 @dataclass(frozen=True)
 class Reviewer:
-    """The reviewer settings a confirmation must share: the review version, model and
-    effort."""
+    """The reviewer settings a confirmation must share: version, model, effort and backend."""
 
     version: int
     model: str
     effort: str
+    backend: str = CLAUDE
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,14 @@ class Verified:
 def lookup(data: DataDir, scope: Scope) -> Verified:
     """The sources confirmed by the reviews that count for `scope` (module docstring)."""
     reviewer = scope.reviewer
-    wanted = (scope.universe, reviewer.version, reviewer.model, reviewer.effort)
+    wanted = (
+        scope.universe,
+        reviewer.version,
+        reviewer.model,
+        reviewer.effort,
+        CLAUDE,
+        reviewer.backend,
+    )
     connection = sqlite3.connect(current_index(data))
     try:
         rows = connection.execute(_CONFIRMED, wanted).fetchall()
