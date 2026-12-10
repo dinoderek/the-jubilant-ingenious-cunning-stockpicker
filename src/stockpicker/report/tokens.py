@@ -7,7 +7,7 @@ own; an experiment with no picker sessions has no table.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import datetime
 
 from stockpicker.core.timeutil import format_instant
@@ -42,5 +42,10 @@ def _sum(used: Mapping[datetime, TokenUse]) -> TokenUse:
 
 
 def _row(label: str, name: str, use: TokenUse) -> tuple[str, ...]:
-    counts: Iterable[int] = (use.input, use.output, use.cache_creation, use.cache_read)
-    return (label, name, str(use.sessions), *(f"{count:,}" for count in counts))
+    counts = (use.input, use.output, use.cache_creation, use.cache_read)
+    return (
+        label,
+        name,
+        str(use.sessions),
+        *("-" if count is None else f"{count:,}" for count in counts),
+    )

@@ -85,6 +85,15 @@ def test_token_use_totals_every_count_but_the_sessions() -> None:
     assert TokenUse(7, 2, 3, 4, 5).total == 14
 
 
+def test_explicit_null_token_counts_are_distinct_from_zero() -> None:
+    first = TokenUse.read({"input": None, "output": 2, "cache_creation": None, "cache_read": 0}, 1)
+    assert first == TokenUse(1, None, 2, None, 0)
+    assert first.total == 2
+    observed = first + TokenUse(1, 3, None, None, None)
+    assert observed == TokenUse(2, 3, 2, None, 0)
+    assert observed.total == 5
+
+
 @pytest.mark.parametrize(
     "used",
     [None, {"input": 1}, {"input": -1, "output": 0, "cache_creation": 0, "cache_read": 0}],

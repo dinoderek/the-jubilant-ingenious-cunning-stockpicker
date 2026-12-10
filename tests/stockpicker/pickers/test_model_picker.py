@@ -110,6 +110,10 @@ def test_sp_runs_both_backends_on_the_same_package_and_fills_at_the_open(
         "research/contents.md",
     }
     assert event(codex, "orders")["notes"] == "ok notes\n"
+    report = harness.sp("report", "sim")
+    assert report.code == 0, report.err
+    usage = [line.split() for line in report.out if "510" in line.split()]
+    assert [row[-5:] for row in usage] == [["1", "510", "12", "-", "690"]] * 2
     assert harness.at(AFTER_OPEN).run().out[-1] == "nothing to do"
     assert len(calls(cli, "turn/start")) == 2  # one claim and one decision
 
