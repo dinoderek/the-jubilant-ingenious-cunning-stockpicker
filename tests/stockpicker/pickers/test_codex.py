@@ -101,6 +101,7 @@ def test_codex_guards_before_work_and_preserves_interleaved_tool_calls(
         ("unfinished-item", Outcome.CRASH, True),
         ("bad-text", Outcome.CRASH, True),
         ("no-followup", Outcome.CRASH, True),
+        ("missing-dispatch", Outcome.CRASH, True),
         ("limit", Outcome.USAGE_LIMIT, True),
         ("reroute", Outcome.REFUSED, True),
     ],

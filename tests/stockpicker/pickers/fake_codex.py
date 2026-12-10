@@ -114,6 +114,13 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
     elif scenario == "no-followup":
         raw("first", **USAGE)
         completed()
+    elif scenario == "missing-dispatch":
+        raw("first", **USAGE)
+        notify(
+            "rawResponseItem/completed", item={"type": "function_call", "call_id": "undispatched"}
+        )
+        raw("second", **USAGE)
+        finish()
     elif scenario == "forbidden-tools":
         tool(10, "shell", "exec_command", cmd="echo fixture")
         tool(11, "web", "WebSearch", query="fixture")
