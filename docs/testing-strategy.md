@@ -9,10 +9,10 @@
 | Unit | One function or module's behaviour | Plain inputs and `tmp_path`; no subprocess unless the code runs one |
 | Integration | Parts working together through a real boundary: `./dev`, git, the tick runner | Scratch repos with a local bare remote, fake binaries, fixture data |
 | Acceptance | One behaviour end to end through `sp` | `tests/acceptance/`, via `tests/stockpicker/cli/run_harness.py` |
-| Live | The real Claude CLI and real Yahoo | `tests/live/live_<name>.py`, run only by its extra lane |
+| Live | Real services and model CLIs | `tests/live/live_<name>.py`, by extra lane |
 
-Unit, integration and acceptance tests run in the `unit` and `coverage` lanes. Put a
-claim in the cheapest layer that can prove it.
+The `unit` and `coverage` lanes run offline tests. Use the cheapest layer
+that proves a claim. Codex evidence stays in the data directory.
 
 ## Rules
 

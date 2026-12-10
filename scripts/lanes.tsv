@@ -23,3 +23,4 @@ versions	required	pyproject.toml,uv.lock,.python-version,.github/	dev check vers
 docs-check	required	*	dev check docs
 live-yahoo	extra		dev check live tests/live/live_yahoo.py
 live-claude	extra		dev check live tests/live/live_claude.py
+live-codex	extra		dev check live tests/live/live_codex.py
