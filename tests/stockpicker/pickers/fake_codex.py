@@ -34,6 +34,10 @@ def tool(
     notify("rawResponseItem/completed", item={"type": "function_call", "call_id": call_id})
     if before is not None:
         raw(before, **USAGE)
+    dispatch(request_id, call_id, name, args)
+
+
+def dispatch(request_id: int, call_id: str, name: str, args: dict[str, str]) -> None:
     send(
         id=request_id,
         method="item/tool/call",
@@ -49,6 +53,10 @@ def tool(
 
 def raw(response_id: str, **usage: int) -> None:
     notify("rawResponse/completed", responseId=response_id, usage=usage)
+
+
+def receipt(call_id: str) -> None:
+    notify("rawResponseItem/completed", item={"type": "function_call_output", "call_id": call_id})
 
 
 def completed(
@@ -77,7 +85,14 @@ def start(request: dict[str, Any], scenario: str) -> None:
 
 
 def start_turn(request: dict[str, Any], scenario: str) -> None:
-    if scenario != "claim":
+    if scenario == "stale-followup":
+        notify(
+            "rawResponseItem/completed", item={"type": "function_call", "call_id": "write-first"}
+        )
+        raw("first", **USAGE)
+        raw("unrelated", **USAGE)
+        dispatch(2, "write-first", "Write", {"path": "output.txt", "text": "staged"})
+    elif scenario != "claim":
         # Before the acknowledgement, using the same ID as account/read.
         first = "first" if scenario in {"cap-before", "over-cap-before"} else None
         tool(2, "write-first", before=first, path="output.txt", text="staged")
@@ -89,6 +104,7 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
 def finish(*, after_read: bool = False) -> None:
     if after_read:
         raw("second", inputTokens=150, cachedInputTokens=60, outputTokens=4)
+        receipt("read-back")
         raw("final", inputTokens=50, cachedInputTokens=30, outputTokens=8)
     else:
         raw("final", inputTokens=200, cachedInputTokens=90, outputTokens=12)
@@ -113,9 +129,17 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
         spawn_child(wait=True)
     elif scenario == "no-followup":
         raw("first", **USAGE)
+        receipt("write-first")
         completed()
+    elif scenario == "stale-followup":
+        receipt("write-first")
+        completed()
+    elif scenario == "missing-receipt":
+        raw("first", **USAGE)
+        finish()
     elif scenario == "missing-dispatch":
         raw("first", **USAGE)
+        receipt("write-first")
         notify(
             "rawResponseItem/completed", item={"type": "function_call", "call_id": "undispatched"}
         )
@@ -128,6 +152,7 @@ def on_write(request: dict[str, Any], scenario: str) -> None:
     else:
         raw("first", **USAGE)
         raw("first", **USAGE)
+        receipt("write-first")
         notify("thread/tokenUsage/updated", tokenUsage={"total": USAGE, "last": USAGE})
         if scenario in {"cap-before", "cap-after"}:
             finish()
@@ -213,6 +238,8 @@ def server(scenario: str) -> None:
             assert request["result"]["success"] is False
             if request["id"] == 12:
                 raw("first", **USAGE)
+                for call_id in ("write-first", "shell", "web", "invalid"):
+                    receipt(call_id)
                 finish()
 
 

@@ -232,6 +232,7 @@ class _Work:
     turn: str = ""
     calls: dict[str, tuple[str, Event, Event]] = field(default_factory=dict)
     producing_response: dict[str, int] = field(default_factory=dict)
+    tool_receipts: dict[str, int] = field(default_factory=dict)
     active_items: dict[str, str] = field(default_factory=dict)
     limited: bool = False
 
@@ -282,8 +283,8 @@ class _Work:
         if (
             turn.get("status") == "completed"
             and turn.get("error") is None
-            and len(self.usage.responses) > max(self.producing_response.values(), default=0)
-            and self.producing_response.keys() == self.calls.keys()
+            and len(self.usage.responses) > max(self.tool_receipts.values(), default=0)
+            and self.producing_response.keys() == self.tool_receipts.keys()
             and not self.active_items
         ):
             return
@@ -310,6 +311,12 @@ class _Work:
             # can arrive on either side of the completion notification.
             call_id = required_text(item.get("call_id"))
             self.producing_response.setdefault(call_id, len(self.usage.responses) + 1)
+        elif item.get("type") == "function_call_output":
+            call_id = required_text(item.get("call_id"))
+            if call_id not in self.calls:
+                raise ProtocolError("Codex acknowledged a tool result the harness did not send")
+            completed = max(self.producing_response[call_id], len(self.usage.responses))
+            self.tool_receipts.setdefault(call_id, completed)
 
     def tool_call(self, event: Event, params: Event, client: Stdio) -> None:
         request = event.get("id")
