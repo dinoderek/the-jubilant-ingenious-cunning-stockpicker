@@ -40,8 +40,8 @@ decides. The outcome:
   `rate_limit`, or an error result with API status 429). Retrying cannot help.
 - `crash`: anything else, including a command that would not start.
 
-Tokens come from the result event's usage, or, without one, from the last
-usage each assistant message reported.
+Tokens come from the last result event's usage, with missing counters filled
+from the last counts reported for each distinct assistant message.
 """
 
 from __future__ import annotations
@@ -104,10 +104,10 @@ class GuardUsageLimitError(Exception):
 class Tokens:
     """Fresh input, output, cache writes and cache reads. None means unavailable."""
 
-    input: int | None = 0
-    output: int | None = 0
-    cache_creation: int | None = 0
-    cache_read: int | None = 0
+    input: int | None = None
+    output: int | None = None
+    cache_creation: int | None = None
+    cache_read: int | None = None
 
     def __add__(self, other: Tokens) -> Tokens:
         return Tokens(
@@ -126,9 +126,15 @@ class Tokens:
             "cache_read": self.cache_read,
         }
 
+    def with_fallback(self, fallback: Tokens) -> Tokens:
+        """Keep each reported count, filling gaps with the fallback's counts."""
+        counts = fallback.to_data()
+        counts.update((name, count) for name, count in self.to_data().items() if count is not None)
+        return Tokens(**counts)
+
     @classmethod
     def from_usage(cls, usage: Any) -> Tokens:
-        """The counts in a CLI `usage` object; a missing or malformed count is 0."""
+        """The observed counts in a Claude CLI `usage` object."""
         if not isinstance(usage, Mapping):
             return cls()
         return cls(
@@ -140,7 +146,7 @@ class Tokens:
 
 
 def _sum_counts(left: int | None, right: int | None) -> int | None:
-    return None if left is None or right is None else left + right
+    return None if left is None and right is None else (left or 0) + (right or 0)
 
 
 @dataclass(frozen=True)
@@ -421,19 +427,22 @@ def _limited(event: Mapping[str, Any]) -> bool:
 
 
 def tokens(events: Sequence[Mapping[str, Any]]) -> Tokens:
-    """The session's tokens: its last result's usage, else each assistant message's last."""
-    results = [e for e in events if e.get("type") == "result"]
-    if results:
-        return Tokens.from_usage(results[-1].get("usage"))
-    messages: dict[str, Tokens] = {}
+    """The session's tokens from its last result and distinct assistant messages."""
+    result = Tokens()
+    messages: dict[str | int, Tokens] = {}
     for event in events:
+        if event.get("type") == "result":
+            result = Tokens.from_usage(event.get("usage"))
         message = event.get("message")
         if event.get("type") == "assistant" and isinstance(message, Mapping):
-            key = str(message.get("id", len(messages)))
-            messages[key] = Tokens.from_usage(message.get("usage"))
-    return sum(messages.values(), Tokens())
+            key = message.get("id")
+            if not isinstance(key, str):
+                key = len(messages)
+            current = Tokens.from_usage(message.get("usage"))
+            messages[key] = current.with_fallback(messages.get(key, Tokens()))
+    return result.with_fallback(sum(messages.values(), Tokens()))
 
 
-def _count(usage: Mapping[str, Any], key: str) -> int:
+def _count(usage: Mapping[str, Any], key: str) -> int | None:
     value = usage.get(key)
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None

@@ -11,6 +11,7 @@ import pytest
 from stockpicker.core.datadir import DataDir
 from stockpicker.ledger.events import FILL, Event
 from stockpicker.ledger.filed import read_transcript
+from stockpicker.pickers.session import tokens
 from stockpicker.research.toolcalls import tool_calls
 from tests.stockpicker.cli.run_harness import (
     AFTER_CUTOFF,
@@ -103,6 +104,17 @@ def test_sp_runs_both_backends_on_the_same_package_and_fills_at_the_open(
     }
     transcript = read_transcript(DataDir(data_dir), session["transcript"])
     assert transcript["tokens"] == session["tokens"]
+    raw = next(
+        event["params"]["tokenUsage"]["total"]
+        for event in transcript["events"]
+        if event.get("method") == "thread/tokenUsage/updated"
+    )
+    assert sum(count for count in session["tokens"].values() if count is not None) == (
+        raw["inputTokens"] + raw["outputTokens"]
+    )
+    (old_session,) = event(claude, "session")["sessions"]
+    old_transcript = read_transcript(DataDir(data_dir), old_session["transcript"])
+    assert old_session["tokens"] == tokens(old_transcript["events"]).to_data()
     assert {c.input["path"] for c in tool_calls(transcript["events"]) if c.name == "Read"} == {
         "briefing.json",
         "notes.md",
@@ -114,6 +126,7 @@ def test_sp_runs_both_backends_on_the_same_package_and_fills_at_the_open(
     assert report.code == 0, report.err
     usage = [line.split() for line in report.out if "510" in line.split()]
     assert [row[-5:] for row in usage] == [["1", "510", "12", "-", "690"]] * 2
+    assert "  - means unavailable. Totals sum reported counts." in report.out
     assert harness.at(AFTER_OPEN).run().out[-1] == "nothing to do"
     assert len(calls(cli, "turn/start")) == 2  # one claim and one decision
 
@@ -224,3 +237,31 @@ def test_missing_usage_on_one_attempt_keeps_other_attempts_observed_counts(
             "cache_read": 690,
         }
     )
+
+
+def test_two_picker_ticks_share_the_prompt_and_tools_but_read_fresh_data(
+    cli: Path, tmp_path: Path, data_dir: Path
+) -> None:
+    plan(cli, "ok,ok")
+    sim = simulate(tmp_path, data_dir)
+    sim.step()
+    sim.step()
+    first, second = [t for t in calls(cli, "thread/start") if t["dynamicTools"]]
+    assert first["ephemeral"]
+    assert second["ephemeral"]
+    assert first["cwd"] != second["cwd"]
+    assert first["baseInstructions"] == second["baseInstructions"]
+    assert first["dynamicTools"] == second["dynamicTools"]
+    _, initial, later = calls(cli, "turn/start")
+    assert initial["input"] == later["input"]
+    events = sim.events(sim.runs[0])
+    for tick in (1, 2):
+        (summary,) = event(events, "session", tick)["sessions"]
+        transcript = read_transcript(sim.data, summary["transcript"])
+        (briefing,) = [
+            call.result
+            for call in tool_calls(transcript["events"])
+            if call.input.get("path") == "briefing.json"
+        ]
+        assert briefing is not None
+        assert json.loads(briefing)["tick"] == tick

@@ -21,8 +21,8 @@
    `verified`, and keep or drop, a drop with a reason. A file that does not
    judge every item once, keeps an unconfirmed source, claims a record or
    verification an item was not given, or does not answer its sample is tried
-   again like any researcher output. `REVIEW_VERSION` versions the prompt;
-   change it with its text.
+   again like any researcher output. Update the prompt versions for the
+   backends whose rendered text changes.
 
 A flagged item is a drop, recorded after the mechanical drops as `the reviewer
 flagged it: <reason>`. A product with nothing left after the mechanical check
@@ -38,7 +38,7 @@ goes to no reviewer.
 - **A reviewer with no usable verdict** fails the output: `failed`, or
   `refused` if the guard refused it. The usage limit leaves the job resumable.
 - **The key** holds reviewer identity and sample. Identity comprises
-  backend, model, effort and `REVIEW_VERSION`.
+  backend, model, effort and that backend's prompt version.
 
 ## Recorded evidence
 

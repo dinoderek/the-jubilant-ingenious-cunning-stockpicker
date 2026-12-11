@@ -172,8 +172,9 @@ def test_each_research_session_states_its_budget_carries_its_turn_limit_and_reco
     sessions = report.index("research sessions")
     end = next((n for n in range(sessions, len(report)) if not report[n]), len(report))
     rows = [line.split() for line in report[sessions + 2 : end]]
-    assert [at(TICKS[0]), "ticker_feed", "AAPL", "research", "1", "1", "0"] in rows
-    assert [at(TICKS[0]), "ticker_feed", "AAPL", "research", "1", "2", "1"] in rows
+    aapl = [at(TICKS[0]), "ticker_feed", "AAPL", "research", "1"]
+    assert [*aapl, "1", "0", stopped["transcript"]] in rows
+    assert [*aapl, "2", "1", done["transcript"]] in rows
 
 
 def test_a_ticker_feed_given_its_company_file_flags_no_rewrite_for_a_story_it_covers(

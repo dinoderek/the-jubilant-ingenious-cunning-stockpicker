@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from stockpicker.core.datadir import DataDir
+from stockpicker.core.timeutil import format_instant
 from stockpicker.ledger.filed import read_transcript
 from stockpicker.research import web
 from stockpicker.research.collect import collect_products
@@ -183,6 +185,80 @@ def test_failed_codex_attempts_are_filed_without_output(
     assert all(
         row["outcome"] == failure and row["fetches"] == 0 for row in market.record["sessions"]
     )
+
+
+def test_research_and_review_reuse_their_prefix_across_fresh_tick_sessions(
+    tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = tick(concurrency=1, one_in=1)
+    agents = {role: codex_agent(agent) for role, agent in at.settings.agents.items()}
+    at = replace(
+        at, universe=replace(at.universe, symbols=()), settings=replace(at.settings, agents=agents)
+    )
+    setup(
+        tmp_path,
+        monkeypatch,
+        {
+            "research: Market feed": [
+                "partial-usage-crash",
+                [fetch(), product(CUTOFF)],
+                [fetch(), product(NEXT)],
+            ],
+            "review: Market feed": [[fetch(), review([SAMPLED] * 5)]],
+        },
+    )
+    data = DataDir(data_dir)
+    market = collect_products(data, at).market
+    assert market is not None
+    assert market.record["outcome"] == SAVED
+    failed, researched, reviewed = market.record["sessions"]
+    assert (failed["outcome"], failed["tokens"]) == (
+        "crash",
+        {"input": 85, "output": 0, "cache_creation": 5, "cache_read": 10},
+    )
+    assert (
+        researched["tokens"]
+        == reviewed["tokens"]
+        == {"input": 510, "output": 12, "cache_creation": None, "cache_read": 690}
+    )
+    for number, summary in enumerate((failed, researched, reviewed)):
+        transcript = read_transcript(data, summary["transcript"])
+        assert transcript["tokens"] == summary["tokens"]
+        assert transcript["purpose"] == ("research" if number < 2 else "review")
+        assert transcript["events"]
+    before_repeat = requests(tmp_path)
+    assert collect_products(data, at).market == market
+    assert requests(tmp_path) == before_repeat
+
+    later = replace(at, universe=replace(at.universe, instant=NEXT), since=CUTOFF)
+    later_market = collect_products(data, later).market
+    assert later_market is not None
+    assert later_market.record["outcome"] == SAVED
+    initial_threads, initial_prompts = work_requests(before_repeat)
+    later_threads, later_prompts = work_requests(requests(tmp_path)[len(before_repeat) :])
+    for initial, following in zip(initial_threads[-2:], later_threads, strict=True):
+        assert initial["cwd"] != following["cwd"]
+        assert initial["ephemeral"]
+        assert following["ephemeral"]
+        assert initial["baseInstructions"] == following["baseInstructions"]
+        assert initial["dynamicTools"] == following["dynamicTools"]
+    for original, updated in zip(initial_prompts[-2:], later_prompts, strict=True):
+        prefix = original.split(" The cutoff is", 1)[0]
+        assert len(prefix) > 1000
+        assert updated.startswith(prefix)
+        assert format_instant(CUTOFF) not in prefix
+        assert format_instant(NEXT) in updated[len(prefix) :]
+        assert original != updated
+
+
+def work_requests(sent: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    threads = [
+        r["params"]
+        for r in sent
+        if r.get("method") == "thread/start" and r["params"]["dynamicTools"]
+    ]
+    prompts = [r["params"]["input"][0]["text"] for r in sent if r.get("method") == "turn/start"]
+    return threads, [p for p in prompts if not p.startswith("What is your knowledge cutoff:")]
 
 
 def test_unverifiable_codex_rewrite_drops_items_and_preserves_current_file(

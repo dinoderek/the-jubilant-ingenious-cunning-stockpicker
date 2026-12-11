@@ -24,8 +24,7 @@ is also told (`covering`) the instant that file was assembled for and its
 `MATERIAL_EVENTS` section, and flags only news the file does not cover. A
 company file rewritten on that flag is told its reason (`flagged`), and covers
 results and guidance under `LATEST_QUARTER`, any other news under `MATERIAL_EVENTS`.
-`PROMPT_VERSION` versions the prompts and
-templates; change it with their text.
+Each backend's prompt version covers its prompt and template text.
 """
 
 from __future__ import annotations
@@ -40,6 +39,7 @@ from stockpicker.research.citations import NOTHING, Section, sections
 from stockpicker.universe.definition import Budget
 
 PROMPT_VERSION = 4
+CODEX_PROMPT_VERSION = 5
 MARKET = "market"
 MARKET_FEED, TICKER_FEED, COMPANY_FILE = "market_feed", "ticker_feed", "company_file"
 MISSING = "is missing or not UTF-8 text"
@@ -89,6 +89,8 @@ class Product:
     guide: str = ""
     """What goes under each section, and anything else the product needs."""
     words: int = 600
+    context: str = ""
+    """Tick-specific guidance about a standing file or a rewrite."""
 
     def headings(self, subject: str) -> tuple[str, ...]:
         """The template's title and every `##` heading, in order."""
@@ -167,13 +169,16 @@ date, such as an events calendar, does not count. Every other section but
 )
 PRODUCTS = {p.name: p for p in (MARKET_PRODUCT, TICKER_PRODUCT, COMPANY_PRODUCT)}
 
-PROMPT = """\
+_TASK = """\
 You are a researcher for a stock-picking experiment. The cutoff is {cutoff}:
 write as if it were that instant. Use only what was published at or before the
 cutoff, and never mention anything that happened later.
 
 {task}
 
+"""
+
+_RULES = """\
 Your budget is {searches} web searches and {fetches} web fetches: plan them, stay
 within it, and once it is spent, write the file with what you have. Ask every web
 fetch for the page's publication date as the page shows it, its publisher, and
@@ -195,14 +200,21 @@ A bullet without such a source, or whose source is undated, published after
 the cutoff or of another kind, is dropped. Under a heading with nothing to
 report, write `{nothing}`.
 
-{guide}
+"""
 
+_WRAP_UP = """\
 {no_figures} Give facts and context, not a recommendation to buy or sell. Keep
 it under {words} words. Write the file once, then stop.
 
+"""
+
+_TEMPLATE = """\
 Template:
 
 {template}"""
+
+PROMPT = _TASK + _RULES + "{guide}{context}\n\n" + _WRAP_UP + _TEMPLATE
+_CODEX_PROMPT = _RULES + "{guide}\n\n" + _WRAP_UP + _TASK + "{context}" + _TEMPLATE
 
 
 COVERED = """\
@@ -232,7 +244,7 @@ def covering(product: Product, instant: datetime, events: str) -> Product:
     told = COVERED.format(
         instant=format_instant(instant), section=MATERIAL_EVENTS, events=events, news=NEWS
     )
-    return replace(product, guide=f"{product.guide}\n\n{told}")
+    return replace(product, context=told)
 
 
 FLAGGED = """\
@@ -254,7 +266,7 @@ def flagged(product: Product, reason: str) -> Product:
     `reason`, so that the rewrite covers that news: results and guidance under
     `LATEST_QUARTER`, anything else under `MATERIAL_EVENTS`, which the next feed is shown."""
     told = FLAGGED.format(reason=reason, quarter=LATEST_QUARTER, section=MATERIAL_EVENTS)
-    return replace(product, guide=f"{product.guide}\n\n{told}")
+    return replace(product, context=told)
 
 
 def template(product: Product, subject: str, cutoff: datetime) -> str:
@@ -276,20 +288,45 @@ def prompt(
 ) -> str:
     """The session's whole task: `product` for `subject`, over the window from the previous
     cutoff to this one, citing only `allowed` source kinds, within `budget`."""
+    fields = _prompt_fields(product, subject, window, allowed, budget)
+    context = f"\n\n{product.context}" if product.context else ""
+    return PROMPT.format_map(fields | {"context": context})
+
+
+def codex_prompt(
+    product: Product,
+    subject: str,
+    window: tuple[datetime, datetime],
+    allowed: Sequence[str],
+    budget: Budget,
+) -> str:
+    """Put the reusable rules before the current assignment and its context."""
+    fields = _prompt_fields(product, subject, window, allowed, budget)
+    context = f"{product.context}\n\n" if product.context else ""
+    return _CODEX_PROMPT.format_map(fields | {"context": context})
+
+
+def _prompt_fields(
+    product: Product,
+    subject: str,
+    window: tuple[datetime, datetime],
+    allowed: Sequence[str],
+    budget: Budget,
+) -> dict[str, str | int]:
     since, cutoff = (format_instant(at) for at in window)
-    return PROMPT.format(
-        cutoff=cutoff,
-        searches=budget.searches,
-        fetches=budget.fetches,
-        task=product.task.format(subject=subject, since=since, cutoff=cutoff),
-        output=product.output,
-        kinds="\n".join(f"  - {KIND_TEXT[kind]}" for kind in allowed),
-        nothing=NOTHING,
-        guide=product.guide,
-        no_figures=NO_FIGURES,
-        words=product.words,
-        template=template(product, subject, window[1]),
-    )
+    return {
+        "cutoff": cutoff,
+        "searches": budget.searches,
+        "fetches": budget.fetches,
+        "task": product.task.format(subject=subject, since=since, cutoff=cutoff),
+        "output": product.output,
+        "kinds": "\n".join(f"  - {KIND_TEXT[kind]}" for kind in allowed),
+        "nothing": NOTHING,
+        "guide": product.guide,
+        "no_figures": NO_FIGURES,
+        "words": product.words,
+        "template": template(product, subject, window[1]),
+    }
 
 
 def structure(product: Product, subject: str, text: str | None) -> tuple[str, ...]:

@@ -35,8 +35,8 @@ be judged on it, and only an item given as verified may be taken so, its source
 `agreement`, `agrees`, `disagrees` or `unknown`, a disagreement with what differs;
 another item's is ignored. A drop gives a reason, and a kept item's source is
 confirmed. An item whose page cannot be opened is dropped. `apply` removes the
-flagged items from a checked product and records each as a drop. `REVIEW_VERSION`
-versions the prompt; change it with its text.
+flagged items from a checked product and records each as a drop. Each backend's
+review version covers its prompt text.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
+from stockpicker.core.config import CODEX
 from stockpicker.core.timeutil import format_instant
 from stockpicker.research.citations import Checked, Drop, Kept, Source
 from stockpicker.research.evidence import Records, normalise
@@ -56,6 +57,7 @@ from stockpicker.research.sample import chosen
 from stockpicker.research.verified import Verified
 
 REVIEW_VERSION = 5
+CODEX_REVIEW_VERSION = 6
 REVIEWER = "reviewer"
 """The name of the reviewer's session settings in a universe's research settings."""
 TOOLS = ("WebFetch", "Read", "Write")
@@ -70,13 +72,16 @@ RECORDS_MARKER = "Records:"
 PRODUCT_MARKER = "Product: "
 EDGAR_DOCUMENT = re.compile(r"sec\.gov(/Archives/edgar/data/[0-9]+/([0-9]{18}))/[^/?]+")
 
-PROMPT = """\
+_TASK = """\
 You are the reviewer of a stock-picking experiment's research. The cutoff is
 {cutoff}: the research must be written as if it were that instant, from sources
 published at or before it, and must never reflect anything that happened later.
 
 {product}{title}
 
+"""
+
+_RULES = """\
 Below are the records of the researcher's own web fetches, each with what the
 researcher `asked` of a url and the `text` the fetch tool returned, written
 from the page to answer it, then the items of that product. Each item has the
@@ -143,12 +148,23 @@ drop and an `agreement` for each item whose `sample` is true:
 {{"id": 5, "source": "unconfirmed", "checked": "fetch", "verdict": "drop", "reason": "...", \
 "agreement": "disagrees", "difference": "..."}}]}}
 
+"""
+
+_EVIDENCE = """\
 {records_marker}
 {records}
 
 {marker}
 {items}
 """
+
+PROMPT = _TASK + _RULES + _EVIDENCE
+_CODEX_PROMPT = _RULES + _TASK + _EVIDENCE
+
+
+def prompt_version(backend: str) -> int:
+    """The version of the prompt used by this reviewer backend."""
+    return CODEX_REVIEW_VERSION if backend == CODEX else REVIEW_VERSION
 
 
 @dataclass(frozen=True)
@@ -230,6 +246,27 @@ def prompt(
     against `allowed` source kinds, as of `cutoff`, each given as verified or pointing
     to its source's record, and marked if sampled, as `givens` says, each record listed
     once."""
+    return PROMPT.format_map(_prompt_fields(title, cutoff, allowed, items, givens))
+
+
+def codex_prompt(
+    title: str,
+    cutoff: datetime,
+    allowed: Sequence[str],
+    items: Sequence[Kept],
+    givens: Sequence[Given],
+) -> str:
+    """Put the reusable rules before the current assignment and evidence."""
+    return _CODEX_PROMPT.format_map(_prompt_fields(title, cutoff, allowed, items, givens))
+
+
+def _prompt_fields(
+    title: str,
+    cutoff: datetime,
+    allowed: Sequence[str],
+    items: Sequence[Kept],
+    givens: Sequence[Given],
+) -> dict[str, str]:
     numbers: dict[str, int] = {}
     listed_records: list[dict[str, object]] = []
     listed: list[dict[str, object]] = []
@@ -246,17 +283,17 @@ def prompt(
         record = None if one.record is None else numbers[key]
         evidence = {"record": record, "verified": verified, "sample": one.sampled}
         listed.append({**item, **kept.source.to_data(), **evidence})
-    return PROMPT.format(
-        cutoff=format_instant(cutoff),
-        product=PRODUCT_MARKER,
-        title=title,
-        kinds="\n".join(f"   - {KIND_TEXT[kind]}" for kind in allowed),
-        output=OUTPUT,
-        records_marker=RECORDS_MARKER,
-        records=json.dumps(listed_records, indent=2, ensure_ascii=False),
-        marker=ITEMS_MARKER,
-        items=json.dumps(listed, indent=2, ensure_ascii=False),
-    )
+    return {
+        "cutoff": format_instant(cutoff),
+        "product": PRODUCT_MARKER,
+        "title": title,
+        "kinds": "\n".join(f"   - {KIND_TEXT[kind]}" for kind in allowed),
+        "output": OUTPUT,
+        "records_marker": RECORDS_MARKER,
+        "records": json.dumps(listed_records, indent=2, ensure_ascii=False),
+        "marker": ITEMS_MARKER,
+        "items": json.dumps(listed, indent=2, ensure_ascii=False),
+    }
 
 
 def read_verdicts(text: str | None, givens: Sequence[Given]) -> list[Verdict] | str:
