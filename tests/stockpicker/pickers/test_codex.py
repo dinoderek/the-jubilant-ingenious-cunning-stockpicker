@@ -26,7 +26,7 @@ from stockpicker.pickers.cutoff import (
 )
 from stockpicker.pickers.session import Outcome, Tokens
 from stockpicker.research.toolcalls import tool_calls
-from tests.stockpicker.pickers.fake_codex_install import install_codex
+from tests.stockpicker.pickers.fake_codex_install import install_codex, requests, scenario
 
 REQUEST = CodexRequest("fixture", "low", Role.PICKER, "stable instructions", "private work prompt")
 TIMEOUT = timedelta(seconds=15)
@@ -45,15 +45,6 @@ def workspace(tmp_path: Path) -> Path:
 def cli(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     workspace.mkdir()
     return install_codex(tmp_path, monkeypatch, "success")
-
-
-def scenario(cli: Path, name: str) -> None:
-    (cli / "scenario").write_text(name, encoding="utf-8")
-
-
-def requests(cli: Path) -> list[dict[str, Any]]:
-    log = cli / "requests.jsonl"
-    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 def test_codex_guards_before_work_and_preserves_interleaved_tool_calls(
@@ -235,8 +226,8 @@ def test_tool_followup_is_not_sent_when_the_turn_budget_is_exhausted(
     assert result.outcome is Outcome.TURN_LIMIT, result.stderr
     assert [(c.id, c.result) for c in tool_calls(result.events)] == [
         ("write-first", "written"),
-        ("read-back", None),
     ]
+    assert any(e.get("method") == "item/tool/call" and e.get("id") == 42 for e in result.events)
     assert not any(e.get("id") == 42 for e in requests(cli))
     assert result.files == {}
     assert result.tokens == Tokens(tokens, 0, None, tokens * 3 // 2)
@@ -257,11 +248,18 @@ def test_forbidden_tools_and_malformed_arguments_return_denials(cli: Path, works
     result = run_codex(REQUEST, workspace, TIMEOUT, allow)
     assert result.outcome is Outcome.OK, result.stderr
     calls = {c.id: (c.result, c.error) for c in tool_calls(result.events)}
-    assert calls == {
-        "write-first": ("written", False),
-        "shell": ("tool unavailable for this role", True),
-        "web": ("tool unavailable for this role", True),
-        "invalid": ("invalid tool arguments", True),
+    assert calls == {"write-first": ("written", False)}
+    receipts = {
+        item["call_id"]: item["output"]
+        for event in result.events
+        if event.get("method") == "rawResponseItem/completed"
+        and (item := event["params"]["item"])["type"] == "function_call_output"
+    }
+    assert receipts == {
+        "write-first": "written",
+        "shell": "tool unavailable for this role",
+        "web": "tool unavailable for this role",
+        "invalid": "invalid tool arguments",
     }
 
 

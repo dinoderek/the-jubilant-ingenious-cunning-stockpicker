@@ -28,6 +28,7 @@ from stockpicker.pickers.session import (
     STDERR_KEPT,
     USAGE_LIMIT_STATUS,
     Guard,
+    GuardUsageLimitError,
     Outcome,
     SessionResult,
 )
@@ -81,6 +82,8 @@ def run_codex(
                 _run(work, root, stderr, deadline, guard)
         except _StoppedError as stopped:
             outcome, problem = stopped.outcome, str(stopped)
+        except GuardUsageLimitError as error:
+            outcome, problem = Outcome.USAGE_LIMIT, str(error)
         except launch.UnsupportedModelError as error:
             outcome, problem = Outcome.REFUSED, str(error)
         except TimeoutError:
@@ -359,10 +362,6 @@ class _Work:
         if original is None or (original.name, original.args) != (name, args):
             raise ProtocolError("Codex tool request did not match its raw function call")
         response = self.calls.get(call_id)
-        if response is None:
-            self.events.append(
-                _message("assistant", type="tool_use", id=call_id, name=name, input=args)
-            )
         self.check_tool_budget(original)
         if response is None:
             response = self.call_new(call_id, name, args, client.deadline)
@@ -375,22 +374,33 @@ class _Work:
     def call_new(self, call_id: str, name: str, args: Event, deadline: float) -> Event:
         if len(self.calls) >= MAX_CALLS:
             raise _StoppedError(Outcome.TURN_LIMIT, "Codex reached the tool call limit")
-        text, success = _invoke(self.tools.get(name), args, deadline)
+        tool = self.tools.get(name)
+        if tool is None:
+            text, success = "tool unavailable for this role", False
+        elif set(args) != set(tool.fields) or not all(isinstance(v, str) for v in args.values()):
+            text, success = "invalid tool arguments", False
+        else:
+            text, success = self.execute_tool(call_id, name, args, tool, deadline)
+        response = {"success": success, "contentItems": [{"type": "inputText", "text": text}]}
+        self.calls[call_id] = response
+        return response
+
+    def execute_tool(
+        self, call_id: str, name: str, args: Event, tool: Tool, deadline: float
+    ) -> tuple[str, bool]:
+        self.events.append(
+            _message("assistant", type="tool_use", id=call_id, name=name, input=args)
+        )
+        text, success = _invoke(tool, args, deadline)
         self.events.append(
             _message(
                 "user", type="tool_result", tool_use_id=call_id, content=text, is_error=not success
             )
         )
-        response = {"success": success, "contentItems": [{"type": "inputText", "text": text}]}
-        self.calls[call_id] = response
-        return response
+        return text, success
 
 
-def _invoke(tool: Tool | None, args: Event, deadline: float) -> tuple[str, bool]:
-    if tool is None:
-        return "tool unavailable for this role", False
-    if set(args) != set(tool.fields) or not all(isinstance(value, str) for value in args.values()):
-        return "invalid tool arguments", False
+def _invoke(tool: Tool, args: Event, deadline: float) -> tuple[str, bool]:
     try:
         return call_before(lambda: tool.run(args, deadline), deadline), True
     except TimeoutError:

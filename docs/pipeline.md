@@ -38,10 +38,9 @@ naming it.
   follows daylight saving and late opens.
 - **Research settings.** `[research.<product>]` sets backend, model, effort,
   timeout and retries for the three products and reviewer. The backend
-  defaults to `claude`. Uncached research requires `claude`. See
-  `research.md` for budgets and source kinds and `review.md` for sampling and
-  feed lookback. The settings digest includes non-Claude backends and omits
-  `concurrency`. Picker settings do not enter it.
+  defaults to `claude`; set `backend = "codex"` independently per role.
+  Load `research.md` for budgets and `review.md` for sampling and feed lookback.
+  The digest omits `concurrency` and picker settings.
 
 ## Resolved universes
 
@@ -84,6 +83,8 @@ It is found by universe, instant and research settings' digest.
 - **Held symbols.** Price sets and fill prices also cover every symbol an
   earlier price set did, so a dropped symbol stays valued and sellable,
   unresearched. An instant pricing a symbol a later price set lacks is refused.
+- **Quota.** A session usage limit leaves the research set and package unfiled.
+  A retry reuses completed outputs.
 - **The window.** Unless saved, an instant before now minus
   `collection_window` is refused, as is a future or off-cadence one.
 - **Nothing frozen early.** A member lacking its last bar by the cutoff fails
@@ -120,6 +121,6 @@ explicit model mismatch.
   claim records belong to Claude. Schema 2 records carry `provider = "codex"`
   and `model`. Concurrent sessions share a locked lookup and probe.
   A failed probe or missing valid `YYYY-MM` answer refuses sessions of that
-  identity on the tick. The next tick can probe again.
+  identity on the tick. A usage limit leaves research resumable.
 - **Refusal.** The picker holds or the research job fails and records the
   reason. A refused session supplies no usable output.

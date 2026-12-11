@@ -1,7 +1,9 @@
-"""Install the fake Codex subprocess used by adapter and picker tests."""
+"""Install the fake Codex subprocess and read its captured requests."""
 
+import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,3 +21,12 @@ def install_codex(root: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) ->
     monkeypatch.setenv("OPENAI_API_KEY", "never passed to subprocess")
     (root / "scenario").write_text(scenario, encoding="utf-8")
     return root
+
+
+def scenario(root: Path, name: str) -> None:
+    (root / "scenario").write_text(name, encoding="utf-8")
+
+
+def requests(root: Path) -> list[dict[str, Any]]:
+    log = root / "requests.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]

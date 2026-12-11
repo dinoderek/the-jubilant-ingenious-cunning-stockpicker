@@ -26,11 +26,12 @@ tick decided before the open prints "decided, not yet filled", and a call after
 the open fills it. `--from` and `--to` replay a past range as replay runs, inside
 the universe's collection window; a range outside it fails before any work.
 
-Output counts new runs, capture, packages and tick states. Exit 1 means a
-failure (see stderr) or a locked data directory. Exit 2 means an invalid request.
+Output counts new runs, capture, packages and tick states. Exit 1 reports
+a failure or a locked data directory. Exit 2 reports invalid input.
 
-Set `backend = "codex"` in a picker table to use a signed-in Codex CLI with
-included subscription usage. Choose a supported `model` and `effort`.
+Set `backend = "codex"` with a supported `model` and `effort` in a picker
+or research table (load `docs/pipeline.md` for research settings). Codex uses
+a signed-in subscription. Rerun after a quota reset to resume collection.
 
 Schedule one call before each cutoff, to capture, and one after each open, to
 fill; calls between are cheap. For the starter universe (cutoff 08:30 New York),

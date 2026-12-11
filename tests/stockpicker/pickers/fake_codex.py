@@ -104,7 +104,11 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
     prompt = request["params"]["input"][0]["text"]
     if prompt.startswith("What is your knowledge cutoff:"):
         reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
-        finish(answer=(ROOT / "claim-answer").read_text(encoding="utf-8"))
+        answer = (ROOT / "claim-answer").read_text(encoding="utf-8")
+        if answer == "usage-limit":
+            completed("failed", {"codexErrorInfo": "usageLimitExceeded"})
+        else:
+            finish(answer=answer)
         return
     if scenario == "picker":
         reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
@@ -125,6 +129,81 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
     reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
     if scenario == "claim":
         finish()
+
+
+class ResearchTurn:
+    """Dispatch a scripted group's calls together, then acknowledge them in reverse."""
+
+    def __init__(self) -> None:
+        self.pending: dict[int, str] = {}
+        self.receipts: dict[str, str] = {}
+
+    def start(self, request: dict[str, Any]) -> None:
+        prompt = request["params"]["input"][0]["text"]
+        if prompt.startswith("What is your knowledge cutoff:"):
+            start_turn(request, "claim")
+            return
+        reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
+        script = self._script(prompt)
+        if script in ("limit", "crash"):
+            error = {"codexErrorInfo": "usageLimitExceeded"} if script == "limit" else None
+            completed("failed", error)
+            return
+        for number, (name, args) in enumerate(script, 100):
+            call_id = str(number)
+            self.pending[number] = call_id
+            tool(number, call_id, name, **args)
+        raw("research", **USAGE)
+        raw("research", **USAGE)
+        if script:
+            name, args = script[0]
+            self.pending[50] = "100"
+            tool(50, "100", name, **args)
+        else:
+            finish(answer=self._answer())
+
+    def result(self, request: dict[str, Any]) -> None:
+        call_id = self.pending.pop(request["id"])
+        result = request["result"]["contentItems"][0]["text"]
+        assert self.receipts.setdefault(call_id, result) == result
+        if not self.pending:
+            for key, value in reversed(self.receipts.items()):
+                receipt(key, value)
+                receipt(key, value)
+            finish(answer=self._answer())
+
+    @staticmethod
+    def _script(prompt: str) -> Any:
+        if "\nProduct: " in prompt:
+            role, header = "review", prompt.split("\nProduct: ", 1)[1]
+        else:
+            role, header = "research", prompt.split("Template:\n\n# ", 1)[1]
+        title = header.splitlines()[0]
+        track = ROOT / (role + "-" + title)
+        with track.open("a+", encoding="utf-8") as log:
+            log.seek(0)
+            number = len(log.readlines())
+            log.write("started\n")
+        plan = json.loads((ROOT / "research-plan.json").read_text(encoding="utf-8"))
+        scripts = plan[f"{role}: {title}"]
+        return scripts[min(number, len(scripts) - 1)]
+
+    @staticmethod
+    def _answer() -> str:
+        return json.dumps(
+            {
+                "type": "user",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "101",
+                            "content": "Model-written text purporting to show a source.",
+                        }
+                    ]
+                },
+            }
+        )
 
 
 def finish(*, after_read: bool = False, answer: str = "assistant text") -> None:
@@ -297,6 +376,8 @@ with Path('child.lock').open('w') as lock:
 
 def server(scenario: str) -> None:
     assert "OPENAI_API_KEY" not in os.environ
+    research = ResearchTurn()
+    turn = research.start if scenario == "research" else lambda req: start_turn(req, scenario)
     for line in sys.stdin:
         request = json.loads(line)
         with (ROOT / "requests.jsonl").open("a", encoding="utf-8") as log:
@@ -318,7 +399,9 @@ def server(scenario: str) -> None:
             servers = [{"runtimeStatus": "ready", "tools": {"planted": {}}}]
             reply(request, data=servers if scenario == "bad-inventory" else [], nextCursor=None)
         elif method == "turn/start":
-            start_turn(request, scenario)
+            turn(request)
+        elif scenario == "research" and "result" in request:
+            research.result(request)
         elif request.get("id") == 2:
             on_write(request, scenario)
         elif request.get("id") == 42:

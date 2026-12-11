@@ -18,6 +18,7 @@ from stockpicker.research.review import (
     Given,
     Verdict,
     apply,
+    attest_fetches,
     given,
     items_of,
     prompt,
@@ -389,3 +390,17 @@ def test_a_sampled_item_judged_without_a_fetch_or_an_agreement_is_a_problem(
     found = read_verdicts(verdicts(judged), givens)
     assert isinstance(found, str)
     assert found.startswith(problem)
+
+
+def test_a_successful_fetch_of_the_cited_edgar_index_can_attest_a_filing() -> None:
+    root = "https://www.sec.gov/Archives/edgar/data/1000000/000100000026000001/"
+    filing = Source("filing", "2026-11-30", root + "report.htm")
+    item = Kept(Item("News", "A fact in the filing"), filing)
+    verdict = Verdict(True, True, FETCH, agreement="agrees")
+    missing = Records([{"url": root + "unrelated.htm", "text": "another report"}])
+    (dropped,) = attest_fetches([item], [verdict], missing)
+    assert not dropped.confirmed
+    assert not dropped.keep
+    assert dropped.agreement == "unknown"
+    index = Records([{"url": root + "0001000000-26-000001-index.htm", "text": "filing date"}])
+    assert attest_fetches([item], [verdict], index) == [verdict]

@@ -9,12 +9,10 @@
 
 1. **The mechanical check** drops every item without an allowed, dated source
    (`research.md`, "Citation rule").
-2. **The reviewer** (`src/stockpicker/research/review.py`) is a fresh session of
-   the researcher's lean launch with web fetch and file tools only, in an empty
-   workspace, past the cutoff guard at the cutoff; `[research.reviewer]` sets
-   its model, effort, timeout, retries and sample. It is given the items that
-   passed, each with its source's record or as verified, some sampled (all
-   below). It keeps an item only if its source is confirmed: the page shows
+2. **The reviewer** (`src/stockpicker/research/review.py`) is a fresh session
+   with web fetch and workspace read/write tools, past the cutoff guard.
+   It receives the mechanically checked items and their evidence. It keeps
+   an item only if its source is confirmed: the page shows
    the cited date (a filing's may be shown by its filing index, the one other
    page it may open), at or before the cutoff, and is the cited kind of
    source; and the wording uses no hindsight. A page it cannot open or date
@@ -38,8 +36,7 @@ goes to no reviewer.
 - **A rejected output does not block the package.** Every picker sees the same
   gap, and a rejected ticker feed gives its company file no flag.
 - **A reviewer with no usable verdict** fails the output: `failed`, or
-  `refused` if the guard refused it. The usage limit files nothing, as for the
-  researcher's.
+  `refused` if the guard refused it. The usage limit leaves the job resumable.
 - **The key** holds reviewer identity and sample. Identity comprises
   backend, model, effort and `REVIEW_VERSION`.
 
@@ -58,8 +55,10 @@ and fetches only when that falls short, or the item is sampled.
   fragment are ignored; path and query are not.
 - **When it fetches.** An item with no record, or whose record does not show
   the cited date and kind, has its cited page opened, or a filing's index. A
-  record that only repeats a date or kind its question supplied does not show
-  it. Every rule above holds whichever evidence it judged on.
+  record that repeats a supplied date or kind cannot establish it. Either
+  role can use Codex independently. In either pairing involving Codex, a
+  fetch-based confirmation needs a successful reviewer tool result for that
+  URL or its EDGAR filing index.
 - **Kept on the output:** the last round's records and the reviewer's verdict
   on each item, with the instant it was verified at, if it was; and per round
   how many items had a record, were given as verified or sampled, were judged
