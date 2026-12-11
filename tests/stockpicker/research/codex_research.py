@@ -25,9 +25,13 @@ def codex_agent(agent: Agent) -> Agent:
 
 
 def setup(
-    root: Path, monkeypatch: pytest.MonkeyPatch, plan: Mapping[str, Sequence[Script]]
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plan: Mapping[str, Sequence[Script]],
+    *,
+    scenario: str = "research",
 ) -> None:
-    install_codex(root, monkeypatch, "research")
+    install_codex(root, monkeypatch, scenario)
     (root / "claim-answer").write_text("2026-05", encoding="utf-8")
     (root / "research-plan.json").write_text(json.dumps(plan), encoding="utf-8")
 

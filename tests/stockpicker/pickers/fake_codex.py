@@ -134,11 +134,22 @@ def start_turn(request: dict[str, Any], scenario: str) -> None:
 class ResearchTurn:
     """Dispatch a scripted group's calls together, then acknowledge them in reverse."""
 
-    def __init__(self) -> None:
+    def __init__(self, scenario: str) -> None:
+        self.scenario = scenario
+        self.active = scenario == "research"
         self.pending: dict[int, str] = {}
         self.receipts: dict[str, str] = {}
 
+    def thread_started(self, request: dict[str, Any]) -> None:
+        if self.scenario == "mixed":
+            self.active = any(
+                tool["name"] == "WebFetch" for tool in request["params"]["dynamicTools"]
+            )
+
     def start(self, request: dict[str, Any]) -> None:
+        if not self.active:
+            start_turn(request, "picker" if self.scenario == "mixed" else self.scenario)
+            return
         prompt = request["params"]["input"][0]["text"]
         if prompt.startswith("What is your knowledge cutoff:"):
             start_turn(request, "claim")
@@ -379,8 +390,7 @@ with Path('child.lock').open('w') as lock:
 
 def server(scenario: str) -> None:
     assert "OPENAI_API_KEY" not in os.environ
-    research = ResearchTurn()
-    turn = research.start if scenario == "research" else lambda req: start_turn(req, scenario)
+    research = ResearchTurn(scenario)
     for line in sys.stdin:
         request = json.loads(line)
         with (ROOT / "requests.jsonl").open("a", encoding="utf-8") as log:
@@ -397,13 +407,14 @@ def server(scenario: str) -> None:
         elif method == "account/rateLimits/read":
             reply(request, ordinaryUsageAllowed=scenario != "no-quota")
         elif method == "thread/start":
+            research.thread_started(request)
             start(request, scenario)
         elif method == "mcpServerStatus/list":
             servers = [{"runtimeStatus": "ready", "tools": {"planted": {}}}]
             reply(request, data=servers if scenario == "bad-inventory" else [], nextCursor=None)
         elif method == "turn/start":
-            turn(request)
-        elif scenario == "research" and "result" in request:
+            research.start(request)
+        elif research.active and "result" in request:
             research.result(request)
         elif request.get("id") == 2:
             on_write(request, scenario)
