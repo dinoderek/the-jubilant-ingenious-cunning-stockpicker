@@ -147,6 +147,7 @@ an unknown ID exits 1.
 - A picker that held: `sp tick show` on that tick names the error, and the
   session's transcript holds the full CLI output.
 - When the cutoff guard refuses a session, the picker run holds, with the
-  reason recorded. "Not in the cutoff table" means the CLI reports a new
-  model ID: add its row, with its published cutoff and source, to
+  reason recorded. For "not in the cutoff table", check the configured
+  Codex model ID or the reported Claude ID. To support a new ID, add its
+  published cutoff and source to
   `src/stockpicker/pickers/models.toml` (`docs/pipeline.md`, "Cutoff guard").
