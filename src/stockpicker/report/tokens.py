@@ -34,7 +34,12 @@ def tokens(experiment: ExperimentHistory) -> Table | None:
         if at in used
     ]
     rows += [_row("total", name, _sum(used)) for name, used in users.items()]
-    return Table("tokens", HEADER, tuple(rows), (), labels=2)
+    notes = (
+        ("- means unavailable. Totals sum reported counts.",)
+        if any("-" in row[3:] for row in rows)
+        else ()
+    )
+    return Table("tokens", HEADER, tuple(rows), notes, labels=2)
 
 
 def _sum(used: Mapping[datetime, TokenUse]) -> TokenUse:

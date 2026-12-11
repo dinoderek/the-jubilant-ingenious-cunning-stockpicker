@@ -15,8 +15,8 @@ resolved universe's instant, the tick's cutoff:
 
 The feeds run first, `concurrency` at a time; the company files follow,
 because a ticker feed's flag triggers them. Each product's prompt, template
-and sections are in `src/stockpicker/research/products.py`, versioned by
-`PROMPT_VERSION`.
+and sections are in `src/stockpicker/research/products.py`. Update the
+versions for the backends whose rendered prompt or template changes.
 
 - **Fresh sessions.** A feed session sees no earlier feed; a company-file
   session does not see the previous version. Each is a researcher session

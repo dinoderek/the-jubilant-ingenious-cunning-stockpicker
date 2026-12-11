@@ -145,8 +145,11 @@ class ResearchTurn:
             return
         reply(request, turn={"id": TURN, "status": "inProgress", "items": []})
         script = self._script(prompt)
-        if script in ("limit", "crash"):
+        if script in ("limit", "crash", "partial-usage-crash"):
             error = {"codexErrorInfo": "usageLimitExceeded"} if script == "limit" else None
+            if script == "partial-usage-crash":
+                raw("before-crash", inputTokens=100, cachedInputTokens=10, cacheWriteInputTokens=5)
+                raw("incomplete", outputTokens=0)
             completed("failed", error)
             return
         for number, (name, args) in enumerate(script, 100):

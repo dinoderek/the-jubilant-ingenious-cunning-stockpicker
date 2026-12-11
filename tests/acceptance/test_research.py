@@ -8,6 +8,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from stockpicker.core.datadir import DataDir
+from stockpicker.ledger.filed import read_transcript
 from tests.acceptance.conftest import World
 from tests.acceptance.world import at, packages
 from tests.stockpicker.cli.run_harness import LATER, Harness, Setup
@@ -177,8 +179,11 @@ def test_the_report_lists_each_research_sessions_counts_and_the_samples_disagree
     rows = [row for row in listed if row[0] != "total"]
     assert len(rows) == 2 * (1 + 2 * len(MEMBERS))
     stamp = at(TICKS[0])
-    assert [stamp, "ticker_feed", "AAPL", "research", "1", "2", "1"] in rows
-    assert [stamp, "ticker_feed", "AAPL", "review", "1", "0", "1"] in rows
+    aapl = [row for row in rows if row[:3] == [stamp, "ticker_feed", "AAPL"]]
+    assert [row[3:-1] for row in aapl] == [["research", "1", "2", "1"], ["review", "1", "0", "1"]]
+    for session_row in aapl:
+        transcript = read_transcript(DataDir(harness.data), session_row[-1])
+        assert (transcript["subject"], transcript["purpose"]) == ("AAPL", session_row[3])
     assert ["total", "ticker_feed", "research", "6", "3"] in listed
 
     found = report.index("sample disagreements")

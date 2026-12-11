@@ -2,7 +2,7 @@
 experiment's runs were served (`stockpicker.report.history`).
 
 `research` lists every session of those outputs, researcher's and reviewer's, with
-the web searches and fetches it made, then the totals of each product and purpose.
+its web searches, fetches and transcript pointer, then totals by product and purpose.
 A session recorded before they were counted shows `-`.
 
 `disagreements` lists each sampled item whose page, fetched anyway, disagreed with
@@ -20,7 +20,7 @@ from stockpicker.ledger.events import LedgerError
 from stockpicker.report.history import ExperimentHistory
 from stockpicker.report.registry import Metric, Table, register
 
-SESSIONS = ("as of", "product", "subject", "purpose", "round", "searches", "fetches")
+SESSIONS = ("as of", "product", "subject", "purpose", "round", "searches", "fetches", "transcript")
 DISAGREEMENTS = (
     "as of",
     "product",
@@ -62,12 +62,13 @@ def research(experiment: ExperimentHistory) -> Table | None:
         for session in output["sessions"]:
             purpose = str(session["purpose"])
             counted = (_shown(session.get(name)) for name in _COUNTS)
-            rows.append((*head, purpose, str(session["round"]), *counted))
+            transcript = _shown(session.get("transcript"))
+            rows.append((*head, purpose, str(session["round"]), *counted, transcript))
             totals.setdefault((head[1], purpose), []).append(session)
     if not rows:
         return None
     rows += [
-        ("total", product, "", purpose, "", *(_total(sessions, name) for name in _COUNTS))
+        ("total", product, "", purpose, "", *(_total(sessions, name) for name in _COUNTS), "")
         for (product, purpose), sessions in totals.items()
     ]
     return Table("research sessions", SESSIONS, tuple(rows), (), labels=4)

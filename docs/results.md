@@ -33,9 +33,14 @@ means, needs a new `SCHEMA_VERSION`. Its module docstring holds every column.
   was reached or the cutoff guard refused the model. `failed`: the picker's
   sessions crashed, timed out, hit a turn or tool limit or gave invalid orders.
 - **Model.** The last model ID reported on the tick, or null when none was reported.
-- **Tokens.** A row sums the available counts for its tick's picker sessions:
-  fresh input, output, cache writes and reads. The tokens table shows
-  unavailable counts as `-`. Research is shared by every run, so
+- **Tokens.** A row sums the available counts for its tick's picker sessions,
+  including failed attempts. Claude reports fresh input, output, cache writes
+  and reads separately. Codex input includes cache reads and any reported
+  writes. The adapter subtracts reads and writes that match the observed
+  input coverage to get fresh input. The detailed tokens table
+  shows unreported counters as `-` and measured zero as `0`. Numeric totals
+  sum only available counts, including an empty sum of zero. Research is shared
+  by every run, so
   `research_sets.tokens` counts the sessions of the research outputs filed for
   its universe and instant, whatever research settings filed them, retries and
   reviews included; `rejected` counts the
@@ -72,9 +77,10 @@ outputs, not the index tables.
   settings filed it. So experiments served the same ticks list the same
   research, and a feed of an earlier tick a package only looks back on is not
   listed.
-- **`research`:** one row per session, researcher's and reviewer's, with its
-  product, subject, round and the web searches and fetches it made; then totals
-  by product and purpose. `-` is a session recorded without counts.
+- **`research`:** one row per researcher or reviewer session with its product,
+  subject, round, searches, fetches and transcript pointer; then totals by
+  product and purpose. Repeats served the same universe and instant share these
+  rows. A dash marks an unavailable count or pointer.
 - **`disagreements`:** one row per sampled item whose fetched page disagreed
   with its evidence (`review.md`, "Sample"): the evidence (`record`, or when it
   was verified), the verdict the page earned the item, its cited source and

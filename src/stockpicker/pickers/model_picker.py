@@ -61,6 +61,7 @@ from stockpicker.pickers.session import (
     Clock,
     Outcome,
     SessionResult,
+    Tokens,
     command,
     run_session,
 )
@@ -203,7 +204,7 @@ class _Log:
         self._briefing = briefing
         self._argv = argv
         self._sessions: list[dict[str, Any]] = []
-        self._tokens: dict[str, int | None] = {}
+        self._tokens = Tokens()
         self._duration_ms = 0
         self.problems: tuple[str, ...] = ()
 
@@ -236,10 +237,7 @@ class _Log:
             record["argv"] = self._argv
         pointer = record_transcript(self._setup.data, self._briefing.now, record)
         self._sessions.append({**summary, "transcript": pointer})
-        for name, count in counts.items():
-            observed = self._tokens.setdefault(name, None)
-            if count is not None:
-                self._tokens[name] = (observed or 0) + count
+        self._tokens += result.tokens
         self._duration_ms += result.duration_ms
 
     def data(self, outcome: str) -> dict[str, Any]:
@@ -247,7 +245,7 @@ class _Log:
             "outcome": outcome,
             "attempts": len(self._sessions),
             "duration_ms": self._duration_ms,
-            "tokens": self._tokens,
+            "tokens": self._tokens.to_data(),
             "problems": list(self.problems),
             "sessions": list(self._sessions),
         }

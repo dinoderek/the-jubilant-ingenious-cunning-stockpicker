@@ -93,9 +93,8 @@ uv run sp report --by instant --where mode=live   # the spread at each instant
 uv run sp report --by picker_id,repeat --where universe_id=starter-3f2a91c0
 ```
 
-The report reads the data directory only; it never fetches prices or runs a
-model, so it is safe to run any time, even while the tick runner runs. It
-starts with the `returns` table, from the results tables (`docs/results.md`):
+The report reads only the data directory and can run alongside the tick runner.
+It starts with the `returns` table (`docs/results.md`):
 one row per group of runs with the lowest, median and highest return across
 the group's runs, and their tokens. Grouped by experiment and picker
 configuration, a configuration's repeats are one row, with the baselines in
@@ -116,13 +115,12 @@ report metric:
   last row is each run's return: its last priced value against its starting
   cash. Compare a picker's column with the baselines'.
 - **tokens:** one row per tick for each picker run that ran model sessions,
-  then a total per run. `sessions` counts every session, retries and repairs
-  included. `input` is fresh input; `cache write` and `cache read` are input
-  written to and read from the prompt cache. Research belongs to the
-  universe's packages, not to a run: its tokens are in the research sets'
-  table, not in the report.
-- **research** and **disagreements:** the sessions and sample disagreements of
-  the research behind its packages (`docs/results.md`).
+  then a total per run. `sessions` includes retries and repairs. `input`
+  counts fresh input. `-` means unavailable. Match a row's run and instant
+  to its session event in `sp tick show` for the transcript pointers.
+- **research** and **disagreements:** the package's research sessions and
+  sample disagreements (`docs/results.md`). A transcript pointer gives the
+  file relative to the data directory and the line with the provider events.
 
 An experiment that recorded no picker session has no tokens table.
 

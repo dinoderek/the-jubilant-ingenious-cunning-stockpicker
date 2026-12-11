@@ -112,13 +112,25 @@ def usage(**counts: Any) -> dict[str, Any]:
 def test_tokens_come_from_the_result_or_else_each_message() -> None:
     result = {"type": "result", "usage": usage(cache_read_input_tokens=7)}
     message = {"type": "assistant", "message": {"id": "a", "usage": usage(output_tokens=5)}}
-    assert tokens([message, result]) == Tokens(1, 2, 0, 7)
+    assert tokens([message, result]) == Tokens(1, 2, None, 7)
     later = {"type": "assistant", "message": {"id": "a", "usage": usage(output_tokens=9)}}
     other = {"type": "assistant", "message": {"id": "b", "usage": usage()}}
-    assert tokens([message, later, other]) == Tokens(2, 11, 0, 0)
+    assert tokens([message, later, other]) == Tokens(2, 11)
     odd = {"type": "assistant", "message": {"usage": {"input_tokens": True, "output_tokens": -1}}}
     assert tokens([odd, {"type": "assistant", "message": "x"}]) == Tokens()
     assert Tokens.from_usage(None) == Tokens()
+
+
+def test_incomplete_result_preserves_observed_assistant_counts_and_measured_zero() -> None:
+    def assistant(id_: str, **counts: int) -> dict[str, Any]:
+        return {"type": "assistant", "message": {"id": id_, "usage": counts}}
+
+    first = assistant("a", input_tokens=10, cache_creation_input_tokens=8)
+    repeat = assistant("a", output_tokens=4)
+    second = assistant("b", input_tokens=2, cache_read_input_tokens=10, output_tokens=1)
+    error = {"type": "result", "is_error": True, "usage": {"cache_creation_input_tokens": 0}}
+    assert tokens([first, repeat, second, error]) == Tokens(12, 5, 0, 10)
+    assert tokens([first, repeat, second, {**error, "usage": None}]) == Tokens(12, 5, 8, 10)
     assert Tokens(1, 2, 3, 4).to_data() == {
         "input": 1,
         "output": 2,

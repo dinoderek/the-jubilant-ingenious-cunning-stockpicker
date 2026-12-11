@@ -258,6 +258,7 @@ def test_report_lists_the_research_behind_the_packages_an_experiment_was_served(
         "1",
         "2",
         "1",
+        "-",
     ]
     assert table[-4].split() == ["total", "market_feed", "research", "6", "3"]
 

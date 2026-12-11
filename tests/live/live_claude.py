@@ -133,7 +133,7 @@ def test_a_real_picker_tick_decides_on_a_package_and_fills_at_the_open(
     assert fills == {symbol: OPENS[Symbol(symbol)] for symbol in ("AAPL", "MSFT")}
     tokens = session["tokens"]
     assert tokens["output"] > 0
-    assert tokens["input"] + tokens["cache_creation"] + tokens["cache_read"] > 0
+    assert sum(tokens[name] or 0 for name in ("input", "cache_creation", "cache_read")) > 0
     transcript = read_transcript(data, session["sessions"][0]["transcript"])
     started = init(transcript["events"])
     assert sorted(started["tools"]) == sorted(FILE_TOOLS)

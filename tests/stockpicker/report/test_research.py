@@ -48,7 +48,10 @@ def test_each_research_session_is_listed_with_its_searches_and_fetches_then_tota
                 AT,
                 "ticker_feed",
                 "AAPL",
-                [session("research", 6, 5), session("review", 0, 1)],
+                [
+                    {**session("research", 6, 5), "transcript": "sessions/x:1"},
+                    session("review", 0, 1),
+                ],
             ),
             output(
                 LATER,
@@ -59,23 +62,24 @@ def test_each_research_session_is_listed_with_its_searches_and_fetches_then_tota
         )
     )
     assert table is not None
-    assert render_table(table) == [
-        "research sessions",
-        "  as of                 product      subject  purpose   round  searches  fetches",
-        "  2026-12-01T13:30:00Z  ticker_feed  AAPL     research      1         6        5",
-        "  2026-12-01T13:30:00Z  ticker_feed  AAPL     review        1         0        1",
-        "  2026-12-02T13:30:00Z  ticker_feed  MSFT     research      1         4        3",
-        "  2026-12-02T13:30:00Z  ticker_feed  MSFT     research      2         2        2",
-        "  total                 ticker_feed           research               12       10",
-        "  total                 ticker_feed           review                  0        1",
-    ]
+    expected = """\
+research sessions
+  as of                 product      subject  purpose   round  searches  fetches    transcript
+  2026-12-01T13:30:00Z  ticker_feed  AAPL     research      1         6        5  sessions/x:1
+  2026-12-01T13:30:00Z  ticker_feed  AAPL     review        1         0        1             -
+  2026-12-02T13:30:00Z  ticker_feed  MSFT     research      1         4        3             -
+  2026-12-02T13:30:00Z  ticker_feed  MSFT     research      2         2        2             -
+  total                 ticker_feed           research               12       10
+  total                 ticker_feed           review                  0        1
+"""
+    assert render_table(table) == expected.splitlines()
 
 
 def test_a_session_recorded_before_its_counts_shows_a_dash() -> None:
     old = {"purpose": "research", "round": 1}
     table = research(experiment(output(AT, "market_feed", "market", [old])))
     assert table is not None
-    assert [row[-2:] for row in table.rows] == [("-", "-"), ("-", "-")]
+    assert [row[-3:] for row in table.rows] == [("-", "-", "-"), ("-", "-", "")]
 
 
 def test_the_disagreements_are_listed_with_how_many_items_were_sampled() -> None:

@@ -78,6 +78,7 @@ from stockpicker.research.outputs import (
     find_output,
 )
 from stockpicker.research.products import (
+    CODEX_PROMPT_VERSION,
     COMPANY_PRODUCT,
     MARKET,
     MARKET_PRODUCT,
@@ -85,6 +86,7 @@ from stockpicker.research.products import (
     PROMPT_VERSION,
     TICKER_PRODUCT,
     Product,
+    codex_prompt,
     covering,
     flagged,
     prompt,
@@ -173,8 +175,8 @@ def collect_products(data: DataDir, tick: ResearchTick, clock: Clock = time.mono
 def _job(tick: ResearchTick, product: Product, subject: str, trigger: str | None = None) -> _Job:
     agent, reviewer = tick.settings.agents[product.name], tick.settings.agents[REVIEWER]
     settings = {
-        "prompt_version": PROMPT_VERSION,
-        "review_version": review.REVIEW_VERSION,
+        "prompt_version": CODEX_PROMPT_VERSION if agent.backend == CODEX else PROMPT_VERSION,
+        "review_version": review.prompt_version(reviewer.backend),
         **agent.model_settings(),
         **tick.settings.budgets[product.name].to_data(),
         "sources": list(tick.settings.sources),
@@ -217,7 +219,8 @@ def _verified(run: _Run, earlier: Sequence[str]) -> _Run:
     """The run, for a stage after the stages of the `earlier` products, with the sources
     earlier reviews confirmed."""
     tick, agent = run.tick, run.tick.settings.agents[REVIEWER]
-    reviewer = Reviewer(review.REVIEW_VERSION, agent.model, agent.effort, agent.backend)
+    version = review.prompt_version(agent.backend)
+    reviewer = Reviewer(version, agent.model, agent.effort, agent.backend)
     scope = Scope(tick.universe.universe, tick.cutoff, reviewer, frozenset(earlier))
     return replace(run, verified=lookup(run.data, scope))
 
@@ -281,7 +284,8 @@ def _research(run: _Run, job: _Job) -> list[Attempt]:
         product = covering(product, given.instant, given.body(MATERIAL_EVENTS))
     if job.flagged is not None:
         product = flagged(product, job.flagged)
-    task = prompt(product, job.subject, window, tick.settings.sources, budget)
+    render = codex_prompt if agent.backend == CODEX else prompt
+    task = render(product, job.subject, window, tick.settings.sources, budget)
     launch = Launch.for_role(agent, task, job.product.output, Role.RESEARCHER, budget.turns)
 
     def shape(text: str | None) -> tuple[str, ...]:
@@ -295,7 +299,8 @@ def _review(run: _Run, job: _Job, items: Sequence[Kept], givens: Sequence[Given]
     tick = run.tick
     agent = tick.settings.agents[REVIEWER]
     title = job.product.headings(job.subject)[0].removeprefix("# ")
-    task = review.prompt(title, tick.cutoff, tick.settings.sources, items, givens)
+    render = review.codex_prompt if agent.backend == CODEX else review.prompt
+    task = render(title, tick.cutoff, tick.settings.sources, items, givens)
     launch = Launch.for_role(agent, task, review.OUTPUT, Role.REVIEWER)
 
     def shape(text: str | None) -> tuple[str, ...]:
